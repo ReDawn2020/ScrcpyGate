@@ -24,9 +24,13 @@ func (s *Server) panelCatalog(w http.ResponseWriter, r *http.Request) {
 	reply(w, 200, alas.FeatureCatalog(strings.HasSuffix(r.URL.Path, "/visibility")))
 }
 
+func (s *Server) panelAccount(u *request, id string) bool {
+	return u.Active() && !u.MustChange && (id == "" || s.canDevice(u.Name, id, false))
+}
+
 // panelAccess pins ordinary accounts to a valid device assignment and an active login.
 func (s *Server) panelAccess(u *request, id, name string) (assignment, bool) {
-	if !u.Active() || u.MustChange || id != "" && !s.canDevice(u.Name, id, false) {
+	if !s.panelAccount(u, id) {
 		return assignment{}, false
 	}
 	a, ok := s.chooseBinding(u, id, name)
@@ -82,7 +86,20 @@ func (s *Server) panelSelection(w http.ResponseWriter, r *http.Request, shell, s
 		fail(w, 403, "missing device")
 		return nil, ""
 	}
-	a, ok := s.panelAccess(u, id, name)
+	var a assignment
+	var ok bool
+	if u.Role == "admin" && name == "" && !static {
+		// Resolve the same native default as the workbench only on initial
+		// selection. Rechecks, gateway tabs and module imports stay local.
+		if s.panelAccount(u, id) {
+			v, err := s.runtimeSettings()
+			if err == nil {
+				a, ok = s.chooseRuntimeBinding(r.Context(), u, v, id, name)
+			}
+		}
+	} else {
+		a, ok = s.panelAccess(u, id, name)
+	}
 	if !ok {
 		fail(w, 403, "configuration denied")
 		return nil, ""
@@ -228,13 +245,28 @@ func panelForm(w http.ResponseWriter, r *http.Request, p *alas.Panel, static boo
 func (s *Server) panelProxy(w http.ResponseWriter, r *http.Request) {
 	socket := strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
 	name := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, "/alas/embed/proxy"), "/")
-	allowed, static := nativePath(name, socket)
+	v, configErr := s.runtimeSettings()
+	redawn := v.client.IsRedawn()
+	allowed, static := false, false
+	if redawn {
+		allowed, static = redawnPath(name, socket)
+		allowed = allowed && (r.Method == "GET" || r.Method == "HEAD")
+	} else {
+		allowed, static = nativePath(name, socket)
+	}
+	if current(r).panel != nil && r.URL.Query().Get("sg_ctx") == "" && !(redawn && static) {
+		allowed = false
+	}
 	if !allowed || socket && (r.Header.Get("Origin") == "" || r.Method != "GET") {
 		fail(w, 403, "panel route denied")
 		return
 	}
 	p, id := s.panelSelection(w, r, false, static)
 	if p == nil {
+		return
+	}
+	if redawn && !static && !alas.RedawnName(p.Name) {
+		fail(w, 403, "invalid ReDawnUI instance")
 		return
 	}
 	content, contentType, ok := panelForm(w, r, p, static)
@@ -245,9 +277,33 @@ func (s *Server) panelProxy(w http.ResponseWriter, r *http.Request) {
 	if content != nil {
 		u.action = "alas_embed_request"
 	}
-	v, e := s.runtimeSettings()
-	if e != nil || !v.enabled || v.keyFailed {
+	if configErr != nil || !v.enabled || v.keyFailed || redawn && !v.configured() {
 		fail(w, 503, "ALAS not configured")
+		return
+	}
+	valid := func() bool {
+		if !s.sessionValid(u) || u.panel != nil && time.Now().After(u.panel.expires) {
+			return false
+		}
+		a, ok := s.panelAccess(u, id, p.Name)
+		if !ok || a.Name != p.Name || a.Device != p.Device || a.Run != p.Run || a.Edit != p.Edit {
+			return false
+		}
+		now, e := s.runtimeSettings()
+		return e == nil && now.enabled && !now.keyFailed && now.mode == v.mode && now.base == v.base && now.token == v.token && (!redawn || now.configured())
+	}
+	if redawn && socket {
+		bridge, e := s.redawnBridge(p, v)
+		if e != nil {
+			fail(w, 503, "panel policy unavailable")
+			return
+		}
+		s.panelSocket(w, r, id, bridge, valid)
+		return
+	}
+	if redawn && r.URL.Path == "/alas/embed/proxy" {
+		// The native app resolves module imports and api/v1/ws relative to this directory.
+		http.Redirect(w, r, "/alas/embed/proxy/?"+p.Query().Encode(), http.StatusTemporaryRedirect)
 		return
 	}
 	transport, e := v.client.Transport(r.Context())
@@ -257,30 +313,34 @@ func (s *Server) panelProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	params := url.Values{"config": {p.Name}}
-	q := r.URL.Query()
-	for _, k := range []string{"v", "version", "lang", "theme", "app", "session"} {
-		if val := q.Get(k); val != "" {
-			if len(val) > 128 || k == "app" && val != "index" && val != "main" || k == "session" && val != "NEW" {
-				fail(w, 403, "invalid panel parameter")
-				return
+	params := url.Values{}
+	if !redawn {
+		params.Set("config", p.Name)
+		q := r.URL.Query()
+		for _, k := range []string{"v", "version", "lang", "theme", "app", "session"} {
+			if val := q.Get(k); val != "" {
+				if len(val) > 128 || k == "app" && val != "index" && val != "main" || k == "session" && val != "NEW" {
+					fail(w, 403, "invalid panel parameter")
+					return
+				}
+				params.Set(k, val)
 			}
-			params.Set(k, val)
 		}
 	}
 	endpoint := v.client.Base + (&url.URL{Path: "/" + name, RawQuery: params.Encode()}).String()
-	valid := func() bool {
-		if !s.sessionValid(u) || u.panel != nil && time.Now().After(u.panel.expires) {
-			return false
-		}
-		a, ok := s.panelAccess(u, id, p.Name)
-		if !ok || a.Name != p.Name || a.Device != p.Device || a.Run != p.Run || a.Edit != p.Edit {
-			return false
-		}
-		return s.db.Setting("alas_base_url", alas.DefaultURL) == v.base && s.db.Setting("alas_enabled", "false") == "true"
-	}
 	if socket {
-		s.panelSocket(w, r, p, id, client, endpoint, v, valid)
+		bridge := panelBridge{
+			open: func(ctx context.Context) (*websocket.Conn, error) {
+				remote, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(endpoint, "http"), &websocket.DialOptions{HTTPClient: client, HTTPHeader: http.Header{"Origin": {v.client.Base}}})
+				return remote, err
+			},
+			request: func(data []byte) ([]byte, bool) { return nil, p.Upstream(data) },
+			response: func(data []byte) ([]byte, bool) {
+				safe, ok := p.Downstream(data)
+				return safe, ok && (v.token == "" || !bytes.Contains(safe, []byte(v.token)))
+			},
+		}
+		s.panelSocket(w, r, id, bridge, valid)
 		return
 	}
 	client.Timeout = 12 * time.Second
@@ -312,7 +372,9 @@ func (s *Server) panelProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	maxBytes := int64(min(64<<20, max(65536, s.cfg.Int("ALAS_UPSTREAM_RESPONSE_MAX_BYTES", 16<<20))))
 	body, e := io.ReadAll(io.LimitReader(response.Body, maxBytes+1))
-	if e != nil || int64(len(body)) > maxBytes || v.token != "" && bytes.Contains(body, []byte(v.token)) {
+	// The native distribution is public and never receives the access password.
+	// Scanning a large JavaScript bundle for a short password rejects valid assets.
+	if e != nil || int64(len(body)) > maxBytes || !redawn && v.token != "" && bytes.Contains(body, []byte(v.token)) {
 		fail(w, 502, "invalid ALAS response")
 		return
 	}
@@ -341,7 +403,11 @@ func (s *Server) panelProxy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if r.Method != "HEAD" {
-			body, e = p.HTML(body)
+			if redawn {
+				body, e = s.redawnHTML(p, body)
+			} else {
+				body, e = p.HTML(body)
+			}
 			if e != nil {
 				fail(w, 502, "invalid ALAS document")
 				return
@@ -363,8 +429,17 @@ func (s *Server) panelProxy(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// panelSocket processes both directions on one event loop so callback registration precedes invocation.
-func (s *Server) panelSocket(w http.ResponseWriter, r *http.Request, p *alas.Panel, id string, client *http.Client, endpoint string, runtime runtimeSettings, valid func() bool) {
+// A request may produce a local response instead of sending anything to ALAS.
+// A nil, allowed downstream result deliberately drops an unrelated event.
+type panelBridge struct {
+	open     func(context.Context) (*websocket.Conn, error)
+	request  func([]byte) ([]byte, bool)
+	response func([]byte) ([]byte, bool)
+	session  []byte
+}
+
+// panelSocket serializes protocol state (callback registration or RPC correlation) on one loop.
+func (s *Server) panelSocket(w http.ResponseWriter, r *http.Request, id string, bridge panelBridge, valid func() bool) {
 	u := current(r)
 	reg := &page{ip: u.ip, panel: true, user: u.Name, hash: u.Hash, device: id, revoked: make(chan struct{})}
 	if id == "" {
@@ -375,7 +450,7 @@ func (s *Server) panelSocket(w http.ResponseWriter, r *http.Request, p *alas.Pan
 	}
 	defer s.live.unregister(reg)
 	dial, cancelDial := context.WithTimeout(r.Context(), 8*time.Second)
-	remote, _, e := websocket.Dial(dial, "ws"+strings.TrimPrefix(endpoint, "http"), &websocket.DialOptions{HTTPClient: client, HTTPHeader: http.Header{"Origin": {runtime.client.Base}}})
+	remote, e := bridge.open(dial)
 	cancelDial()
 	if e != nil {
 		fail(w, 502, "ALAS unreachable")
@@ -393,8 +468,12 @@ func (s *Server) panelSocket(w http.ResponseWriter, r *http.Request, p *alas.Pan
 	defer browser.CloseNow()
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	browser.SetReadLimit(1 << 20)
-	remote.SetReadLimit(1 << 20)
+	if bridge.session != nil {
+		browser.SetReadLimit(8 << 20) // Native JSON message limit; OpenPanel bounds the upstream.
+	} else {
+		browser.SetReadLimit(1 << 20)
+		remote.SetReadLimit(1 << 20)
+	}
 	upstream, downstream := make(chan incoming, 2), make(chan incoming, 2)
 	go readMedia(ctx, browser, upstream)
 	go readMedia(ctx, remote, downstream)
@@ -402,6 +481,9 @@ func (s *Server) panelSocket(w http.ResponseWriter, r *http.Request, p *alas.Pan
 		ctx, done := context.WithTimeout(ctx, 3*time.Second)
 		defer done()
 		return c.Write(ctx, websocket.MessageText, data)
+	}
+	if bridge.session != nil && write(browser, bridge.session) != nil {
+		return
 	}
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
@@ -421,19 +503,32 @@ func (s *Server) panelSocket(w http.ResponseWriter, r *http.Request, p *alas.Pan
 			if !ok {
 				return
 			}
-			if in.kind != websocket.MessageText || !p.Upstream(in.body) || !valid() {
+			if in.kind != websocket.MessageText || !valid() {
 				browser.Close(4403, "event denied")
 				return
 			}
-			if write(remote, in.body) != nil {
+			local, allowed := bridge.request(in.body)
+			if !allowed {
+				browser.Close(4403, "event denied")
+				return
+			}
+			if local != nil {
+				if write(browser, local) != nil {
+					return
+				}
+			} else if write(remote, in.body) != nil {
 				return
 			}
 		case in, ok := <-downstream:
 			if !ok || in.kind != websocket.MessageText {
 				return
 			}
-			data, allowed := p.Downstream(in.body)
-			if !allowed || runtime.token != "" && bytes.Contains(data, []byte(runtime.token)) || write(browser, data) != nil {
+			if bridge.session != nil && !valid() {
+				browser.Close(4403, "permission revoked")
+				return
+			}
+			data, allowed := bridge.response(in.body)
+			if !allowed || data != nil && write(browser, data) != nil {
 				return
 			}
 		}

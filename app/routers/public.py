@@ -10,7 +10,7 @@ import time
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
-from .. import alas_gateway, runtime_settings as rt, i18n, login_guard, security, storage, workbench_features
+from .. import alas, alas_gateway, runtime_settings as rt, i18n, login_guard, security, storage, workbench_features
 from ..booleans import InvalidBooleanValue, parse_bool_strict
 from ..account_access import (
     SESSION_REVOKED_CLOSE_CODE,
@@ -456,8 +456,10 @@ async def workbench_snapshot(request: Request):
     quality_result = await api_video_preferences(request)
     device_ref = str(request.query_params.get("device_id") or "").strip()
     selected_device_id = alas_device_for_user(user, device_ref) if device_ref else None
+    alas_mode = await asyncio.to_thread(alas.current_mode)
     alas_result = {
         "ok": False,
+        "mode": alas_mode,
         "configured": False,
         "status": "not_selected" if not selected_device_id else "unbound",
         "config": "",
@@ -467,7 +469,8 @@ async def workbench_snapshot(request: Request):
     }
     if selected_device_id:
         requested_config = str(request.query_params.get("config") or "").strip() or None
-        binding = alas_binding_for_user(
+        binding = await asyncio.to_thread(
+            alas_binding_for_user,
             user,
             allow_admin_global=user.get("role") == "admin",
             config_name=requested_config,
@@ -479,6 +482,7 @@ async def workbench_snapshot(request: Request):
                 binding,
                 selected_device_id,
                 runtime=runtime_for(request),
+                mode=alas_mode,
             )
         else:
             alas_result["error"] = i18n.translate("server.error.alas_config_not_bound")

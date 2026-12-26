@@ -91,7 +91,7 @@
               <p>管理配置归属、设备关联与运行状态</p>
             </div>
             <div class="alas-head-actions">
-              <button class="btn-ghost" type="button" data-alas-download><i data-lucide="download"></i><span>下载配套包</span></button>
+              <button class="btn-ghost" type="button" id="alasDownloadBtn" data-alas-download hidden><i data-lucide="download"></i><span>下载配套包</span></button>
               <button class="btn-ghost" id="alasRefreshAllBtn" type="button" title="刷新" aria-label="刷新"><i data-lucide="refresh-cw"></i><span>刷新</span></button>
               <a class="btn-ghost" id="alasOpenPageBtn" href="#" target="_blank" rel="noopener" aria-disabled="true"><i data-lucide="external-link"></i><span>打开 ALAS</span></a>
               <button class="btn-ghost" id="alasConnBtn" type="button"><i data-lucide="settings"></i><span>连接设置</span></button>
@@ -99,7 +99,7 @@
           </div>
 
           <section class="alas-status-strip" aria-label="ALAS 状态摘要">
-            <div class="alas-status-item"><span class="alas-status-dot" id="alasStatusDot"></span><div><span>Runtime</span><strong id="alasStatusRuntime">未检查</strong></div></div>
+            <div class="alas-status-item"><span class="alas-status-dot" id="alasStatusDot"></span><div><span id="alasStatusMode">ALAS</span><strong id="alasStatusRuntime">未检查</strong></div></div>
             <div class="alas-status-item"><div><span>服务状态</span><strong id="alasStatusService">未加载</strong></div></div>
             <div class="alas-status-item"><div><span>配置目录</span><strong id="alasStatusConfigs">0 个配置</strong></div></div>
             <div class="alas-status-item warning" id="alasStatusConflictWrap"><div><span>需要处理</span><strong id="alasStatusConflict">0 个归属冲突</strong></div></div>
@@ -157,7 +157,13 @@
           <!-- ============ 配置目录视图 ============ -->
           <section class="alas-workspace" id="alasViewConfigs" hidden>
             <aside class="alas-master">
-              <div class="alas-pane-head"><div><h2>配置目录</h2><p>Runtime 与归属记录</p></div><button class="alas-row-action" id="alasSyncBtn" type="button" title="刷新目录" aria-label="刷新目录"><i data-lucide="refresh-cw"></i></button></div>
+              <div class="alas-pane-head">
+                <div><h2>配置目录</h2><p>ALAS 配置与归属记录</p></div>
+                <div class="alas-row-actions">
+                  <button class="btn-ghost alas-btn-ghost-sm" id="alasCreateBtn" type="button" data-admin-only hidden><i data-lucide="plus"></i><span>新建实例</span></button>
+                  <button class="alas-row-action" id="alasSyncBtn" type="button" title="刷新目录" aria-label="刷新目录"><i data-lucide="refresh-cw"></i></button>
+                </div>
+              </div>
               <div class="alas-search"><i data-lucide="search"></i><input id="alasCfgSearch" class="alas-input" type="search" placeholder="搜索配置名称"></div>
               <div class="alas-list alas-config-list" id="alasCfgList"></div>
             </aside>
@@ -179,8 +185,9 @@
               </div>
               <div class="alas-task-band"><span>当前任务</span><strong id="alasCfgRunTask" data-i18n-skip>—</strong></div>
               <div class="alas-cfg-foot">
-                <span class="alas-cfg-note">配置内容由 ALAS 页面管理</span>
+                <span class="alas-cfg-note" id="alasCfgNote">配置内容由 ALAS 页面管理</span>
                 <div class="alas-cfg-actions">
+                  <button class="row-btn" id="alasCopyBtn" type="button" data-admin-only hidden><i data-lucide="copy"></i><span>复制实例</span></button>
                   <button class="row-btn" id="alasCfgRefreshState" type="button"><i data-lucide="refresh-cw"></i><span>刷新状态</span></button>
                   <button class="row-btn" id="alasCfgAssignBtn" type="button" hidden><i data-lucide="user-plus"></i><span>分配配置</span></button>
                   <button class="btn-primary" id="alasCfgPrimaryBtn" type="button">启动配置</button>
@@ -191,7 +198,17 @@
 
           <!-- ============ 隐藏范围（只读）视图 ============ -->
           <section class="alas-workspace alas-workspace-single" id="alasViewFeatures" hidden>
-            <section class="alas-detail alas-features">
+            <section class="alas-detail alas-features" id="alasNativeFeatures" hidden>
+              <div class="alas-detail-head">
+                <div class="alas-detail-title">
+                  <span class="alas-avatar"><i data-lucide="shield-user"></i></span>
+                  <div><h2>隐藏范围 · 只读</h2><p>原生模式按实例加载 ALAS++ 菜单。</p></div>
+                </div>
+              </div>
+              <p class="alas-features-hint">普通用户不能管理实例或全局设置，也不能访问以下任务：</p>
+              <div class="alas-chips" data-i18n-skip><span class="chip">Alas</span><span class="chip">Benchmark</span><span class="chip">GameManager</span><span class="chip">Hook</span><span class="chip">HookOp</span><span class="chip">PowerLimit</span></div>
+            </section>
+            <section class="alas-detail alas-features" id="alasGyreFeatures" hidden>
               <div class="alas-detail-head">
                 <div class="alas-detail-title">
                   <span class="alas-avatar"><i data-lucide="toggle-right"></i></span>
@@ -206,7 +223,7 @@
               </div>
             </section>
 
-            <section class="alas-detail alas-visibility" id="alasVisibilityCard">
+            <section class="alas-detail alas-visibility" id="alasVisibilityCard" hidden>
               <div class="alas-detail-head">
                 <div class="alas-detail-title">
                   <span class="alas-avatar"><i data-lucide="shield-user"></i></span>
@@ -238,7 +255,13 @@
     <div class="setup-symbol"><i data-lucide="bot"></i></div>
     <h2 id="setupTitle">连接 ALAS</h2>
     <p id="setupIntro">连接后即可在工作台查看运行状态和管理配置。也可以稍后再设置。</p>
-    <div id="setupChoices">
+    <label for="setupMode">连接模式</label>
+    <select id="setupMode" class="alas-input alas-select">
+      <option value="redawn">ReDawn · ALAS++ 原生 WebUI</option>
+      <option value="gyre">Gyre · 旧版 Runtime API</option>
+    </select>
+    <small id="setupWebuiHint">连接已运行的 ALAS++ WebUI。本机可免密，跨主机须在 WebUI 启用密码认证。</small>
+    <div id="setupChoices" hidden>
       <button type="button" class="setup-choice" id="setupDetect">
         <i data-lucide="scan-search"></i><span><b>检测本机</b><small>查找 ALAS 和 Runtime API，仅检测，不安装</small></span><i data-lucide="chevron-right"></i>
       </button>
@@ -257,11 +280,12 @@
         <code>./deploy.sh --runtime assist --root /opt/ALAS</code>
       </div>
     </div>
-    <form id="setupForm" hidden>
-      <label for="setupUrl">Runtime URL</label>
+    <form id="setupForm" novalidate hidden>
+      <label id="setupUrlLabel" for="setupUrl">WebUI URL</label>
       <input id="setupUrl" class="alas-input" required type="url" autocomplete="off" placeholder="http://127.0.0.1:22267">
-      <label for="setupSecret">API Token</label>
-      <input id="setupSecret" class="alas-input" required type="password" autocomplete="new-password" maxlength="512">
+      <label id="setupSecretLabel" for="setupSecret">WebUI 密码（可选）</label>
+      <input id="setupSecret" class="alas-input" type="password" autocomplete="new-password" maxlength="256">
+      <small id="setupSecretHint">留空仅沿用此地址已保存的密码。</small>
       <p>验证成功后将启用 ALAS 并保存连接设置。</p>
     </form>
     <p role="status" aria-live="polite" id="setupNotice"></p>
@@ -276,7 +300,7 @@
   <div class="alas-drawer-mask" id="alasConnMask" hidden></div>
   <section class="alas-drawer" id="alasConnDrawer" role="dialog" aria-modal="true" aria-label="ALAS 连接设置" aria-hidden="true" inert>
     <div class="alas-drawer-head">
-      <div><h2>ALAS 连接设置</h2><p>Runtime 地址与访问凭据</p></div>
+      <div><h2>ALAS 连接设置</h2><p>连接模式、地址与访问凭据</p></div>
       <button class="alas-row-action" type="button" data-close-drawer="alasConnDrawer" aria-label="关闭连接设置" title="关闭"><i data-lucide="x"></i></button>
     </div>
     <div class="alas-drawer-body">
@@ -291,9 +315,17 @@
         <label class="alas-switch"><input type="checkbox" id="alasWorkbenchVisible"><span class="alas-switch-track"></span></label>
       </div>
       <div class="alas-field">
-        <label for="alasRuntimeUrl">Runtime URL</label>
+        <label for="alasMode">连接模式</label>
+        <select id="alasMode" class="alas-input alas-select">
+          <option value="redawn">ReDawn · ALAS++ 原生 WebUI</option>
+          <option value="gyre">Gyre · 旧版 Runtime API</option>
+        </select>
+        <small id="alasWebuiHint">连接已运行的 ALAS++ WebUI。本机可免密，跨主机须在 WebUI 启用密码认证。</small>
+      </div>
+      <div class="alas-field">
+        <label id="alasUrlLabel" for="alasRuntimeUrl">WebUI URL</label>
         <div class="alas-input-row">
-          <input class="alas-input" type="url" id="alasRuntimeUrl" value="" spellcheck="false" autocomplete="off">
+          <input class="alas-input" type="url" id="alasRuntimeUrl" required spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:22267">
           <button class="btn-ghost alas-btn-ghost-sm" id="alasCheckConnBtn" type="button"><i data-lucide="plug"></i><span>检查连接</span></button>
         </div>
         <div class="alas-conn-result-row">
@@ -303,9 +335,9 @@
         </div>
       </div>
       <div class="alas-field">
-        <div class="sg-heading-help"><label for="alasTokenInput">API Token</label><span class="sg-help"><button class="sg-help-trigger" type="button" aria-label="API Token 保存说明" aria-describedby="alas-token-help" aria-expanded="false"><i data-lucide="info" aria-hidden="true"></i></button><span class="sg-help-pop" id="alas-token-help" role="tooltip">已保存的 Token 不会回显；输入新值并保存可更新，留空则保持不变。</span></span></div>
+        <div class="sg-heading-help"><label id="alasSecretLabel" for="alasTokenInput">WebUI 密码（可选）</label><span class="sg-help"><button class="sg-help-trigger" type="button" aria-label="访问凭据保存说明" aria-describedby="alas-token-help" aria-expanded="false"><i data-lucide="info" aria-hidden="true"></i></button><span class="sg-help-pop" id="alas-token-help" role="tooltip">已保存的凭据不会回显。留空仅沿用相同模式、相同地址的凭据。</span></span></div>
         <div class="alas-input-row">
-          <input class="alas-input" type="password" id="alasTokenInput" placeholder="输入新 Token 以更新，留空保持不变" spellcheck="false" autocomplete="new-password" aria-describedby="alas-token-help">
+          <input class="alas-input" type="password" id="alasTokenInput" placeholder="留空仅沿用此地址已保存的密码。" spellcheck="false" autocomplete="new-password" aria-describedby="alas-token-help">
         </div>
         <div class="alas-inline-warning" id="alasTokenKeyWarning" hidden role="status" aria-live="polite">
           <i data-lucide="triangle-alert" aria-hidden="true"></i>
@@ -313,7 +345,7 @@
         </div>
         <div class="alas-token-row">
           <span class="inline-chip alas-none" id="alasTokenChip">缺失</span>
-          <button class="text-link alas-link-danger" id="alasTokenClearBtn" type="button">清除已保存 Token</button>
+          <button class="text-link alas-link-danger" id="alasTokenClearBtn" type="button">清除连接凭据</button>
         </div>
       </div>
     </div>
@@ -332,7 +364,7 @@
     <div class="alas-drawer-body">
       <div class="alas-link-intro">
         <span class="alas-link-intro-icon"><i data-lucide="link-2"></i></span>
-        <div><strong>建立可用的 ALAS 入口</strong><span>依次选择用户、设备和 Runtime 配置，其他权限保持推荐默认值。</span></div>
+        <div><strong>建立可用的 ALAS 入口</strong><span>依次选择用户、设备和 ALAS 配置，其他权限保持推荐默认值。</span></div>
       </div>
       <div class="alas-link-fields">
         <div class="alas-field">
@@ -344,7 +376,7 @@
           <select class="alas-input alas-select" id="alasLinkDevice"></select>
         </div>
         <div class="alas-field">
-          <div class="alas-link-field-head"><label for="alasLinkConfig">Runtime 配置</label><span>一个配置绑定一台设备</span></div>
+          <div class="alas-link-field-head"><label for="alasLinkConfig">ALAS 配置</label><span>一个配置绑定一台设备</span></div>
           <select class="alas-input alas-select" id="alasLinkConfig"></select>
         </div>
       </div>

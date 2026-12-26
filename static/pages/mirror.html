@@ -535,13 +535,14 @@
                 <small id="ap-device-meta">请先在左侧选择设备</small>
               </span>
             </div>
-            <div class="vp-group-title vp-group-title-extra"><h3>ALAS 配置</h3><span class="vp-hint">该设备唯一配置</span></div>
+            <div class="vp-group-title vp-group-title-extra"><h3>ALAS 配置</h3><span class="vp-hint" id="ap-config-hint">当前配置</span></div>
             <div class="ap-config-single" id="ap-config-single">
               <span class="ap-config-single-icon" aria-hidden="true"><i data-lucide="bot"></i></span>
               <span class="ap-config-single-copy">
                 <span class="ap-device-label">配置</span>
-                <strong id="ap-config-name">—</strong>
-                <small id="ap-config-task">—</small>
+                <strong id="ap-config-name" data-i18n-skip>—</strong>
+                <select id="ap-config-select" aria-label="选择配置" hidden></select>
+                <small id="ap-config-task" data-i18n-skip>—</small>
               </span>
               <span class="ap-config-state" id="ap-config-chip">未加载</span>
             </div>

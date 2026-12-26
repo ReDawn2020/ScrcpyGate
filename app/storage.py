@@ -22,6 +22,7 @@ from .config_defaults import DEFAULTS
 from .device_labels import DEFAULT_DEVICE_LABEL
 from .alas_secrets import (
     AlasTokenError,
+    REDAWN_PASSWORD_SETTING,
     TOKEN_KEY_ENV,
     TOKEN_PREVIOUS_KEY_ENV,
     decrypt_token,
@@ -196,6 +197,7 @@ DEFAULT_SETTINGS = {
     "alas_base_url": "http://127.0.0.1:22267",
     "alas_current_config": "alas",
     "alas_token": "",
+    REDAWN_PASSWORD_SETTING: "",
     # ALAS remains available to administrators and its Runtime is unaffected;
     # this only controls whether the ordinary workbench exposes ALAS controls.
     "workbench_alas_visible": "true",
@@ -787,7 +789,7 @@ def _clear_legacy_alas_token() -> bool:
 
 
 def migrate_alas_token_storage() -> dict[str, object]:
-    """Migrate legacy ALAS tokens at the controlled database-init boundary.
+    """Migrate legacy ALAS tokens and rotate both ALAS credentials at startup.
 
     Credential failures do not abort startup: an unreadable credential must not take the
     whole service down (that also blocks ``reset-admin``, so an operator could
@@ -798,8 +800,26 @@ def migrate_alas_token_storage() -> dict[str, object]:
     propagate so that an unavailable database cannot be reported as healthy.
     """
     with db_connect() as conn:
-        row = conn.execute("SELECT value FROM settings WHERE key='alas_token'").fetchone()
-        raw = str(row["value"] or "") if row else ""
+        conn.execute("BEGIN IMMEDIATE")
+        # Stage the new ciphertext until the Gyre token has also been checked.
+        # ReDawn has no legacy plaintext format, and may be the only credential.
+        redawn = _setting_value(conn, REDAWN_PASSWORD_SETTING)
+        rotated_redawn = None
+        if redawn:
+            try:
+                secret, source = decrypt_token(redawn)
+                if source != TOKEN_KEY_ENV:
+                    rotated_redawn = encrypt_token(secret)
+            except AlasTokenError:
+                AUDIT_LOGGER.warning("ALAS_REDAWN_ROTATION_SKIPPED restore the matching key and retry migration")
+                return {"ok": False, "action": "redawn_rotation_skipped"}
+
+        def commit_credentials() -> None:
+            if rotated_redawn is not None:
+                conn.execute("UPDATE settings SET value=? WHERE key=?", (rotated_redawn, REDAWN_PASSWORD_SETTING))
+            conn.commit()
+
+        raw = _setting_value(conn, "alas_token")
         pending = conn.execute(
             "SELECT value FROM settings WHERE key=?", (LEGACY_ALAS_TOKEN_PENDING_SETTING,)
         ).fetchone()
@@ -819,17 +839,16 @@ def migrate_alas_token_storage() -> dict[str, object]:
                 return {"ok": False, "action": "legacy_token_pending"}
             conn.execute("UPDATE settings SET value=? WHERE key='alas_token'", (raw,))
             conn.execute("DELETE FROM settings WHERE key=?", (LEGACY_ALAS_TOKEN_PENDING_SETTING,))
-            conn.commit()
         if not raw:
             marker = conn.execute(
                 "SELECT value FROM settings WHERE key=?",
                 (LEGACY_ENV_MIGRATED_SETTING,),
             ).fetchone()
+            commit_credentials()
             if marker and str(marker["value"] or "").lower() in ("1", "true", "yes", "on"):
                 # A legacy file may have survived a rollback even after the
                 # administrator cleared the DB value.  Remove that stale
                 # credential without importing it again.
-                conn.commit()
                 _clear_legacy_alas_token_safely()
             return {"ok": True, "action": "empty"}
         if is_encrypted_token(raw):
@@ -861,7 +880,7 @@ def migrate_alas_token_storage() -> dict[str, object]:
                     )
                     return {"ok": False, "action": "rotation_skipped", "error": str(exc)}
                 conn.execute("UPDATE settings SET value=? WHERE key='alas_token'", (encrypted,))
-                conn.commit()
+            commit_credentials()
             _clear_legacy_alas_token_safely()
             return {"ok": True, "action": "encrypted", "source": source}
         if not key_is_configured():
@@ -885,7 +904,7 @@ def migrate_alas_token_storage() -> dict[str, object]:
             )
             return {"ok": False, "action": "encrypt_failed", "error": str(exc)}
         conn.execute("UPDATE settings SET value=? WHERE key='alas_token'", (encrypted,))
-        conn.commit()
+        commit_credentials()
     _clear_legacy_alas_token_safely()
     return {"ok": True, "action": "encrypted", "source": "migrated"}
 
@@ -937,9 +956,8 @@ def clear_alas_token(*, settings: dict[str, str] | None = None) -> dict[str, obj
 
 
 def get_alas_token_migration_status() -> dict[str, object]:
-    """Return a redacted, machine-readable ALAS token migration status."""
-    row = None
-    marker = None
+    """Report rotation readiness for both credentials without exposing either."""
+    rows = {}
     database_state = ""
     database_path = storage_core.DB_PATH
     if database_path.is_symlink():
@@ -949,14 +967,14 @@ def get_alas_token_migration_status() -> dict[str, object]:
     else:
         try:
             with readonly_db_connect() as conn:
-                row = conn.execute("SELECT value FROM settings WHERE key='alas_token'").fetchone()
-                marker = conn.execute(
-                    "SELECT value FROM settings WHERE key=?",
-                    (LEGACY_ENV_MIGRATED_SETTING,),
-                ).fetchone()
+                rows = dict(conn.execute(
+                    "SELECT key,value FROM settings WHERE key IN ('alas_token',?,?)",
+                    (REDAWN_PASSWORD_SETTING, LEGACY_ENV_MIGRATED_SETTING),
+                ))
         except (OSError, sqlite3.Error):
             database_state = "database_unreadable"
-    raw = str(row["value"] or "") if row else ""
+    raw = str(rows.get("alas_token") or "")
+    redawn = str(rows.get(REDAWN_PASSWORD_SETTING) or "")
     current_key_configured = key_is_configured()
     current_key_valid = key_is_valid(TOKEN_KEY_ENV)
     previous_key_configured = bool(os.environ.get(TOKEN_PREVIOUS_KEY_ENV, "").strip())
@@ -973,46 +991,36 @@ def get_alas_token_migration_status() -> dict[str, object]:
         "previous_key_configured": previous_key_configured,
         "previous_key_valid": previous_key_valid,
         "legacy_env_token_present": _legacy_env_has_alas_token(),
-        "legacy_env_migrated": bool(marker and str(marker["value"] or "").lower() in ("1", "true", "yes", "on")),
+        "legacy_env_migrated": str(rows.get(LEGACY_ENV_MIGRATED_SETTING) or "").lower() in ("1", "true", "yes", "on"),
     }
     if database_state:
         return status
-    if not raw:
-        if not current_key_valid:
-            status.update(ok=False, state="key_missing_or_invalid", needs_rotation=True)
-        elif not previous_key_valid:
-            status.update(ok=False, state="invalid_previous_key", needs_rotation=True)
-        if status["legacy_env_token_present"]:
-            status.update(ok=False, state="legacy_env_pending", needs_rotation=True)
-        return status
-    if not is_encrypted_token(raw):
-        return {
-            **status,
-            "ok": False,
-            "state": "plaintext_legacy",
-            "format": "legacy",
-            "decryptable": False,
-            "needs_rotation": True,
-        }
-    status["format"] = "v1"
-    try:
-        _token, source = decrypt_token(raw)
-    except AlasTokenError:
-        return {
-            **status,
-            "ok": False,
-            "state": "unreadable",
-            "decryptable": False,
-            "needs_rotation": True,
-        }
-    status.update(
-        state="current" if source == "ALAS_TOKEN_ENCRYPTION_KEY" else "previous",
-        decryptable=True,
-        key_source="current" if source == "ALAS_TOKEN_ENCRYPTION_KEY" else "previous",
-        needs_rotation=source != "ALAS_TOKEN_ENCRYPTION_KEY",
-    )
+    if raw:
+        if not is_encrypted_token(raw):
+            status.update(ok=False, state="plaintext_legacy", format="legacy", needs_rotation=True)
+            return status
+        status["format"] = "v1"
+        try:
+            _, source = decrypt_token(raw)
+        except AlasTokenError:
+            status.update(ok=False, state="unreadable", needs_rotation=True)
+            return status
+        key_source = "current" if source == TOKEN_KEY_ENV else "previous"
+        status.update(state=key_source, decryptable=True, key_source=key_source, needs_rotation=source != TOKEN_KEY_ENV)
+    if redawn:
+        try:
+            _, source = decrypt_token(redawn)
+        except AlasTokenError:
+            status.update(ok=False, state="redawn_unreadable", decryptable=False, needs_rotation=True)
+            return status
+        if source != TOKEN_KEY_ENV:
+            status["needs_rotation"] = True
     if status["legacy_env_token_present"]:
         status.update(ok=False, state="legacy_env_pending", needs_rotation=True)
+    elif not current_key_valid:
+        status.update(ok=False, state="key_missing_or_invalid", needs_rotation=True)
+    elif not previous_key_valid:
+        status.update(ok=False, state="invalid_previous_key", needs_rotation=True)
     return status
 
 

@@ -12,15 +12,36 @@ from urllib.error import HTTPError
 
 from . import alas, alas_secrets, storage
 
-DEFAULT = "http://127.0.0.1:22267"
+DEFAULT = alas.DEFAULT_URL
+
+
+def _unconfigured(settings: dict) -> bool:
+    """A pre-mode database is not necessarily a fresh installation."""
+    truthy = ("1", "true", "yes", "on")
+    return not (
+        settings.get("alas_mode") or settings.get("alas_setup_skipped", "").lower() in truthy
+        or settings.get("alas_enabled", "").lower() in truthy
+        or settings.get("alas_token") or settings.get(storage.LEGACY_ALAS_TOKEN_PENDING_SETTING) == "true"
+        or (settings.get("alas_base_url") or DEFAULT) != DEFAULT
+        or (settings.get("alas_redawn_url") or DEFAULT) != DEFAULT
+        or (settings.get("alas_current_config") or "alas") != "alas"
+        or settings.get(alas.REDAWN_PASSWORD_KEY) or settings.get("alas_redawn_ready") == "true"
+        or storage.list_user_alas_bindings()
+    )
 
 
 def initial() -> bool:
-    settings = alas.public_settings()
-    return not (
-        settings["enabled"] or settings["token_set"] or settings["base_url"] != DEFAULT
-        or storage.get_setting("alas_setup_skipped") == "true"
-    )
+    return _unconfigured(storage.get_settings())
+
+
+def skip(mode=None) -> None:
+    def update(old):
+        changes = {"alas_setup_skipped": "true"}
+        if mode in ("redawn", "gyre") and _unconfigured(old):
+            changes["alas_mode"] = mode
+        return changes
+
+    storage.update_settings(update)
 
 
 def probe(url=DEFAULT, token=""):
@@ -42,28 +63,41 @@ def probe(url=DEFAULT, token=""):
         return "unreachable"
 
 
-def connect(url, token, *, replace=False):
-    if not isinstance(url, str) or not isinstance(token, str) or not url or not token or len(token) > 512:
+def connect(url, token=None, *, replace=False, mode="gyre", webui_password=alas.UNSET):
+    """Verify before publishing; legacy CLI and host-assist calls explicitly use Gyre."""
+    if not isinstance(url, str) or not url.strip() or mode not in ("redawn", "gyre"):
         return {"state": "invalid"}
-    if not token.isascii() or not token.isprintable() or " " in token:
-        return {"state": "invalid"}
-    challenge = probe(url)
-    if challenge != "auth":
-        return {"state": challenge}
-    state = probe(url, token)
-    if state != "verified":
-        return {"state": state}
     try:
-        encrypted = alas_secrets.encrypt_token(token)
+        if mode == "redawn":
+            if token is not None:
+                return {"state": "invalid"}
+            settings = alas._settings(True, mode="redawn")
+            changes = alas.verified_redawn_settings(alas.runtime_url_candidates(url)[0], webui_password, settings)
+        else:
+            if (webui_password is not alas.UNSET or not isinstance(token, str) or not token or len(token) > 512
+                    or not token.isascii() or not token.isprintable() or " " in token):
+                return {"state": "invalid"}
+            challenge = probe(url)
+            if challenge != "auth":
+                return {"state": challenge}
+            state = probe(url, token)
+            if state != "verified":
+                return {"state": state}
+            changes = {"alas_mode": "gyre", "alas_token": alas_secrets.encrypt_token(token),
+                       "alas_base_url": alas.runtime_url_candidates(url)[0]}
     except alas_secrets.AlasTokenError:
         return {"state": "key_missing"}
+    except alas.ConnectionCheckError as exc:
+        return {"state": exc.state}
+    except ValueError:
+        return {"state": "invalid_url" if mode == "redawn" else "invalid"}
 
     def update(old):
         if not replace and (old.get("alas_token") or old.get("alas_enabled") == "true"
+                            or old.get("alas_mode") == "redawn" or old.get("alas_redawn_ready") == "true"
                             or old.get("alas_base_url", DEFAULT) != DEFAULT):
             raise ValueError("already configured")
-        return {"alas_enabled": "true", "alas_token": encrypted,
-                "alas_base_url": alas.runtime_url_candidates(url)[0], "alas_setup_skipped": "true"}
+        return {**changes, "alas_enabled": "true", "alas_setup_skipped": "true"}
 
     try:
         storage.update_settings(update)

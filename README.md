@@ -57,9 +57,9 @@ docker compose version
 
 ## Connect ALAS
 
-Download the offline ZIP from **ALAS management**. Extract it beside an existing [ALAS](https://github.com/LmeSzinc/AzurLaneAutoScript) installation and run the launcher with the ALAS Python interpreter. Existing Runtime addresses, tokens and bindings remain usable. No Gyre desktop client is required.
+**ALAS++ / ReDawnUI (default on new sites):** Build this branch from source rather than pulling the published `dev` image. Start ALAS++ normally, select **ReDawn** in **ALAS management**, then verify the WebUI URL (e.g. `http://127.0.0.1:22267` on the same host) and WebUI password. No companion is needed. Only loopback connections may use a WebUI without authentication. See the [ReDawnGate setup and rollback notes (Chinese)](docs/deployment/redawngate.zh.md).
 
-Choose **Connection settings → Setup wizard → Enter manually**. Verify the address and token, then bind each account to its device and configuration. See [installation, upgrades and rollback](docs/deployment/guide.md).
+**Gyre / legacy Runtime:** Existing addresses, tokens and bindings remain usable. Only this mode needs the offline companion or an existing Runtime. Select **Gyre → Enter manually** and verify the address and token. See [installation, upgrades and rollback](docs/deployment/guide.md#connect-alas).
 
 The workbench opens the native ALAS interface in a floating window. ScrcpyGate checks the device and configuration binding for regular users. The optional Runtime field API is independent of this interface.
 
@@ -71,7 +71,7 @@ The workbench opens the native ALAS interface in a floating window. ScrcpyGate c
 flowchart LR
     B["Browser"] <-->|HTTPS / WSS| S["ScrcpyGate"]
     S <-->|ADB| D["Android · scrcpy"]
-    S -.-> A["ALAS companion (optional)"]
+    S -.-> A["ReDawnUI or legacy Runtime (optional)"]
 ```
 
 The server starts scrcpy on the device over ADB and shares the H.264 stream with connected browsers. It checks device permissions and control ownership before forwarding input.

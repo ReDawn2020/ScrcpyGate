@@ -873,6 +873,7 @@ html, body { margin:0; height:100%; }
     /* 配置开关是单栏视图，不套主从两列。 */
     .alas-workspace-single { grid-template-columns:minmax(0,1fr); }
     .alas-features { display:flex; flex-direction:column; }
+    #alasNativeFeatures .alas-chips { margin:16px 20px; }
     .alas-features-hint { margin:0; padding:14px 20px; color:var(--admin-muted); font-size:12px; line-height:1.6; border-bottom:1px solid var(--admin-border); background:var(--admin-field); }
     .alas-features-hint b { color:var(--admin-text); font-weight:600; }
     /* 分组目录：分组用原生 <details> 折叠，组内条目缩进排列。
@@ -1111,6 +1112,9 @@ html, body { margin:0; height:100%; }
     .alas-modal-head { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:16px 20px; border-bottom:1px solid var(--admin-border); }
     .alas-modal-head h3 { margin:0; font-size:16px; font-weight:680; color:var(--admin-text); }
     .alas-modal-body { padding:18px 20px; font-size:13px; line-height:1.7; color:var(--admin-muted); }
+    .alas-modal-body .alas-field { margin:0; overflow-wrap:anywhere; }
+    .alas-pane-head .alas-row-actions { align-items:center; flex-shrink:0; }
+    #alasCreateBtn { padding-inline:10px; white-space:nowrap; }
     .alas-modal-body .alas-conflict-users { margin:8px 0 12px; display:flex; gap:6px; flex-wrap:wrap; }
     .alas-modal-body .alas-modal-select-row { display:flex; flex-direction:column; gap:6px; margin-top:12px; }
     .alas-modal-body .alas-modal-select-row label { font-size:12px; color:var(--admin-muted); }

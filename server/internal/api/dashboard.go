@@ -51,7 +51,7 @@ func (s *Server) overviewAlas(ctx context.Context, probe bool) (M, error) {
 		}
 		owners[a.Name] = a
 	}
-	configured := v.enabled && v.token != "" && !v.keyFailed
+	configured := v.configured()
 	state := "disabled"
 	message := ""
 	selected := ""
@@ -71,10 +71,12 @@ func (s *Server) overviewAlas(ctx context.Context, probe bool) (M, error) {
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		var ok bool
-		remote, ok = v.client.Catalog(ctx)
+		remote, _, ok = v.catalog(ctx, false)
 		if !ok {
 			message = "ALAS unavailable"
 			state = "unreachable"
+		} else if v.client.IsRedawn() && len(remote) == 0 {
+			state = "unknown"
 		} else {
 			state = "stopped"
 		}
@@ -113,7 +115,7 @@ func (s *Server) overviewAlas(ctx context.Context, probe bool) (M, error) {
 			state = "unreachable"
 		}
 	}
-	return M{"ok": !v.enabled || configured && failed == 0 && message == "", "settings": v.public(), "enabled": v.enabled, "token_set": v.token != "" || v.keyFailed, "configured": configured, "status": state, "task": task, "config": selected, "configs": names, "bound_configs": bound, "runtime_configs": remote, "config_statuses": statuses, "config_count": len(names), "running_count": running, "error": message, "catalog_error": message, "bindings": bindings}, nil
+	return M{"ok": !v.enabled || configured && failed == 0 && message == "", "mode": v.mode, "settings": v.public(), "enabled": v.enabled, "token_set": v.tokenSet(), "configured": configured, "status": state, "task": task, "config": selected, "configs": names, "bound_configs": bound, "runtime_configs": remote, "config_statuses": statuses, "config_count": len(names), "running_count": running, "error": message, "catalog_error": message, "bindings": bindings}, nil
 }
 
 // auditRows decodes metadata without exposing any raw serialized field.

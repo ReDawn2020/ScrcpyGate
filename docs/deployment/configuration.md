@@ -22,7 +22,7 @@ Both Compose entrypoints load `.env` through an optional `env_file`. A missing f
 | ADB | `ADB_SERVER_SOCKET` | empty | Reuses a host ADB server only with host networking. |
 | ADB | `ADB_PATH` | empty | Finds `adb` through `PATH` when empty. |
 | Mirroring | `SCRCPY_STREAM_MODE` | `raw` | Keeps Raw v2 as the default transport. |
-| ALAS recovery | `ALAS_HEALTH_CHECK_ENABLED` | `true` | Enables the daily ALAS status check and conservative recovery pass. |
+| ALAS recovery | `ALAS_HEALTH_CHECK_ENABLED` | `true` | Daily status checks. ReDawn only reports failures; Gyre retains automatic recovery. |
 | ALAS recovery | `ALAS_HEALTH_CHECK_INTERVAL_SECONDS` | `86400` | Check interval. Values are clamped to 5 minutes–7 days. |
 | ALAS recovery | `ALAS_HEALTH_CHECK_STARTUP_DELAY_SECONDS` | `60` | Delay before the first pass after application startup. |
 | Logging | `LOG_LEVEL` | `INFO` | Application log level. |
@@ -93,6 +93,8 @@ SESSION_COOKIE_SECURE=true
 Only enable `TRUST_PROXY` for trusted proxy addresses. Do not enable `ALLOW_NULL_ORIGIN` or `ALLOW_MISSING_WEBSOCKET_ORIGIN` to work around a source validation problem.
 
 ## Stopping ALAS on account expiry
+
+Automatic stopping applies only to Gyre. With ReDawn, expiry or disabling an account revokes access without invoking native stop actions that could close an emulator.
 
 The account expiry policy defaults to off. When enabled, an expired or disabled account's running ALAS config is
 stopped automatically only if no other active account is assigned and allowed to run it. A regular co-runner also

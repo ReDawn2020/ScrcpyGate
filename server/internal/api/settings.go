@@ -223,8 +223,14 @@ func (s *Server) importSections(payload M, changes map[string]string) (M, bool) 
 			}
 			for k, raw := range data {
 				switch k {
-				case "token", "api_token", "clear_token":
+				case "token", "api_token", "clear_token", "webui_password", redawnSecretKey, "alas_redawn_ready", "alas_token":
 					return nil, false
+				case "mode", "gyre_url", "redawn_url":
+					// These fields describe the export. Only connection setup can
+					// switch modes or change a stored native or inactive address.
+					if raw != v.public()[k] {
+						return nil, false
+					}
 				case "base_url":
 					addr, valid := raw.(string)
 					if !valid {
@@ -233,8 +239,15 @@ func (s *Server) importSections(payload M, changes map[string]string) (M, bool) 
 					if addr == "" {
 						addr = alas.DefaultURL
 					}
+					if v.mode == "redawn" {
+						c, e := alas.NewRedawnClient(addr, "")
+						if e != nil || c.Base != v.client.Base {
+							return nil, false
+						}
+						continue
+					}
 					c, e := alas.NewClient(addr, "")
-					if e != nil || c.Base != v.client.Base && (v.token != "" || v.keyFailed) {
+					if e != nil || c.Base != v.client.Base && v.gyreSet {
 						return nil, false
 					}
 					values["alas_base_url"] = c.Base

@@ -7,8 +7,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request
 
-from . import storage
-from . import alas_secrets
+from . import alas_secrets, redawn, storage
 from .alas_embed_policy import ALAS_UPSTREAM_RESPONSE_MAX_BYTES
 from .alas_embed_transport import resolve_base_url, runtime_url_candidates
 from .alas_network import OutboundTargetError, build_outbound_opener
@@ -18,6 +17,11 @@ from .booleans import parse_bool_strict
 log = logging.getLogger("webscrcpy.alas")
 
 API_PREFIX = "/api/gyre"
+DEFAULT_URL = "http://127.0.0.1:22267"
+REDAWN_PASSWORD_KEY = alas_secrets.REDAWN_PASSWORD_SETTING
+WEBUI_PASSWORD_FIELD = "webui_password"
+REDAWN_STARTABLE = frozenset({"stopped", "error"})
+UNSET = object()
 # Keep the legacy core name while sharing the same bounded-response setting as
 # the Embed transport and its deployment environment variable.
 ALAS_API_RESPONSE_MAX_BYTES = ALAS_UPSTREAM_RESPONSE_MAX_BYTES
@@ -67,6 +71,8 @@ def _build_api_request(
     params: dict | None,
     body: object | None,
 ) -> tuple[str, Request]:
+    if settings.get("mode", "gyre") != "gyre":
+        raise ValueError("invalid ALAS mode")
     normalized_method = method.upper()
     url = settings["base_url"] + API_PREFIX + "/" + str(path or "").lstrip("/")
     if params:
@@ -175,27 +181,42 @@ def _probe_connection_candidate(
         return None, False
 
 
-def _settings(include_token: bool = False) -> dict:
+def _settings(include_token: bool = False, *, mode: str | None = None) -> dict:
+    """Read one coherent endpoint/credential pair. Missing mode means legacy Gyre."""
     data = storage.get_settings([
-        "alas_enabled", "alas_base_url", "alas_current_config", "alas_token", "workbench_alas_visible",
+        "alas_mode", "alas_enabled", "alas_base_url", "alas_current_config", "alas_token", "workbench_alas_visible",
+        "alas_redawn_url", REDAWN_PASSWORD_KEY, "alas_redawn_ready",
     ])
+    if mode is None:
+        mode = "redawn" if data.get("alas_mode") == "redawn" else "gyre"
+    if mode not in ("redawn", "gyre"):
+        raise ValueError("invalid ALAS mode")
+    native = mode == "redawn"
+    gyre_url = (data.get("alas_base_url") or DEFAULT_URL).rstrip("/")
+    redawn_url = (data.get("alas_redawn_url") or DEFAULT_URL).rstrip("/")
     legacy_config = data.get("alas_current_config") or "alas"
     raw_workbench_visible = str(data.get("workbench_alas_visible", "true") or "").strip().lower()
     result = {
+        "mode": mode,
         "enabled": data.get("alas_enabled", "false").lower() in ("1", "true", "yes", "on"),
-        "base_url": (data.get("alas_base_url") or "http://127.0.0.1:22267").rstrip("/"),
+        "base_url": redawn_url if native else gyre_url,
         # Legacy fallback for old deployments that only had one ALAS config.
         # New UI paths use explicit per-user bindings instead.
         "current_config": legacy_config,
-        "token_set": bool(data.get("alas_token")),
+        # A verified loopback WebUI may intentionally have no password.
+        "token_set": data.get("alas_redawn_ready") == "true" if native else bool(data.get("alas_token")),
         "workbench_alas_visible": raw_workbench_visible in ("1", "true", "yes", "on"),
     }
     if include_token:
         try:
-            result["token"], _source = alas_secrets.decrypt_token(data.get("alas_token", ""))
+            key = REDAWN_PASSWORD_KEY if native else "alas_token"
+            result["token"], _source = alas_secrets.decrypt_token(data.get(key, ""))
         except alas_secrets.AlasTokenError:
             result["token"] = ""
             result["token_error"] = True
+    else:
+        # Both inputs are useful to the administrator when switching modes.
+        result.update(gyre_url=gyre_url, redawn_url=redawn_url)
     return result
 
 
@@ -219,6 +240,10 @@ def public_settings() -> dict:
     result = _settings(False)
     result.pop("current_config", None)
     return result
+
+
+def current_mode() -> str:
+    return "redawn" if storage.get_setting("alas_mode") == "redawn" else "gyre"
 
 
 def legacy_config_name() -> str:
@@ -418,14 +443,102 @@ def hidden_feature_targets() -> list[dict]:
     return targets
 
 
+class ConnectionCheckError(ValueError):
+    """Only a probe's fixed machine state, never transport diagnostics or credentials."""
+
+    def __init__(self, state: str):
+        super().__init__(state)
+        self.state = state
+
+
+def _redawn_probe(url: str, secret: object, settings: dict) -> tuple[dict, str]:
+    # Resolve exactly one destination BEFORE looking up a saved password. A
+    # change of scheme, host or port never forwards the old credential.
+    if secret is UNSET:
+        if url == settings["base_url"] and settings.get("token_error"):
+            raise ConnectionCheckError("token_error")
+        secret = settings.get("token", "") if url == settings["base_url"] else ""
+    if not isinstance(secret, str) or len(secret) > 256:
+        raise ConnectionCheckError("invalid")
+    return redawn.probe(url, secret), secret
+
+
+def verified_redawn_settings(url: str, secret: object, settings: dict) -> dict:
+    """Stage a complete verified pair for either save or setup; no DB writes here."""
+    result, secret = _redawn_probe(url, secret, settings)
+    if not result.get("ok"):
+        raise ConnectionCheckError(result.get("state") or "unreachable")
+    if result.get("auth_required") is False:
+        secret = ""  # Do not store an unused credential for a local, open WebUI.
+    return {
+        "alas_mode": "redawn",
+        "alas_redawn_url": url,
+        REDAWN_PASSWORD_KEY: alas_secrets.encrypt_token(secret) if secret else "",
+        "alas_redawn_ready": "true",
+    }
+
+
+def _save_redawn(payload: dict, changes: dict, clear_token: bool) -> None:
+    settings = _settings(True, mode="redawn")
+    raw = payload.get("base_url", payload.get("url"))
+    if raw is not None and not isinstance(raw, str):
+        raise ValueError(INVALID_RUNTIME_URL_DETAIL)
+    url = settings["base_url"] if raw is None else runtime_url_candidates(raw.strip() or DEFAULT_URL)[0]
+    changed_url = url != settings["base_url"]
+    secret = payload.get(WEBUI_PASSWORD_FIELD, UNSET)
+    if ("api_token" in payload or "token" in payload or
+            ("mode" not in payload and (changed_url or secret is not UNSET or clear_token))):
+        raise ValueError("invalid ALAS mode")
+    enabled = changes["alas_enabled"] == "true" if "alas_enabled" in changes else settings["enabled"]
+    if clear_token or (changed_url and not enabled and secret is UNSET):
+        changes.update({REDAWN_PASSWORD_KEY: "", "alas_redawn_ready": "false", "alas_redawn_url": url})
+    elif secret is not UNSET or (enabled and (changed_url or "enabled" in payload or "mode" in payload)):
+        try:
+            changes.update(verified_redawn_settings(url, secret, settings))
+        except alas_secrets.AlasTokenError as exc:
+            raise ValueError("ALAS token encryption is not configured") from exc
+    storage.set_settings(changes)
+
+
+def _gyre_token(value: object) -> str:
+    if not isinstance(value, str):
+        raise ValueError("invalid ALAS token")
+    token = value.strip()
+    if len(token) > 512 or not token.isascii() or not token.isprintable() or " " in token:
+        raise ValueError("invalid ALAS token")
+    return token
+
+
 def save_settings(payload: dict) -> None:
     # Validate the entire form before publishing a new endpoint and its credential.
     changes = {}
+    if "mode" in payload:
+        mode = payload["mode"]
+        if mode not in ("gyre", "redawn"):
+            raise ValueError("invalid ALAS mode")
+        changes["alas_mode"] = mode
+    else:
+        mode = current_mode()
     if "enabled" in payload:
         enabled = parse_bool_strict(payload.get("enabled"))
         changes["alas_enabled"] = "true" if enabled else "false"
-    if payload.get("base_url") is not None:
-        raw = str(payload.get("base_url") or "").strip().rstrip("/") or "http://127.0.0.1:22267"
+    raw_default_config = payload.get("default_config", payload.get("current_config"))
+    if raw_default_config is not None:
+        changes["alas_current_config"] = sanitize_config_name(raw_default_config)
+    visible_value = payload.get("workbench_alas_visible", payload.get("workbenchAlasVisible"))
+    if visible_value is not None:
+        changes["workbench_alas_visible"] = "true" if parse_bool_strict(visible_value) else "false"
+    clear_token = "clear_token" in payload and parse_bool_strict(payload["clear_token"])
+    if clear_token and mode != current_mode():
+        raise ValueError("invalid ALAS mode")
+    if mode == "redawn":
+        _save_redawn(payload, changes, clear_token)
+        return
+    if WEBUI_PASSWORD_FIELD in payload:
+        raise ValueError("invalid ALAS mode")
+    raw = payload.get("base_url", payload.get("url"))
+    if raw is not None:
+        raw = str(raw or "").strip().rstrip("/") or DEFAULT_URL
         try:
             resolved = resolve_base_url(raw)
         except ValueError as exc:
@@ -437,28 +550,29 @@ def save_settings(payload: dict) -> None:
             candidates = runtime_url_candidates(raw)
             resolved = candidates[0]
         changes["alas_base_url"] = resolved
-    raw_default_config = payload.get("default_config", payload.get("current_config"))
-    if raw_default_config is not None:
-        config = sanitize_config_name(raw_default_config)
-        changes["alas_current_config"] = config
-    visible_value = payload.get("workbench_alas_visible", payload.get("workbenchAlasVisible"))
-    if visible_value is not None:
-        changes["workbench_alas_visible"] = "true" if parse_bool_strict(visible_value) else "false"
-    clear_token = "clear_token" in payload and parse_bool_strict(payload["clear_token"])
     if clear_token:
         # Keep legacy migration markers and file cleanup, including the CLI recovery path.
         storage.clear_alas_token(settings=changes)
         return
-    if str(payload.get("api_token") or "").strip():
-        token = str(payload.get("api_token") or "").strip()
-        if len(token) > 512 or not token.isascii() or not token.isprintable() or " " in token:
-            raise ValueError("invalid ALAS token")
+    submitted = payload.get("api_token", payload.get("token"))
+    if str(submitted or "").strip():
+        token = _gyre_token(submitted)
         try:
             encrypted = alas_secrets.encrypt_token(token)
         except alas_secrets.AlasTokenError as exc:
             raise ValueError("ALAS token encryption is not configured") from exc
         changes["alas_token"] = encrypted
-    storage.set_settings(changes)
+    if "alas_base_url" in changes and "alas_token" not in changes:
+        # Check the previous endpoint inside the same transaction as the write.
+        def update(old):
+            old_url = (old.get("alas_base_url") or DEFAULT_URL).rstrip("/")
+            if old.get("alas_token") and changes["alas_base_url"] != old_url:
+                raise ValueError("invalid ALAS token")
+            return changes
+
+        storage.update_settings(update)
+    else:
+        storage.set_settings(changes)
 
 
 def sanitize_config_name(value: object) -> str:
@@ -538,14 +652,25 @@ def is_loopback_endpoint(host: str) -> bool:
 def request_api(
     path: str, method: str = "GET", params: dict | None = None, body: object | None = None,
     timeout: float = 3.0, *, deadline: float | None = None, before_open: Callable[[], bool] | None = None,
+    expected_mode: str | None = None,
 ):
     if deadline is not None and time.monotonic() >= deadline:
         return None, 503, "ALAS operation deadline exceeded"
     settings = _settings(True)
+    if expected_mode and settings.get("mode", "gyre") != expected_mode:
+        return None, 409, "ALAS mode changed"
     if not settings.get("enabled"):
         return None, 400, "ALAS control is disabled"
     if settings.get("token_error"):
         return None, 503, "ALAS token encryption is unavailable"
+    if settings.get("mode") == "redawn":
+        if not settings.get("token_set"):
+            return None, 400, "ALAS WebUI is not verified"
+        return redawn.request(
+            settings, path, method, params, body, timeout, deadline=deadline, before_open=before_open,
+        )
+    if path in ("onepush", "create"):
+        return None, 400, "invalid ALAS mode"
     if not settings.get("token"):
         return None, 400, "ALAS API token is not configured"
     url, req = _build_api_request(settings, path, method, params, body)
@@ -581,37 +706,38 @@ def status(include_configs: bool = False) -> dict:
     return status_for_config(_settings(True).get("current_config") or "alas", include_configs=include_configs)
 
 
-def check_connection(base_url: str | None = None) -> dict:
-    """真实探测 Runtime 连接：区分可达性、Token 缺失/无效与成功。
-
-    base_url 仅用于本次探测（抽屉里未保存的地址），不落盘；
-    未提供时探测已保存的 base_url。探测使用已保存的 Token。
-    """
-    settings = _settings(True)
-    token_configured = bool(settings.get("token"))
-    # 不检查 enabled：抽屉流程是"先填地址检查、再启用保存"，显式管理操作且经 CSRF。
-    if settings.get("token_error"):
-        return {"ok": False, "state": "token_error", "token_configured": token_configured}
+def check_connection(
+    base_url: str | None = None, *, mode: str | None = None,
+    webui_password: object = UNSET, api_token: object = UNSET,
+) -> dict:
+    """Probe the selected mode without saving or requiring an enabled runtime."""
+    settings = _settings(True, mode=mode)
     raw = str(base_url or "").strip()
-    if raw:
+    try:
+        candidates = runtime_url_candidates(raw) if raw else [settings["base_url"]]
+    except ValueError:
+        return {"ok": False, "state": "invalid_url", "detail": INVALID_RUNTIME_URL_DETAIL,
+                "token_configured": bool(settings.get("token_set"))}
+    if settings["mode"] == "redawn":
+        if api_token is not UNSET or (mode is None and webui_password is not UNSET):
+            raise ValueError("invalid ALAS mode")
         try:
-            candidates = runtime_url_candidates(raw)
-        except ValueError:
-            return {
-                "ok": False,
-                "state": "invalid_url",
-                "detail": INVALID_RUNTIME_URL_DETAIL,
-                "token_configured": token_configured,
-            }
-    else:
-        candidates = [settings["base_url"]]
-    result = {"ok": False, "state": "unreachable", "token_configured": token_configured}
+            result, _ = _redawn_probe(candidates[0], webui_password, settings)
+        except ConnectionCheckError as exc:
+            return {"ok": False, "mode": "redawn", "state": exc.state, "token_configured": False}
+        return result
+    if webui_password is not UNSET:
+        raise ValueError("invalid ALAS mode")
+    token = _gyre_token(api_token) if api_token is not UNSET else ""
+    result = {"ok": False, "state": "unreachable", "token_configured": False}
     for candidate in candidates:
-        candidate_result, stop_search = _probe_connection_candidate(
-            candidate,
-            settings.get("token", ""),
-            token_configured,
-        )
+        credential = token
+        if not credential and candidate == settings["base_url"]:
+            if settings.get("token_error"):
+                return {"ok": False, "state": "token_error", "token_configured": False}
+            credential = settings.get("token", "")
+        result["token_configured"] = bool(credential)
+        candidate_result, stop_search = _probe_connection_candidate(candidate, credential, bool(credential))
         if candidate_result is not None:
             result = candidate_result
         if stop_search:
@@ -619,9 +745,10 @@ def check_connection(base_url: str | None = None) -> dict:
     return result
 
 
-def list_configs() -> dict:
+def list_configs(*, fresh: bool = False) -> dict:
     """Return the Runtime config catalog without also querying a config status."""
-    payload, _, err = request_api("configs", timeout=2.0)
+    options = {"params": {"fresh": True}, "expected_mode": "redawn"} if fresh else {}
+    payload, _, err = request_api("configs", timeout=2.0, **options)
     if err:
         return {"ok": False, "configs": [], "error": err}
     if not isinstance(payload, dict) or not isinstance(payload.get("configs"), list):
@@ -635,19 +762,26 @@ def list_configs() -> dict:
         if name and name not in seen:
             configs.append(name)
             seen.add(name)
-    return {"ok": True, "configs": configs}
+    result = {"ok": True, "configs": configs}
+    if isinstance(payload.get("instances"), list):
+        # Internal catalog only: serials must never be added to user payloads.
+        result["instances"] = payload["instances"]
+    return result
 
 
 def status_for_config(
     config_name: str, include_configs: bool = False, *,
     deadline: float | None = None, before_open: Callable[[], bool] | None = None,
+    fresh: bool = False,
 ) -> dict:
-    settings = _settings(True)
+    settings = _settings()
+    mode = settings.get("mode", "gyre")
     config_name = sanitize_config_name(config_name or settings.get("current_config") or "alas")
     result = {
         "ok": True,
+        "mode": mode,
         "checked_at": int(time.time()),
-        "settings": public_settings(),
+        "settings": {key: value for key, value in settings.items() if key != "current_config"},
         "configured": bool(settings.get("enabled") and settings.get("token_set")),
         "status": "disabled" if not settings.get("enabled") else "disconnected",
         "task": "",
@@ -659,14 +793,17 @@ def status_for_config(
     if not settings.get("token_set"):
         result.update({"ok": False, "error": "ALAS API token is not configured"})
         return result
-    options = {"deadline": deadline, "before_open": before_open} if deadline is not None or before_open is not None else {}
+    options = {"expected_mode": mode, "deadline": deadline, "before_open": before_open}
     if include_configs:
         payload, _, err = request_api("configs", timeout=2.0, **options)
         if err:
             result.update({"ok": False, "error": err})
         elif isinstance(payload, dict) and isinstance(payload.get("configs"), list):
             result["configs"] = [str(item) for item in payload["configs"] if str(item)]
-    payload, _, err = request_api("status", params={"config": config_name}, timeout=2.0, **options)
+    params = {"config": config_name}
+    if mode == "redawn" and fresh:
+        params["fresh"] = True
+    payload, _, err = request_api("status", params=params, timeout=2.0, **options)
     if err:
         result.update({"ok": False, "error": err})
         return result
@@ -684,24 +821,36 @@ def control(action: str) -> dict:
 
 def control_for_config(
     action: str, config_name: str, *, deadline: float | None = None, before_open: Callable[[], bool] | None = None,
-    refresh_status: bool = True,
+    refresh_status: bool = True, expected_mode: str | None = None,
 ) -> dict:
     current = sanitize_config_name(config_name)
-    if action == "toggle":
-        state = status_for_config(current, False)
+    mode = expected_mode or current_mode()
+    native = mode == "redawn"
+    options = {"expected_mode": mode, "deadline": deadline, "before_open": before_open}
+    if action == "toggle" or (native and action == "restart"):
+        state = status_for_config(current, False, fresh=True, deadline=deadline, before_open=before_open)
         current_status = state.get("status")
-        if (not state.get("ok") or state.get("config") != current
+        if (not state.get("ok") or state.get("config") != current or state.get("mode", mode) != mode
                 or current_status not in {"running", "stopped", "idle", "error"}):
             return {"ok": False, "error": state.get("error") or "ALAS status is not ready", "status_code": 502}
-        action = "stop" if current_status == "running" else "restart"
+        if native:
+            # ReDawn's explicit stop may also shut down the emulator. A restart
+            # must never be implemented as a stop/start sequence.
+            if current_status == "running" and action == "toggle":
+                action = "stop"
+            elif current_status in REDAWN_STARTABLE:
+                action = "start"
+            else:
+                return {"ok": False, "error": "ALAS instance is busy", "status_code": 409}
+        else:
+            action = "stop" if current_status == "running" else "restart"
     if action == "restart":
-        payload, code, err = request_api("restart", method="POST", params={"config": current}, timeout=8.0)
+        payload, code, err = request_api("restart", method="POST", params={"config": current}, timeout=8.0, **options)
         if err and code == 404:
-            payload, code, err = request_api("stop", method="POST", params={"config": current}, timeout=5.0)
+            payload, code, err = request_api("stop", method="POST", params={"config": current}, timeout=5.0, **options)
             if not err and not (isinstance(payload, dict) and payload.get("ok") is False):
-                payload, code, err = request_api("start", method="POST", params={"config": current}, timeout=8.0)
+                payload, code, err = request_api("start", method="POST", params={"config": current}, timeout=8.0, **options)
     else:
-        options = {"deadline": deadline, "before_open": before_open} if deadline is not None or before_open is not None else {}
         payload, code, err = request_api(action, method="POST", params={"config": current}, timeout=8.0, **options)
     if err:
         return {"ok": False, "error": err, "status_code": code}
@@ -709,27 +858,65 @@ def control_for_config(
         return {"ok": False, "error": "ALAS operation failed", "status_code": 502}
     result = {"ok": True, "action": action, "config": current, "result": payload}
     if refresh_status:
-        result["alas"] = status_for_config(current, False)
+        result["alas"] = status_for_config(current, False, fresh=native)
     return result
 
 
-def get_config(config_name: str | None = None) -> dict:
+def get_config(config_name: str | None = None, *, expected_mode: str | None = None) -> dict:
     current = sanitize_config_name(config_name or _settings(True).get("current_config") or "alas")
-    payload, code, err = request_api("config", params={"config": current}, timeout=4.0)
+    payload, code, err = request_api("config", params={"config": current}, timeout=4.0, expected_mode=expected_mode)
     if err:
         return {"ok": False, "error": err, "status_code": code}
-    return {"ok": True, "config": current, "data": payload.get("data", payload) if isinstance(payload, dict) else payload}
+    result = {"ok": True, "config": current, "data": payload.get("data", payload) if isinstance(payload, dict) else payload}
+    if isinstance(payload, dict) and isinstance(payload.get("revision"), str):
+        result["revision"] = payload["revision"]
+    return result
 
 
-def save_config(source: str, target: str, data: object, update_current: bool = True) -> dict:
+def create_instance(name: str, source: str | None = None) -> dict:
+    # Names must be valid in *both* systems. A native-only name (such as a
+    # template-prefixed name) would vanish from Gate's binding selectors.
+    for item in ([name] if source is None else [name, source]):
+        if not redawn.valid_name(item) or sanitize_config_name(item) != item:
+            raise ValueError("invalid config name")
+    payload, code, err = request_api(
+        "create", method="POST", params={"config": name}, body={"source": source} if source else {},
+        timeout=6.0, expected_mode="redawn",
+    )
+    if err:
+        return {"ok": False, "error": err, "status_code": code}
+    if not isinstance(payload, dict) or payload.get("ok") is not True or payload.get("config") != name:
+        return {"ok": False, "error": "ALAS operation failed", "status_code": 502}
+    return {"ok": True, "config": name}
+
+
+def redawn_writable(name: str) -> bool:
+    state = status_for_config(name, False, fresh=True)
+    return bool(state.get("ok") and state.get("mode") == "redawn" and state.get("config") == name
+                and state.get("status") in REDAWN_STARTABLE)
+
+
+def save_config(
+    source: str, target: str, data: object, update_current: bool = True, *,
+    revision: str | None = None, expected_mode: str | None = None,
+) -> dict:
     source = sanitize_config_name(source)
     target = sanitize_config_name(target)
-    st = status_for_config(target, False).get("status")
-    if st == "running":
+    mode = expected_mode or current_mode()
+    body = {"data": data}
+    if mode == "redawn":
+        if source != target or not isinstance(revision, str) or not revision or not redawn_writable(target):
+            return {"ok": False, "error": "ALAS configuration conflict", "status_code": 409}
+        body["revision"] = revision
+    elif status_for_config(target, False).get("status") == "running":
         return {"ok": False, "error": "Stop ALAS before saving config", "status_code": 409}
-    payload, code, err = request_api("config", method="PUT", params={"config": source, "target": target}, body={"data": data}, timeout=6.0)
+    payload, code, err = request_api("config", method="PUT", params={"config": source, "target": target},
+                                     body=body, timeout=6.0, expected_mode=mode)
     if err:
         return {"ok": False, "error": err, "status_code": code}
     if update_current:
         storage.set_setting("alas_current_config", target)
-    return {"ok": True, "config": target, "result": payload, "alas": status_for_config(target, True)}
+    result = {"ok": True, "config": target, "result": payload, "alas": status_for_config(target, True)}
+    if isinstance(payload, dict) and isinstance(payload.get("revision"), str):
+        result["revision"] = payload["revision"]
+    return result

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/alas"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -60,8 +61,24 @@ func (s *Server) configStatuses(ctx context.Context, v runtimeSettings, selected
 	return out
 }
 
-// chooseBinding selects only from accessible rows. Global administrator fallback is explicit.
+// preferredInstance never manufactures an "alas" row for an empty native catalog.
+func (v runtimeSettings) preferredInstance(names []string) string {
+	if len(names) == 0 {
+		return ""
+	}
+	if v.client.IsRedawn() && slices.Contains(names, v.name) {
+		return v.name
+	}
+	return names[0]
+}
+
+// Re-checking an explicit selection or a panel asset must not trigger a remote lookup.
 func (s *Server) chooseBinding(u *request, device, name string) (assignment, bool) {
+	return s.chooseRuntimeBinding(context.Background(), u, runtimeSettings{}, device, name)
+}
+
+// Only an unbound administrator may fall back to the actual runtime catalog.
+func (s *Server) chooseRuntimeBinding(ctx context.Context, u *request, v runtimeSettings, device, name string) (assignment, bool) {
 	rows, e := s.assignments(u, device)
 	if e != nil {
 		return assignment{}, false
@@ -72,7 +89,10 @@ func (s *Server) chooseBinding(u *request, device, name string) (assignment, boo
 		}
 	}
 	if u.Role == "admin" {
-		if name == "" {
+		if name == "" && v.client.IsRedawn() {
+			names, _ := v.activeClient().Catalog(ctx)
+			name = v.preferredInstance(names)
+		} else if name == "" {
 			name = alas.Name(s.db.Setting("alas_current_config", "alas"))
 		}
 		return assignment{Name: name, Device: s.db.PublicID(device), Run: true, Edit: true, Default: true}, name != ""
@@ -152,14 +172,15 @@ func (s *Server) workbenchAlas(w http.ResponseWriter, r *http.Request) {
 		}
 		if u.Role == "admin" && len(rows) == 0 {
 			var names []string
-			if device != "" {
+			if device != "" || v.client.IsRedawn() {
 				names, _ = v.activeClient().Catalog(r.Context())
 			}
-			if len(names) == 0 {
+			if len(names) == 0 && !v.client.IsRedawn() {
 				names = []string{v.name}
 			}
-			for i, n := range names {
-				rows = append(rows, assignment{Name: n, Device: s.db.PublicID(device), Run: true, Edit: true, Default: i == 0})
+			preferred := v.preferredInstance(names)
+			for _, n := range names {
+				rows = append(rows, assignment{Name: n, Device: s.db.PublicID(device), Run: true, Edit: true, Default: n == preferred})
 			}
 		}
 		def := ""
@@ -169,16 +190,16 @@ func (s *Server) workbenchAlas(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
-		reply(w, 200, M{"configs": rows, "default_config": def})
+		reply(w, 200, M{"mode": v.mode, "configs": rows, "default_config": def})
 		return
 	}
-	a, ok := s.chooseBinding(u, device, name)
+	a, ok := s.chooseRuntimeBinding(r.Context(), u, v, device, name)
 	if !ok {
 		if action != "" || name != "" {
 			fail(w, 403, "configuration not bound")
 			return
 		}
-		reply(w, 200, M{"ok": false, "status": "unbound", "config": "", "configured": false, "task": "", "can_run": false, "can_edit": false})
+		reply(w, 200, M{"ok": false, "mode": v.mode, "status": "unbound", "config": "", "configured": false, "task": "", "can_run": false, "can_edit": false})
 		return
 	}
 	if action == "" {
@@ -199,7 +220,7 @@ func (s *Server) workbenchAlas(w http.ResponseWriter, r *http.Request) {
 			return false
 		}
 		dest, e := s.runtimeSettings()
-		if e != nil || !dest.enabled || dest.client != v.client {
+		if e != nil || dest.activeClient() != v.client || device != "" && !s.canDevice(u.Name, device, false) {
 			return false
 		}
 		fresh, ok := s.chooseBinding(u, device, a.Name)
@@ -223,12 +244,22 @@ func (v runtimeSettings) control(ctx context.Context, action, name string, allow
 		return M{"ok": false, "status_code": code, "error": "ALAS operation failed", "config": name}
 	}
 	if action == "toggle" {
-		state := v.runtimeStatus(ctx, name)
+		state := v.readStatus(ctx, name, true)
 		switch state["status"] {
 		case "running":
 			action = "stop"
-		case "idle", "stopped", "error":
+		case "stopped", "error":
 			action = "restart"
+			if v.client.IsRedawn() {
+				action = "start"
+			}
+		case "idle":
+			if v.client.IsRedawn() {
+				return failure(409)
+			}
+			action = "restart"
+		case "updating":
+			return failure(409)
 		default:
 			return failure(502)
 		}
@@ -240,7 +271,11 @@ func (v runtimeSettings) control(ctx context.Context, action, name string, allow
 		return v.activeClient().Authorized(ctx, op, name, "", nil, allowed)
 	}
 	data, code := run(action)
-	if action == "restart" && code == 404 {
+	if action == "restart" && v.client.IsRedawn() {
+		// Native restart checks live state and only calls scheduler.start on
+		// the same authenticated connection. Never fall back to a user stop.
+		action = "start"
+	} else if action == "restart" && code == 404 {
 		data, code = run("stop")
 		if data != nil {
 			data, code = run("start")

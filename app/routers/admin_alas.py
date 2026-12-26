@@ -84,15 +84,20 @@ async def admin_setup_action(request: Request):
     data = await parse_body(request)
     action = data.get("action")
     if action == "skip":
-        await asyncio.to_thread(storage.set_setting, "alas_setup_skipped", "true")
+        if "mode" in data and data["mode"] not in ("redawn", "gyre"):
+            raise HTTPException(400, i18n.translate("server.error.invalid_setting_value"))
+        await asyncio.to_thread(runtime_setup.skip, data.get("mode"))
         result = {"state": "skipped"}
     elif action == "connect":
-        result = await asyncio.to_thread(runtime_setup.connect, data.get("url"), data.get("token"), replace=True)
+        result = await asyncio.to_thread(
+            runtime_setup.connect, data.get("url", data.get("base_url")), data.get("token", data.get("api_token")),
+            replace=True, mode=data.get("mode", "gyre"), webui_password=data.get(alas.WEBUI_PASSWORD_FIELD, alas.UNSET),
+        )
     elif action in ("detect", "install", "start", "link"):
         result = await asyncio.to_thread(runtime_setup.request_host, action, data.get("ticket"))
     else:
         raise HTTPException(status_code=400, detail="Unknown setup action")
-    if result.get("state") == "connected":
+    if result.get("state") in ("connected", "skipped"):
         clear_alas_status_cache(runtime_for(request))
     audit_request(request, admin, "alas_setup", target_type="system_settings", target_id="alas",
                   metadata={"action": action, "state": result["state"]})
@@ -111,6 +116,8 @@ async def admin_save_alas(request: Request):
             status_code=400,
             detail=i18n.translate("server.error.invalid_setting_value"),
         ) from None
+    except alas.ConnectionCheckError as exc:
+        raise HTTPException(status_code=400, detail=exc.state) from None
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=public_error_detail(exc)) from exc
     clear_alas_status_cache(runtime_for(request))
@@ -121,13 +128,13 @@ async def admin_save_alas(request: Request):
         target_type="system_settings",
         target_id="alas",
         metadata={
-            "changed_fields": sorted(
-                str(key)
-                for key in payload
-                if str(key).lower() not in {"token", "api_token"}
-            )[:32],
-            "token_updated": bool(str(payload.get("api_token") or payload.get("token") or "").strip())
-            or bool(payload.get("clear_token")),
+            "changed_fields": sorted(set(payload) & {
+                "mode", "enabled", "base_url", "url", "default_config", "current_config",
+                "workbench_alas_visible", "workbenchAlasVisible", "clear_token",
+            }),
+            "token_updated": (alas.WEBUI_PASSWORD_FIELD in payload
+                              or bool(str(payload.get("api_token") or payload.get("token") or "").strip())
+                              or bool(payload.get("clear_token"))),
         },
     )
     return {"ok": True, **await asyncio.to_thread(admin_alas_payload, None, runtime_for(request))}
@@ -138,8 +145,17 @@ async def admin_alas_check(request: Request):
     security.verify_csrf(request)
     admin = security.require_admin(request)
     payload = await parse_body(request)
-    base_url = str(payload.get("base_url") or payload.get("runtime_url") or "").strip()
-    result = await asyncio.to_thread(alas.check_connection, base_url or None)
+    base_url = payload.get("base_url", payload.get("runtime_url", payload.get("url", "")))
+    if not isinstance(base_url, str) or ("mode" in payload and payload["mode"] not in ("gyre", "redawn")):
+        raise HTTPException(400, i18n.translate("server.error.invalid_setting_value"))
+    try:
+        result = await asyncio.to_thread(
+            alas.check_connection, base_url or None, mode=payload.get("mode"),
+            webui_password=payload.get(alas.WEBUI_PASSWORD_FIELD, alas.UNSET),
+            api_token=payload.get("api_token", payload.get("token", alas.UNSET)),
+        )
+    except ValueError:
+        raise HTTPException(400, i18n.translate("server.error.invalid_setting_value")) from None
     audit_request(
         request,
         admin,
@@ -187,6 +203,32 @@ async def admin_toggle_alas(request: Request):
     if isinstance(result.get("alas"), dict) and result["alas"].get("error"):
         result["alas"]["error"] = public_error_detail(result["alas"]["error"])
     return result
+
+
+@router.post("/api/admin/alas/instances")
+async def admin_create_alas_instance(request: Request):
+    """Only this explicit administrator action may create or copy a native instance."""
+    security.verify_csrf(request)
+    admin = security.require_admin(request)
+    payload = await parse_body(request)
+    name = payload.get("name")
+    source = payload.get("source")
+    if (set(payload) - {"name", "source"} or not isinstance(name, str)
+            or ("source" in payload and not isinstance(source, str))):
+        raise HTTPException(400, i18n.translate("server.error.invalid_alas_config_name"))
+    if (await asyncio.to_thread(alas.public_settings))["mode"] != "redawn":
+        raise HTTPException(400, i18n.translate("server.error.invalid_setting_value"))
+    try:
+        result = await asyncio.to_thread(alas.create_instance, name, source)
+    except ValueError:
+        raise HTTPException(400, i18n.translate("server.error.invalid_alas_config_name")) from None
+    clear_alas_status_cache(runtime_for(request))
+    audit_request(
+        request, admin, "alas_instance_create", target_type="alas_config", target_id=name,
+        outcome="success" if result.get("ok") else "failure",
+        metadata={"copied": bool(source), "status_code": result.get("status_code")},
+    )
+    return _public_alas_result(result)
 
 
 @router.get("/api/admin/alas/config")
@@ -303,7 +345,7 @@ async def admin_save_alas_config(request: Request):
             raise HTTPException(status_code=400, detail=i18n.translate("server.error.config_valid_json")) from exc
     if not isinstance(data, dict):
         raise HTTPException(status_code=400, detail=i18n.translate("server.error.config_json_object"))
-    result = await asyncio.to_thread(alas.save_config, source, target, data, False)
+    result = await asyncio.to_thread(alas.save_config, source, target, data, False, revision=payload.get("revision"))
     # 保存配置可能改名/新增，缓存里的配置目录与状态随即过期。
     clear_alas_status_cache(runtime_for(request))
     audit_request(

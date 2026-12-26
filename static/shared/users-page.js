@@ -822,7 +822,7 @@
         setError('add-qq', !qq || /^[0-9]{5,15}$/.test(qq) ? '' : '请输入 5–15 位 QQ 号');
         setError('add-expiry', uExpiry || permanent ? '' : '请选择到期时间或勾选「永久有效」');
         var permissionError = '';
-        if (!!alasRelation.configId !== !!alasRelation.deviceId) permissionError = alasRelation.configId ? '请选择 ALAS 关联设备' : '请选择 Runtime 配置';
+        if (!!alasRelation.configId !== !!alasRelation.deviceId) permissionError = alasRelation.configId ? '请选择 ALAS 关联设备' : '请选择配置';
         document.getElementById('er-add-permissions').textContent = permissionError;
         document.getElementById('er-add-permissions').style.display = permissionError ? 'block' : 'none';
         if (!uName || !uPass || (!uExpiry && !permanent) || uPass.length < 12) { ok = false; }
@@ -973,7 +973,7 @@
         if (!e && !permanent) { ok = false; }
         var permissionError = '';
         if (!!alasRelation.configId !== !!alasRelation.deviceId) {
-          permissionError = alasRelation.configId ? '请选择 ALAS 关联设备' : '请选择 Runtime 配置';
+          permissionError = alasRelation.configId ? '请选择 ALAS 关联设备' : '请选择配置';
         }
         var permErrorNode = document.getElementById('er-edit-permissions');
         if (permErrorNode) {
@@ -1459,7 +1459,7 @@
         if (stop) stop.checked = !!accountPolicy.stopAlasOnExpiry;
         var state = document.getElementById('account-policy-state');
         if (state) {
-          state.textContent = '提前 ' + accountPolicy.expiryReminderDays + ' 天提醒 · 到期自动停止 ALAS：'
+          state.textContent = '提前 ' + accountPolicy.expiryReminderDays + ' 天提醒 · Gyre 到期自动停止 ALAS：'
             + (accountPolicy.stopAlasOnExpiry ? '已开启' : '已关闭');
         }
       }

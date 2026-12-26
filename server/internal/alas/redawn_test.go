@@ -1,0 +1,212 @@
+package alas
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+)
+
+// Exercise the real upgrade and the v1 wire format, not an alternate HTTP API.
+func nativeFixture(t *testing.T, secret string, handle func(string, Payload) any) Client {
+	t.Helper()
+	t.Setenv("ALAS_ALLOWED_CIDRS", "127.0.0.0/8,::1/128")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Alas-Gyre-Token") != "" || r.Header.Get("Authorization") != "" || r.URL.RawQuery != "" {
+			t.Error("credentials must not be sent in HTTP requests")
+		}
+		switch r.URL.Path {
+		case "/healthz":
+			w.Write([]byte(`{"ok":true,"ui":"ReDawnUI"}`))
+			return
+		case "/api/v1/ws":
+		default:
+			t.Error("unexpected endpoint")
+			return
+		}
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error("upgrade failed")
+			return
+		}
+		defer conn.CloseNow()
+		ctx := r.Context()
+		authed := secret == ""
+		wsjson.Write(ctx, conn, Payload{"v": 1, "type": "event", "topic": "session", "data": Payload{"authRequired": !authed}})
+		for {
+			var req Payload
+			if wsjson.Read(ctx, conn, &req) != nil {
+				return
+			}
+			params, ok := req["params"].(Payload)
+			if !ok || req["v"] != float64(1) || req["type"] != "request" || textField(req, "id") == "" {
+				t.Error("invalid request envelope")
+				return
+			}
+			resp := Payload{"v": 1, "type": "response", "id": req["id"], "ok": true}
+			if !authed {
+				if req["method"] != "auth.login" {
+					t.Error("missing login")
+					return
+				}
+				authed = params["password"] == secret
+				if !authed {
+					resp["ok"], resp["error"] = false, Payload{"code": "UNAUTHORIZED", "message": secret}
+				} else {
+					resp["result"] = Payload{"authenticated": true}
+				}
+			} else {
+				wsjson.Write(ctx, conn, Payload{"v": 1, "type": "event", "topic": "language", "data": Payload{}})
+				resp["result"] = handle(textField(req, "method"), params)
+			}
+			if wsjson.Write(ctx, conn, resp) != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(srv.Close)
+	c, err := NewRedawnClient(srv.URL, secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.InvalidateInstances)
+	return c
+}
+
+func TestRedawnAuthAndRedirect(t *testing.T) {
+	const secret = " 测试 条件 "
+	c := nativeFixture(t, secret, func(method string, _ Payload) any {
+		if method != "instances.list" {
+			t.Error("unexpected probe method")
+		}
+		return []any{}
+	})
+	for value, state := range map[string]string{secret: "connected", "wrong": "token_invalid", "": "token_missing"} {
+		other, err := NewRedawnClient(c.Base, value)
+		if err != nil || !other.IsRedawn() || (other == c) != (value == secret) {
+			t.Fatal("bad client identity")
+		}
+		probe := other.Probe(t.Context(), false)
+		out, _ := json.Marshal(probe)
+		if probe["state"] != state || probe["auth_required"] != true || strings.Contains(string(out), secret) {
+			t.Fatal("unexpected or unsafe probe response", state)
+		}
+	}
+	var redirected atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" {
+			http.Redirect(w, r, "/else", 302)
+		} else {
+			redirected.Store(true)
+		}
+	}))
+	defer srv.Close()
+	c, _ = NewRedawnClient(srv.URL, secret)
+	if c.Probe(t.Context(), false)["ok"] == true || redirected.Load() {
+		t.Fatal("followed a redirect")
+	}
+}
+
+func TestRedawnCatalogAndControl(t *testing.T) {
+	var lists, starts atomic.Int32
+	var running atomic.Bool
+	c := nativeFixture(t, "", func(method string, p Payload) any {
+		switch method {
+		case "instances.list":
+			lists.Add(1)
+			state := "stopped"
+			if running.Load() {
+				state = "running"
+			}
+			return []Payload{{"name": "甲", "status": state, "currentTask": "Exercise", "serial": "auto"}}
+		case "scheduler.start":
+			starts.Add(1)
+			running.Store(true)
+		case "scheduler.stop":
+			running.Store(false)
+		default:
+			t.Error("unexpected native method")
+		}
+		return Payload{"instance": p["instance"]}
+	})
+	ctx := t.Context()
+	if names, ok := c.Catalog(ctx); !ok || !slices.Equal(names, []string{"甲"}) {
+		t.Fatal("catalog unavailable")
+	}
+	status, code := c.Do(ctx, "status", "甲", "", nil)
+	if code != 200 || lists.Load() != 1 || status["task"] != "Exercise" || status["serial"] != nil {
+		t.Fatal("status did not share the filtered catalog snapshot")
+	}
+	if _, code := c.Authorized(ctx, "restart", "甲", "", nil, func() bool { return lists.Load() == 1 }); code != 403 || starts.Load() != 0 {
+		t.Fatal("did not recheck authorization after reading the status")
+	}
+	if _, code := c.Do(ctx, "restart", "甲", "", nil); code != 200 {
+		t.Fatal("failed to start stopped instance", code)
+	}
+	if data, _ := c.Do(ctx, "status", "甲", "", nil); data["status"] != "running" {
+		t.Fatal("stale status after start")
+	}
+	if _, code := c.Do(ctx, "restart", "甲", "", nil); code != 409 || starts.Load() != 1 {
+		t.Fatal("restarted a running instance")
+	}
+	if _, code := c.Do(ctx, "stop", "甲", "", nil); code != 200 || running.Load() {
+		t.Fatal("stop failed")
+	}
+}
+
+func TestRedawnConfigWrites(t *testing.T) {
+	var patches atomic.Int32
+	c := nativeFixture(t, "", func(method string, p Payload) any {
+		doc := Payload{"instance": "a", "revision": "r1", "values": Payload{"Alas": Payload{"Error": Payload{"OnePushConfig": " old ", "Count": 1}}}}
+		switch method {
+		case "config.get":
+		case "config.patch":
+			patches.Add(1)
+			changes, _ := p["changes"].([]any)
+			if len(changes) != 1 || p["instance"] != "a" {
+				t.Error("not a single field patch")
+				return nil
+			}
+			change := changes[0].(Payload)
+			if change["path"] != "Alas.Error.OnePushConfig" || change["value"] != "new" || (p["revision"] != "r1" && change["expected"] != " old ") {
+				t.Error("missing field or revision guard")
+			}
+			doc["revision"] = "r2"
+		case "instances.create":
+			if len(p) != 2 || p["name"] != "b" || p["source"] != "a" {
+				t.Error("invalid copy")
+			}
+			doc["instance"] = "b"
+		default:
+			t.Error("unexpected native method")
+		}
+		return doc
+	})
+	ctx := t.Context()
+	input := Payload{"data": json.RawMessage(`{"Alas":{"Error":{"OnePushConfig":"new","Count":1.0}}}`), "revision": "outdated"}
+	if _, code := c.Do(ctx, "config", "a", "a", input); code != 409 {
+		t.Fatal("ignored stale revision")
+	}
+	input["revision"] = "r1"
+	if _, code := c.Do(ctx, "config", "a", "b", input); code != 409 {
+		t.Fatal("allowed cross-instance save")
+	}
+	if d, code := c.Do(ctx, "config", "a", "a", input); code != 200 || d["revision"] != "r2" {
+		t.Fatal("save failed", code)
+	}
+	if _, code := c.Do(ctx, "onepush", "a", "", Payload{"expected": " old ", "value": "new"}); code != 200 || patches.Load() != 2 {
+		t.Fatal("push patch failed", code)
+	}
+	if _, code := c.Do(ctx, "create", "b", "", Payload{"source": "a"}); code != 200 {
+		t.Fatal("copy failed", code)
+	}
+	if d, _ := c.Do(ctx, "config-fields", "a", "", nil); d != nil {
+		t.Fatal("legacy field API exposed a native configuration")
+	}
+}

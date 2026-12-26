@@ -62,14 +62,15 @@ func (s *Store) legacyTokenPending() bool {
 	return false
 }
 
-// rotationStatus reads one SQLite snapshot and never returns either setting's contents.
+// rotationStatus reads one SQLite snapshot and never returns credentials.
 func (s *Store) rotationStatus() (map[string]any, error) {
-	var token, push string
+	var token, redawn, push string
 	var migrated bool
 	if err := s.QueryRow(`SELECT
 		coalesce((SELECT value FROM settings WHERE key='alas_token'),''),
+		coalesce((SELECT value FROM settings WHERE key=?),''),
 		coalesce((SELECT value FROM settings WHERE key='push_onepush_config'),''),
-		EXISTS(SELECT 1 FROM settings WHERE key='_legacy_env_migrated_v1' AND lower(value) IN ('1','true','yes','on'))`).Scan(&token, &push, &migrated); err != nil {
+		EXISTS(SELECT 1 FROM settings WHERE key='_legacy_env_migrated_v1' AND lower(value) IN ('1','true','yes','on'))`, redawnPasswordSetting).Scan(&token, &redawn, &push, &migrated); err != nil {
 		return nil, err
 	}
 	key := s.CurrentKeyStatus()
@@ -102,10 +103,17 @@ func (s *Store) rotationStatus() (map[string]any, error) {
 		}
 		status["state"], status["key_source"], status["decryptable"], status["needs_rotation"] = source, source, true, old
 	}
-	if push != "" {
-		_, old, err := s.unseal("p1:", push)
+	for _, item := range []struct{ raw, prefix, failure string }{
+		{redawn, "v1:", "redawn_unreadable"},
+		{push, "p1:", "push_unreadable"},
+	} {
+		if item.raw == "" {
+			continue
+		}
+		_, old, err := s.unseal(item.prefix, item.raw)
 		if err != nil {
-			return failed("push_unreadable")
+			status["decryptable"] = false
+			return failed(item.failure)
 		}
 		if old {
 			status["needs_rotation"] = true

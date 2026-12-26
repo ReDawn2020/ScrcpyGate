@@ -1,0 +1,15 @@
+{
+  "global": ["system.ping", "schema.get", "search.content", "instances.list"],
+  "read": [
+    "config.get", "startup.get", "overview.get", "logs.get",
+    "statistics.report", "statistics.resourceFlows", "dock.report",
+    "mind.catalog", "mind.plan", "fleetTech.catalog", "fleetTech.report"
+  ],
+  "run": ["scheduler.start", "scheduler.stop", "tasks.run", "statistics.scan"],
+  "edit": [
+    "config.patch", "dock.configure", "dock.patch", "dock.stageImport",
+    "dock.review", "dock.applyPending", "dock.importLegacy", "mind.import",
+    "mind.recognize", "fleetTech.patch", "fleetTech.mergeShips", "fleetTraining.reset"
+  ],
+  "hidden": ["Alas", "Benchmark", "GameManager", "Hook", "HookOp", "PowerLimit"]
+}

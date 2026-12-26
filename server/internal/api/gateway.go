@@ -123,7 +123,10 @@ func (s *Server) restoreGateway(u *request, v handoff) bool {
 // gatewayLogin requires the private cookie corresponding to the public tab selector.
 func (s *Server) gatewayLogin(r *http.Request, u *request) bool {
 	ctx := r.URL.Query().Get("sg_ctx")
-	if ctx == "" || len(ctx) > 64 {
+	if ctx == "" {
+		return s.redawnAssetLogin(r, u)
+	}
+	if len(ctx) > 64 {
 		return false
 	}
 	cookie, e := r.Cookie("scrcpygate_alas_sid_" + ctx)

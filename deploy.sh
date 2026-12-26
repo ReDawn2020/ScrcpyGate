@@ -2471,17 +2471,19 @@ existing_database_needs_alas_key() {
 import sqlite3, sys
 try:
     conn = sqlite3.connect("file:/app/data/webscrcpy.db?mode=ro", uri=True)
-    rows = dict(conn.execute("SELECT key,value FROM settings WHERE key IN (?,?)", ("alas_token", "push_onepush_config")).fetchall())
+    rows = dict(conn.execute("SELECT key,value FROM settings WHERE key IN (?,?,?)", ("alas_token", "push_onepush_config", "alas_redawn_password")).fetchall())
     push_encrypted = str(rows.get("push_onepush_config") or "").startswith("p1:")
+    redawn_stored = bool(rows.get("alas_redawn_password"))
     needs_key = str(rows.get("alas_token") or "").startswith("v1:")
     conn.close()
 except Exception:
     sys.exit(2)
-print("push_encrypted" if push_encrypted else "encrypted" if needs_key else "clear")
+print("push_encrypted" if push_encrypted else "redawn_stored" if redawn_stored else "encrypted" if needs_key else "clear")
 ' 2>/dev/null) || return 2
   case "$key_probe_result" in
     encrypted) return 0 ;;
     push_encrypted) return 3 ;;
+    redawn_stored) return 4 ;;
     clear) return 1 ;;
     *) return 2 ;;
   esac
@@ -2544,6 +2546,7 @@ ensure_alas_token_key() {
     case "$key_probe_status" in
       0) confirm_reset_alas_token_without_key ;;
       3) die "数据库含加密通知配置但密钥文件缺失。请恢复配套密钥；ALAS Token 重置不会清除通知配置" ;;
+      4) die "数据库含 ReDawn 密码但密钥文件缺失。请恢复配套密钥；ALAS Token 重置不会清除 ReDawn 密码" ;;
       1) ;;
       *) die "无法只读检查旧数据库，未生成新密钥；请检查数据库和本地镜像后重试" ;;
     esac

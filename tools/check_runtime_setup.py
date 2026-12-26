@@ -13,18 +13,40 @@ from deploy import runtime
 
 class SetupTests(unittest.TestCase):
     def test_first_visit_is_read_only(self):
-        settings = dict(enabled=False, token_set=False, base_url=setup.DEFAULT)
-        with patch.object(setup.alas, "public_settings", return_value=settings), \
-                patch.object(setup.storage, "get_setting", return_value="false") as skip, \
+        defaults = dict(setup.storage.DEFAULT_SETTINGS)
+        with patch.object(setup.storage, "get_settings", return_value=defaults) as read, \
+                patch.object(setup.storage, "list_user_alas_bindings", return_value=[]) as bindings, \
+                patch.object(setup.storage, "update_settings") as update, \
                 patch.object(setup, "probe") as probe, patch.object(setup, "request_host") as host:
             self.assertTrue(setup.initial())
-            skip.return_value = "true"
+            read.return_value = dict(defaults, alas_redawn_url=setup.DEFAULT)
+            self.assertTrue(setup.initial())
+            for key, value in (("alas_setup_skipped", "true"), ("alas_mode", "gyre"),
+                               ("alas_current_config", "custom"), ("alas_token", "legacy"),
+                               (setup.storage.LEGACY_ALAS_TOKEN_PENDING_SETTING, "true"),
+                               (setup.alas.REDAWN_PASSWORD_KEY, "stored"), ("alas_redawn_ready", "true")):
+                with self.subTest(key=key):
+                    read.return_value = {**defaults, key: value}
+                    self.assertFalse(setup.initial())
+            read.return_value = defaults
+            bindings.return_value = [{"config_name": "custom"}]
             self.assertFalse(setup.initial())
-            skip.return_value = "false"
-            settings["token_set"] = True
-            self.assertFalse(setup.initial())
+            update.assert_not_called()
             probe.assert_not_called()
             host.assert_not_called()
+
+    def test_skip_only_sets_mode_on_fresh_install(self):
+        defaults = dict(setup.storage.DEFAULT_SETTINGS)
+        skipped = {"alas_setup_skipped": "true"}
+        with patch.object(setup.storage, "list_user_alas_bindings", return_value=[]) as bindings, \
+                patch.object(setup.storage, "update_settings") as save:
+            setup.skip("redawn")
+            changes = save.call_args.args[0]
+            self.assertEqual(changes(defaults), dict(skipped, alas_mode="redawn"))
+            self.assertEqual(changes(dict(defaults, alas_token="legacy")), skipped)
+            self.assertEqual(changes(dict(defaults, alas_mode="gyre")), skipped)
+            bindings.return_value = [{"config_name": "custom"}]
+            self.assertEqual(changes(defaults), skipped)
 
     def test_invalid_or_unprotected_runtime_preserves_settings(self):
         with patch.object(setup.storage, "update_settings") as update, \

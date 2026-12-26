@@ -14,11 +14,16 @@
       /* ===== 全局状态 ===== */
       var serviceEnabled = false;
       var serviceKnown = false;
+      var activeMode = 'redawn';
+      var defaultAlasUrl = 'http://127.0.0.1:22267';
+      var savedUrls = { redawn: defaultAlasUrl, gyre: defaultAlasUrl };
+      var drawerFields = { mode: 'alasMode', url: 'alasRuntimeUrl', secret: 'alasTokenInput', urlLabel: 'alasUrlLabel', secretLabel: 'alasSecretLabel', hint: 'alasWebuiHint' };
+      var setupFields = { mode: 'setupMode', url: 'setupUrl', secret: 'setupSecret', urlLabel: 'setupUrlLabel', secretLabel: 'setupSecretLabel', hint: 'setupWebuiHint' };
+      var draftCheck = null, checkSequence = 0;
       var connState = 'unchecked'; /* unchecked / connected / timeout / unreachable / token-missing */
       var lastCheckText = '—';
       var tokenConfigured = false;
       var tokenKnown = false;
-      var tokenUpdatedAt = '—';
       // 服务端 ALAS Token 加密密钥状态（{configured, valid, source}）；
       // 旧服务端不带该字段时为 null，页面不做提示。
       var tokenKeyState = null;
@@ -185,6 +190,10 @@
       }
       function closeDrawer(id) {
         var maskId = id === 'alasConnDrawer' ? 'alasConnMask' : 'alasLinkMask';
+        if (id === 'alasConnDrawer') {
+          $('alasTokenInput').value = '';
+          checkSequence++;
+        }
         if ($(id).contains(document.activeElement)) {
           var opener = drawerOpeners[id];
           if (opener && opener.isConnected && !opener.disabled && !opener.closest('[inert]')) opener.focus({ preventScroll: true });
@@ -243,6 +252,9 @@
          DEVICES = (Array.isArray(devices) ? devices : []).map(normalizeAlasDevice).filter(function (x) { return x.id; });
          CONFIGS = (Array.isArray(configs) ? configs : []).map(normalizeAlasConfig).filter(function (c) { return c.id; });
          RELS = (Array.isArray(relations) ? relations : []).map(normalizeAlasRel).filter(function (r) { return r.id && r.userId && r.cfgId; });
+         activeMode = d.mode === 'gyre' ? 'gyre' : 'redawn';
+         savedUrls = { redawn: d.redawnUrl || defaultAlasUrl, gyre: d.gyreUrl || defaultAlasUrl };
+         if (d.runtimeUrl || d.runtimeURL) savedUrls[activeMode] = d.runtimeUrl || d.runtimeURL;
          var serviceValue = d.serviceEnabled !== undefined ? d.serviceEnabled : d.enabled;
          serviceKnown = typeof serviceValue === 'boolean';
          serviceEnabled = serviceKnown && serviceValue;
@@ -252,13 +264,10 @@
           tokenConfigured = tokenKnown && tokenValue;
           workbenchAlasVisible = d.workbenchAlasVisible !== false && d.workbench_alas_visible !== false;
           tokenKeyState = d.tokenKey || d.token_key || null;
-         tokenUpdatedAt = d.tokenUpdatedAt || d.tokenUpdatedAtText || '—';
          lastCheckText = d.lastCheckAt || d.lastCheckText || '—';
          syncTimeText = d.syncedAt || d.syncTime || '—';
          alasExternalUrl = safeExternalUrl(d.externalUrl || d.alasUrl || d.openUrl || '');
-          $('alasServiceEnabled').checked = serviceEnabled;
-          $('alasWorkbenchVisible').checked = workbenchAlasVisible;
-         $('alasRuntimeUrl').value = d.runtimeUrl || d.runtimeURL || '';
+         if (!$('alasConnDrawer').classList.contains('open')) resetDrawerFields();
          dataState = 'ready';
          syncState = CONFIGS.length ? 'ready' : 'empty';
          if (selectedUserId && !userById(selectedUserId)) { selectedUserId = null; }
@@ -344,31 +353,55 @@
           conflictsList: CONFIGS.filter(function (c) { return conflictIds[c.id] === 1; })
         };
       }
-       function connChipState() {
+       function connChipState(state, mode) {
+         var native = (mode || activeMode) === 'redawn';
          var map = {
            unchecked: { cls: 'alas-none', text: statusText('unknown') },
            connected: { cls: 'online', text: statusText('connected') },
            timeout: { cls: 'offline', text: statusText('timeout') },
            unreachable: { cls: 'offline', text: statusText('unreachable') },
-           'token-missing': { cls: 'offline', text: statusText('token_missing') },
-           token_missing: { cls: 'offline', text: statusText('token_missing') },
-           token_invalid: { cls: 'offline', text: statusText('token_invalid') },
-           token_error: { cls: 'offline', text: tr('Token 解密失败') },
+           token_missing: { cls: 'offline', text: native ? tr('需要 WebUI 密码') : statusText('token_missing') },
+           token_invalid: { cls: 'offline', text: native ? tr('WebUI 密码无效') : statusText('token_invalid') },
+           token_error: { cls: 'offline', text: native ? tr('凭据解密失败') : tr('Token 解密失败') },
+           unprotected: { cls: 'offline', text: tr('未启用认证') },
+           invalid_response: { cls: 'offline', text: tr('响应无效') },
+           error: { cls: 'offline', text: statusText('error') },
            invalid_url: { cls: 'alas-none', text: tr('地址无效') },
            http_error: { cls: 'offline', text: statusText('http_error') }
          };
-        return map[connState] || map.unchecked;
+        return map[(state || connState).replace('token-missing', 'token_missing')] || map.unchecked;
       }
-       function renderTokenKeyWarning() {
-         var box = $('alasTokenKeyWarning');
-         if (!box) return;
-         box.hidden = !(tokenKeyState && tokenKeyState.valid === false);
+       function renderConnectionStatus() {
+         var mode = $('alasMode').value;
+         var native = mode === 'redawn';
+         var saved = mode === activeMode && $('alasRuntimeUrl').value.trim() === savedUrls[mode];
+         var configured = saved && tokenConfigured;
+         var tokenChip = $('alasTokenChip');
+         tokenChip.className = 'inline-chip ' + (configured ? 'online' : 'alas-none');
+         tokenChip.textContent = !tokenKnown ? statusText('unknown') : native
+           ? tr(configured ? '连接已验证' : '尚未验证') : tr(configured ? '已配置' : '缺失');
+         $('alasTokenClearBtn').hidden = !configured;
+         $('alasTokenKeyWarning').hidden = !(tokenKeyState && tokenKeyState.valid === false && (!native || $('alasTokenInput').value));
+         var result = draftCheck || { state: saved ? connState : 'unchecked', checkedAt: saved ? lastCheckText : '—' };
+         var chip = connChipState(result.state, mode);
+         $('alasLastCheckText').textContent = result.checkedAt;
+         $('alasConnResultChip').className = 'inline-chip ' + chip.cls;
+         $('alasConnResultChip').textContent = chip.text;
+         $('alasMatchBtn').hidden = !saved || !configured || !serviceEnabled;
        }
        function renderStats() {
          var s = computeStats();
          var c = connChipState();
-        /* 状态条 */
-        var dot = $('alasStatusDot');
+         /* 状态条 */
+         var dot = $('alasStatusDot');
+         $('alasStatusMode').textContent = activeMode === 'redawn' ? 'ReDawn · WebUI' : 'Gyre · Runtime';
+         $('alasDownloadBtn').hidden = activeMode !== 'gyre';
+         $('alasConnBtn').disabled = !serviceKnown;
+         $('alasCreateBtn').hidden = activeMode !== 'redawn' || !serviceKnown;
+         $('alasCreateBtn').disabled = !serviceEnabled || !tokenConfigured;
+         $('alasNativeFeatures').hidden = activeMode !== 'redawn';
+         $('alasGyreFeatures').hidden = $('alasVisibilityCard').hidden = activeMode === 'redawn';
+         $('alasTabFeaturesBadge').hidden = activeMode === 'redawn';
         dot.className = 'alas-status-dot ' + (c.cls === 'online' ? 'ok' : (c.cls === 'alas-none' ? '' : 'bad'));
          $('alasStatusRuntime').textContent = dataState === 'error' ? statusText('unreachable', '不可用', 'Unavailable') : (dataState === 'loading' ? tr('加载中…') : c.text);
          $('alasStatusService').textContent = dataState === 'ready' ? (serviceKnown ? (serviceEnabled ? tr('已启用') : statusText('disabled')) : statusText('unknown')) : tr('未加载');
@@ -385,22 +418,7 @@
         banner.hidden = s.conflicts === 0;
         $('alasConflictBannerText').textContent = tr('发现 ') + s.conflicts + ' ' + tr('条配置归属冲突');
         /* 连接抽屉内状态 */
-        var tokenChip = $('alasTokenChip');
-        if (!tokenKnown) {
-          tokenChip.className = 'inline-chip alas-none';
-           tokenChip.textContent = statusText('unknown');
-        } else if (tokenConfigured) {
-          tokenChip.className = 'inline-chip online';
-           tokenChip.textContent = tr('已配置 · 更新于 ' + tokenUpdatedAt);
-        } else {
-          tokenChip.className = 'inline-chip alas-none';
-           tokenChip.textContent = tr('缺失');
-        }
-         $('alasLastCheckText').textContent = lastCheckText;
-         renderTokenKeyWarning();
-        var chipEl = $('alasConnResultChip');
-        chipEl.className = 'inline-chip ' + (c.cls === 'online' ? 'online' : (c.cls === 'alas-none' ? 'alas-none' : 'offline'));
-        chipEl.textContent = c.text;
+         renderConnectionStatus();
         var svcChip = $('alasServiceChip');
          if (svcChip) {
            svcChip.className = 'chip ' + (!serviceKnown ? 'info' : (serviceEnabled ? 'ok' : 'warn'));
@@ -412,12 +430,11 @@
            workbenchChip.textContent = workbenchAlasVisible ? tr('工作台显示') : tr('工作台已隐藏');
          }
          $('alasSyncBtn').disabled = !serviceEnabled || !window.ScrcpyGateApi.isConfigured('alas.overview');
-         $('alasCheckConnBtn').disabled = !window.ScrcpyGateApi.isConfigured('alas.connection.check');
+          $('alasCheckConnBtn').disabled = $('alasCheckConnBtn').classList.contains('loading') || !window.ScrcpyGateApi.isConfigured('alas.connection.check');
          $('alasRefreshAllBtn').disabled = !window.ScrcpyGateApi.isConfigured('alas.overview');
          $('alasAddRelBtn').disabled = !window.ScrcpyGateApi.isConfigured('alas.relations.create');
          $('alasSavePermBtn').disabled = !serviceEnabled || !window.ScrcpyGateApi.isConfigured('alas.relations.update');
          $('alasCfgRefreshState').disabled = !serviceEnabled || !window.ScrcpyGateApi.isConfigured('alas.config.status');
-         $('alasCfgPrimaryBtn').disabled = !serviceEnabled || !window.ScrcpyGateApi.isConfigured('alas.config.action');
        }
        function userStatusChip(u) {
           if (u.status === 'disabled') { return { cls: 'danger', text: statusText('disabled') }; }
@@ -474,7 +491,9 @@
       }
       function runtimeText(value) {
         var state = String(value || '').toLowerCase();
-        if (state === 'running') { return statusText('running'); }
+         if (state === 'running') { return statusText('running'); }
+         if (state === 'updating') { return tr('更新中'); }
+         if (state === 'starting' || state === 'stopping') { return tr('状态同步中'); }
         if (state === 'connected' || state === 'online') { return statusText('connected'); }
         if (state === 'stopped' || state === 'idle') { return statusText('stopped'); }
         if (state === 'error') { return statusText('error'); }
@@ -500,11 +519,11 @@
           out += remaining.map(function (c) {
             return '<div class="alas-assignment-row">'
               + '<div class="alas-assignment-main"><strong data-i18n-skip>' + esc(c.name) + '</strong><span>自动授权 · 无需关联</span></div>'
-              + '<div class="alas-assignment-main"><strong>' + runtimeText(c.runtime) + '</strong><span>Runtime 状态</span></div>'
+              + '<div class="alas-assignment-main"><strong>' + runtimeText(c.runtime) + '</strong><span>运行状态</span></div>'
               + '<div class="alas-permissions"><span class="chip info">管理员权限</span></div>'
               + '</div>';
           }).join('');
-          list.innerHTML = out || '<div class="alas-rel-empty">Runtime 配置目录为空</div>';
+          list.innerHTML = out || '<div class="alas-rel-empty">暂无 ALAS 配置</div>';
           refreshIcons();
           return;
         }
@@ -529,7 +548,7 @@
         return '<div class="alas-assignment-row" data-rid="' + esc(r.id) + '">'
           + '<div class="alas-assignment-main"><strong data-i18n-skip>' + esc(cfg.name) + '</strong><span>' + esc(subTxt) + '</span></div>'
           + '<div class="alas-assignment-main"><strong data-i18n-skip>' + esc(dev ? dev.name : '设备未绑定') + '</strong><span>绑定设备</span></div>'
-          + '<div class="alas-assignment-main"><strong>' + runtimeText(cfg.runtime) + '</strong><span>Runtime 状态</span></div>'
+          + '<div class="alas-assignment-main"><strong>' + runtimeText(cfg.runtime) + '</strong><span>运行状态</span></div>'
           + '<div class="alas-permissions">'
           + '<span class="chip ' + (r.run ? 'ok' : '') + '">' + (r.run ? '允许运行' : '仅查看') + '</span>'
           + '<span class="chip ' + (r.edit ? 'info' : '') + '">' + (r.edit ? '允许编辑' : '不可编辑') + '</span>'
@@ -556,7 +575,7 @@
         $('alasAddRelBtn').hidden = u.role === 'admin';
         var showExpiryNotice = u.role !== 'admin' && u.status === 'expired' && rels.length > 0;
         $('alasExpiredNote').hidden = !showExpiryNotice;
-        $('alasExpiredNoteText').textContent = showExpiryNotice ? tr('账户已到期，请检查已关联的 ALAS 配置运行状态') : '';
+        $('alasExpiredNoteText').textContent = showExpiryNotice ? tr(activeMode === 'redawn' ? '账户已到期，原生实例不会自动停止，请检查运行状态。' : '账户已到期，请检查已关联的 ALAS 配置运行状态') : '';
         var conflictIds = computeStats().conflictsList.map(function (c) { return c.id; });
         var hasConflict = false, conflictCfgName = '';
         for (var i = 0; i < rels.length; i++) {
@@ -599,8 +618,10 @@
             list.innerHTML = '<div class="alas-sync-state">' + icon('plug') + '<div>' + esc(tr(needsSetup ? 'ALAS 服务未启用' : 'ALAS 服务未连接'))
               + '</div><button type="button" class="btn-ghost" id="alas-empty-connect">' + esc(tr('连接设置')) + '</button></div>';
             $('alas-empty-connect').onclick = function () { $('alasConnBtn').click(); };
+          } else if (activeMode === 'redawn' && tokenConfigured) {
+            list.innerHTML = '<div class="alas-sync-state">' + icon('folder-open') + '<div>' + esc(tr('连接已验证')) + '</div><small>' + esc(tr('暂无实例，点击右上角“新建实例”开始。')) + '</small></div>';
           } else {
-            list.innerHTML = '<div class="alas-sync-state">' + icon('folder-open') + '<div>Runtime 配置目录为空</div><small>点击右上角刷新目录重试</small></div>';
+            list.innerHTML = '<div class="alas-sync-state">' + icon('folder-open') + '<div>暂无 ALAS 配置</div><small>点击右上角刷新目录重试</small></div>';
           }
           refreshIcons();
           return;
@@ -631,12 +652,16 @@
       }
       function stopReasonText(cfg) {
         if (!cfg.stopReason) { return ''; }
-        if (cfg.stopReason === 'expired') { return '停止原因：账户到期，ALAS 自动停止'; }
+        if (cfg.stopReason === 'expired') { return activeMode === 'redawn' ? '账户已到期' : '停止原因：账户到期，ALAS 自动停止'; }
         if (cfg.stopReason === 'permission') { return '停止原因：权限不足'; }
         if (cfg.stopReason === 'device') { return '停止原因：绑定设备失效'; }
         return String(cfg.stopReason);
       }
        function renderCfgDetail() {
+         var native = activeMode === 'redawn';
+         $('alasCfgNote').textContent = tr(native ? '手动停止由 ALAS 收尾。巡检仅报告异常，账户到期不会自动停止实例。' : '配置内容由 ALAS 页面管理');
+         $('alasCfgAssignBtn').hidden = true;
+         $('alasCopyBtn').hidden = true;
          if (!selectedCfgId || !cfgById(selectedCfgId)) { $('alasCfgDetailName').textContent = tr('请选择配置'); $('alasCfgDetailChips').innerHTML = ''; ['alasCfgOwner','alasCfgDevice','alasCfgDefault','alasCfgRun','alasCfgEdit','alasCfgError','alasCfgRunTask'].forEach(function (id) { $(id).textContent = '—'; }); $('alasCfgOpenAlas').href = '#'; $('alasCfgPrimaryBtn').disabled = true; return; }
         var cfg = cfgById(selectedCfgId);
         $('alasCfgDetailName').textContent = cfg.name;
@@ -664,17 +689,21 @@
         var runTxt = runtimeText(cfg.runtime);
         $('alasCfgDetailChips').innerHTML =
           '<span class="chip ' + runCls + '">' + runTxt + '</span>'
-          + '<span class="chip ' + (cfg.inRuntime ? 'info' : 'cyan') + '">' + (cfg.inRuntime ? '已进入 Runtime' : '仅关联记录') + '</span>'
+          + '<span class="chip ' + (cfg.inRuntime ? 'info' : 'cyan') + '">' + (cfg.inRuntime ? (activeMode === 'redawn' ? '原生实例' : '已进入 Runtime') : '仅关联记录') + '</span>'
           + (rels.length > 1 ? '<span class="chip info">多人共享</span>' : '');
          $('alasCfgRunTask').textContent = cfg.task || '—';
         var assignBtn = $('alasCfgAssignBtn');
         if (assignBtn) { assignBtn.hidden = !cfg.inRuntime; }
+        $('alasCopyBtn').hidden = !native || !cfg.inRuntime;
+        $('alasCopyBtn').disabled = $('alasCreateBtn').disabled;
         setExternalLink($('alasCfgOpenAlas'), safeExternalUrl(cfg.openUrl) || alasExternalUrl);
         var btn = $('alasCfgPrimaryBtn');
+        btn.disabled = !serviceEnabled || !window.ScrcpyGateApi.isConfigured('alas.config.action') ||
+          (native && (!cfg.inRuntime || ['running', 'stopped', 'idle', 'error'].indexOf(cfg.runtime) < 0));
         if (cfg.runtime === 'running') {
           btn.className = 'btn-primary danger';
           btn.innerHTML = icon('square') + '<span>停止配置</span>';
-        } else if (cfg.runtime === 'error') {
+        } else if (cfg.runtime === 'error' && !native) {
           btn.className = 'btn-primary danger';
           btn.innerHTML = icon('rotate-cw') + '<span>重启异常配置</span>';
         } else {
@@ -689,7 +718,8 @@
         renderUsers();
         renderUserDetail();
         renderConfigs();
-        if (selectedCfgId) { renderCfgDetail(); }
+        renderCfgDetail();
+        if (currentView === 'features' && activeMode === 'gyre') { loadFeatures(); renderFeatures(); loadVisibility(); }
       }
       /* ===== 视图切换 ===== */
       function switchView(v) {
@@ -706,7 +736,7 @@
         if (featuresView) { featuresView.hidden = v !== 'features'; }
         if (v === 'users') { renderUsers(); renderUserDetail(); }
         if (v === 'configs') { renderConfigs(); if (selectedCfgId) { renderCfgDetail(); } }
-        if (v === 'features') { loadFeatures(); renderFeatures(); loadVisibility(); }
+        if (v === 'features' && activeMode === 'gyre') { loadFeatures(); renderFeatures(); loadVisibility(); }
       }
       /* ===== 隐藏范围（只读）=================================================
          隐藏清单已写死在服务端（app/alas_visibility.py 的 HIDDEN_ALAS_ENTRY_RULES 与
@@ -969,7 +999,7 @@
           return item.role !== 'admin' || (mode === 'edit' && rel && item.id === rel.userId);
         }).map(function (item) { return { value: item.id, label: item.name }; }));
         var devOpts = [{ value: '', label: '选择设备' }].concat(DEVICES.map(function (item) { return { value: item.id, label: item.name + (item.online === true ? '' : '（' + tr(item.connectionLabel || (item.online === false ? '离线' : '未检查')) + '）') }; }));
-        var cfgOpts = [{ value: '', label: '选择 Runtime 配置' }].concat(CONFIGS.filter(function (item) { return item.inRuntime; }).map(function (item) { return { value: item.id, label: item.name + (item.task && item.task !== '—' ? ' · ' + item.task : '') }; }));
+        var cfgOpts = [{ value: '', label: '选择配置' }].concat(CONFIGS.filter(function (item) { return item.inRuntime; }).map(function (item) { return { value: item.id, label: item.name + (item.task && item.task !== '—' ? ' · ' + item.task : '') }; }));
         fillSelect($('alasLinkUser'), userOpts, u ? u.id : '');
         fillSelect($('alasLinkDevice'), devOpts, (rel && rel.device) || (cfg && cfg.device) || '');
         var cfgVal = '';
@@ -998,7 +1028,7 @@
          var cfgSel = $('alasLinkConfig').value;
          if (!userId) { toast('请选择关联用户', 'error'); return false; }
          if (!device) { toast('请选择关联设备', 'error'); return false; }
-         if (!cfgSel) { toast('请选择 Runtime 配置', 'error'); return false; }
+         if (!cfgSel) { toast('请选择配置', 'error'); return false; }
          var cfg = cfgById(cfgSel);
          if (!cfg) { toast('请选择有效的配置', 'error'); return false; }
          var cfgId = cfg.id;
@@ -1050,17 +1080,61 @@
          });
          return true;
        }
+       function openInstanceDialog(source) {
+         var session = window.ScrcpyGateSession && window.ScrcpyGateSession.current();
+         if (!session || !(session.roleKey === 'admin' || session.role === '管理员' || session.isAdmin === true)) return;
+         if (activeMode !== 'redawn' || !tokenConfigured || !guardService('alas.instances.create')) return;
+         var form = document.createElement('form');
+         form.className = 'alas-field';
+         form.innerHTML = (source ? '<small>' + esc(tr('复制自：')) + '<b data-i18n-skip>' + esc(source) + '</b></small>' : '')
+           + '<label for="alasInstanceName">' + esc(tr('新实例名称')) + '</label>'
+           + '<input class="alas-input" id="alasInstanceName" autocomplete="off" required maxlength="64" aria-describedby="alasInstanceHint">'
+           + '<small id="alasInstanceHint">' + esc(tr('可用字母、汉字、数字、下划线、短横线和内部空格，最长 64 个字符。')) + '</small>';
+         var input = form.querySelector('input'), pending = false;
+         form.onsubmit = function (e) { e.preventDefault(); $('alasConfirmOk').click(); };
+         confirmModal({ title: source ? '复制实例' : '新建实例', bodyNode: form, okText: source ? '复制实例' : '新建实例', onConfirm: function (close, loading) {
+           if (pending || activeMode !== 'redawn' || !input.reportValidity()) return;
+           var name = input.value;
+           if (name !== name.trim() || !/^[\p{L}\p{N}_ -]+$/u.test(name)) { toast('实例名称格式无效', 'error'); return; }
+           if (name.startsWith('template') || /^(template|deploy|con|prn|aux|nul|(com|lpt)[1-9])$/i.test(name)) { toast('实例名称为保留名称，请换一个名称。', 'error'); return; }
+           if (CONFIGS.some(function (c) { return c.inRuntime && c.name.toLowerCase() === name.toLowerCase(); })) { toast('实例名称已存在', 'error'); return; }
+           var body = { name: name };
+           if (source) body.source = source;
+           pending = true; loading(true);
+           window.ScrcpyGateApi.configured('alas.instances.create', { method: 'POST', body: body }).then(function (payload) {
+             if (form.isConnected) { loading(false); close(); }
+             toast(source ? '实例已复制' : '实例已创建', 'success');
+             selectedCfgId = unwrapData(payload).config || name;
+             cfgQuery = $('alasCfgSearch').value = '';
+             return loadOverview(false);
+           }).catch(function (error) {
+             pending = false;
+             if (form.isConnected) loading(false);
+             toast(apiError(error), 'error');
+           });
+         } });
+         input.focus();
+       }
        function performConfigAction(action, successText) {
          if (!selectedCfgId || !guardService('alas.config.action')) { return; }
          var cfg = cfgById(selectedCfgId);
-        confirmModal({ title: action === 'stop' ? '停止配置' : (action === 'restart' ? '重启异常配置' : '启动配置'), body: '确定对配置「' + (cfg ? cfg.name : '') + '」执行此操作？', danger: action !== 'start', okText: action === 'stop' ? '停止' : (action === 'restart' ? '重启' : '启动'), onConfirm: function (close, loading) {
+         var mode = activeMode;
+         var message = '确定对配置「' + cfg.name + '」执行此操作？';
+         if (mode === 'redawn' && action === 'stop') message += ' ' + tr('停止时 ALAS 会执行收尾操作，可能关闭模拟器。');
+         confirmModal({ title: action === 'stop' ? '停止配置' : (action === 'restart' ? '重启异常配置' : '启动配置'), body: message, danger: action !== 'start', okText: action === 'stop' ? '停止' : (action === 'restart' ? '重启' : '启动'), onConfirm: function (close, loading) {
+           if (mode !== activeMode) { close(); return; }
            loading(true);
-           window.ScrcpyGateApi.configured('alas.config.action', { method: 'POST', params: { id: selectedCfgId }, body: { action: action, configId: selectedCfgId, deviceId: cfg && (cfg.deviceId || cfg.device) || '' } }).then(function () { return loadOverview(false); }).then(function () { loading(false); close(); toast(successText, 'success'); }).catch(function (error) { loading(false); toast(apiError(error), 'error'); });
+           window.ScrcpyGateApi.configured('alas.config.action', { method: 'POST', params: { id: cfg.id }, body: { action: action, configId: cfg.id, deviceId: cfg.device || '' } }).then(function () { return loadOverview(false); }).then(function () { loading(false); close(); toast(successText, 'success'); }).catch(function (error) { loading(false); toast(apiError(error), 'error'); });
          } });
        }
        function runPrimaryCfg() {
          var cfg = cfgById(selectedCfgId);
-         if (!cfg) { return; }
+         if (!cfg || $('alasCfgPrimaryBtn').disabled) return;
+         if (activeMode === 'redawn') {
+           var stopping = cfg.runtime === 'running';
+           performConfigAction(stopping ? 'stop' : 'start', stopping ? '停止请求已提交，请等待 ALAS 收尾。' : '操作请求已提交');
+           return;
+         }
          performConfigAction(cfg.runtime === 'running' ? 'stop' : (cfg.runtime === 'error' ? 'restart' : 'start'), cfg.runtime === 'running' ? '配置已停止' : (cfg.runtime === 'error' ? '配置已重启' : '配置已启动'));
        }
        function deleteRelation(relId) {
@@ -1071,27 +1145,102 @@
            toast(warning ? '关联已删除；ALAS 推送配置需检查或停用后重试' : '关联已删除', warning ? 'info' : 'success');
          }).catch(function (error) { toast(apiError(error), 'error'); });
        }
+       // Both forms keep per-mode URL drafts, but never cache draft credentials.
+       function selectConnectionMode(fields, mode, initialUrls) {
+         var url = $(fields.url), secret = $(fields.secret);
+         if (initialUrls) fields.urls = Object.assign({}, initialUrls);
+         else fields.urls[fields.current] = url.value;
+         fields.current = $(fields.mode).value = mode;
+         url.value = fields.urls[mode];
+         secret.value = '';
+         var native = mode === 'redawn';
+         $(fields.hint).hidden = !native;
+         $(fields.urlLabel).textContent = native ? 'WebUI URL' : 'Runtime URL';
+         $(fields.secretLabel).textContent = native ? tr('WebUI 密码（可选）') : 'API Token';
+         secret.maxLength = native ? 256 : 512;
+         if (fields === setupFields) {
+           secret.required = !native;
+           $('setupSecretHint').hidden = !native;
+           setupStep(native ? 'manual' : 'choose');
+         } else {
+           secret.placeholder = tr(native ? '留空仅沿用此地址已保存的密码。' : '留空仅沿用此地址已保存的 Token。');
+           $('alasTokenClearBtn').textContent = tr(native ? '清除连接凭据' : '清除已保存 Token');
+           $('alasTokenKeyWarningText').textContent = tr(native
+             ? '保存 WebUI 密码需要先配置 ALAS_TOKEN_ENCRYPTION_KEY。'
+             : '服务端未配置 ALAS Token 加密密钥，保存 Token 会被拒绝；请注入 ALAS_TOKEN_ENCRYPTION_KEY 或运行 python -m app.cli generate-alas-key');
+           clearDraftCheck();
+         }
+       }
+       function resetDrawerFields() {
+         $('alasServiceEnabled').checked = serviceEnabled;
+         $('alasWorkbenchVisible').checked = workbenchAlasVisible;
+         selectConnectionMode(drawerFields, activeMode, savedUrls);
+       }
+       function clearDraftCheck() {
+         checkSequence++;
+         draftCheck = null;
+         $('alasCompanionVersion').textContent = '';
+         renderConnectionStatus();
+       }
+       function validateConnectionUrl(fields) {
+         // Accept host:port before the browser validates the URL, including Enter in the wizard.
+         var input = $(fields.url), address = input.value.trim();
+         if (address && address.indexOf('://') < 0) input.value = 'http://' + address;
+         return input.reportValidity();
+       }
+       function connectionBody(fields) {
+         var body = { mode: $(fields.mode).value };
+         var url = $(fields.url).value.trim(), secret = $(fields.secret).value;
+         if (fields === setupFields) body.url = url;
+         else body.runtimeUrl = url;
+         if (body.mode === 'redawn') {
+           if (secret) body.webui_password = secret;
+         } else if (secret.trim()) body.token = secret.trim();
+         return body;
+       }
+       var webuiMessages = {
+         token_missing: '需要 WebUI 密码',
+         token_invalid: 'WebUI 密码无效',
+         token_error: '凭据解密失败',
+         key_missing: '保存 WebUI 密码需要先配置 ALAS_TOKEN_ENCRYPTION_KEY。',
+         invalid: '请检查 WebUI 地址、访问白名单和密码。',
+         invalid_url: '请检查 WebUI 地址和访问白名单。',
+         unprotected: '跨主机连接须在 WebUI 启用密码认证。',
+         invalid_response: '未识别为 ALAS++ WebUI，请检查地址和版本。',
+         http_error: 'WebUI 响应异常',
+         timeout: '连接超时',
+         unreachable: '当前环境无法连接此地址。桥接容器内的本机指容器自身。'
+       };
        function checkConnection(done) {
          // 连接检查允许在服务未启用时执行(先探地址、再启用保存),只要求接口已配置。
          if (!window.ScrcpyGateApi.isConfigured('alas.connection.check')) { toast('接口尚未配置：alas.connection.check', 'error'); return; }
+         if (!validateConnectionUrl(drawerFields)) return;
+         var seq = ++checkSequence, body = connectionBody(drawerFields);
          var btn = $('alasCheckConnBtn'); setLoading(btn, true, '检查中…'); btn.disabled = true;
-         window.ScrcpyGateApi.configured('alas.connection.check', { method: 'POST', body: { runtimeUrl: $('alasRuntimeUrl').value.trim() } }).then(function (payload) {
+         window.ScrcpyGateApi.configured('alas.connection.check', { method: 'POST', body: body }).then(function (payload) {
+           if (seq !== checkSequence) return;
            var d = unwrapData(payload);
            var version = d.runtimeVersion || '';
            var bundled = d.companionVersion || '';
            var hint = $('alasCompanionVersion');
-           if (hint) {
+           if (hint && body.mode === 'gyre') {
              var older = /^\d+\.\d+\.\d+$/.test(version) && bundled &&
                version.localeCompare(bundled, 'en', { numeric: true }) < 0;
              hint.textContent = version ? '远端 ' + version + (older ? ' · 可升级至 ' + bundled : '') : '';
            }
-           connState = d.state || d.status || (d.connected ? 'connected' : 'unreachable'); lastCheckText = d.checkedAt || nowTime(); if (d.tokenConfigured !== undefined) { tokenConfigured = !!d.tokenConfigured; tokenKnown = true; } renderStats(); if (done) { done(connState); }
-         }).catch(function (error) { $('alasCompanionVersion').textContent = ''; connState = error.code === 'TIMEOUT' ? 'timeout' : 'unreachable'; lastCheckText = nowTime(); renderStats(); toast(apiError(error), 'error'); if (done) { done(connState); } }).finally(function () { setLoading(btn, false); renderStats(); });
+           // A successful probe does not save credentials or switch the active service.
+           draftCheck = { state: d.state || (d.connected ? 'connected' : 'unreachable'), checkedAt: d.checkedAt || nowTime() };
+           done(draftCheck.state, body.mode);
+         }).catch(function (error) {
+           if (seq !== checkSequence) return;
+           draftCheck = { state: error.code === 'TIMEOUT' ? 'timeout' : 'unreachable', checkedAt: nowTime() };
+           toast(apiError(error), 'error');
+         }).finally(function () { setLoading(btn, false); renderStats(); });
        }
        function runSync(done) {
          if (!guardService('alas.overview')) { return; }
          var btn = $('alasSyncBtn'); setLoading(btn, true, '同步中…');
-         loadOverview(false).then(function () { if (done) { done(syncState); } toast(CONFIGS.length ? '配置目录已同步' : 'Runtime 配置目录为空', CONFIGS.length ? 'success' : 'info'); }).catch(function () { if (done) { done('error'); } }).finally(function () { setLoading(btn, false); renderAll(); });
+         loadOverview(false).then(function () { if (done) { done(syncState); } toast(CONFIGS.length ? '配置目录已同步' : '暂无 ALAS 配置', CONFIGS.length ? 'success' : 'info'); }).catch(function () { if (done) { done('error'); } }).finally(function () { setLoading(btn, false); renderAll(); });
        }
        function refreshAll() {
          var btn = $('alasRefreshAllBtn'); if (!window.ScrcpyGateApi.isConfigured('alas.overview')) { toast('接口尚未配置：alas.overview', 'error'); return; }
@@ -1102,7 +1251,10 @@
       document.querySelectorAll('.alas-tab').forEach(function (tab) {
         tab.addEventListener('click', function () { switchView(tab.getAttribute('data-view')); });
       });
-      $('alasConnBtn').addEventListener('click', function () { openDrawer('alasConnDrawer'); });
+      $('alasConnBtn').addEventListener('click', function () { resetDrawerFields(); openDrawer('alasConnDrawer'); });
+      $('alasMode').onchange = function () { selectConnectionMode(drawerFields, this.value); };
+      $('setupMode').onchange = function () { selectConnectionMode(setupFields, this.value); };
+      $('alasRuntimeUrl').oninput = $('alasTokenInput').oninput = clearDraftCheck;
       document.querySelectorAll('[data-close-drawer]').forEach(function (btn) {
         btn.addEventListener('click', function () { closeDrawer(btn.getAttribute('data-close-drawer')); });
       });
@@ -1143,14 +1295,11 @@
          runSync();
        });
 
-       $('alasServiceEnabled').addEventListener('change', function () {
-         if (!window.ScrcpyGateApi.isConfigured('alas.settings.update')) { this.checked = serviceEnabled; toast('接口尚未配置：alas.settings.update', 'error'); return; }
-         var input = this; input.disabled = true;
-         window.ScrcpyGateApi.configured('alas.settings.update', { method: 'PATCH', body: { enabled: input.checked, runtimeUrl: $('alasRuntimeUrl').value.trim() } }).then(function () { return loadOverview(false); }).then(function () { toast(input.checked ? 'ALAS 服务已启用' : 'ALAS 服务已停用', 'success'); }).catch(function (error) { input.checked = serviceEnabled; toast(apiError(error), 'error'); }).finally(function () { input.disabled = false; renderStats(); });
-       });
+      // Apply both switches together with the selected URL and credentials on Save.
       $('alasCheckConnBtn').addEventListener('click', function () {
-        checkConnection(function (st) {
+        checkConnection(function (st, mode) {
           if (st === 'connected') { toast('连接检查成功', 'success'); }
+          else if (mode === 'redawn') { toast(webuiMessages[st] || 'WebUI 连接失败', 'error'); }
           else if (st === 'token-missing' || st === 'token_missing') { toast('Runtime 可达，但尚未配置 API Token', 'error'); }
           else if (st === 'token_invalid') { toast('Runtime 可达，但 Token 无效或已过期', 'error'); }
           else if (st === 'token_error') { toast('Token 解密失败，请检查加密密钥配置', 'error'); }
@@ -1165,29 +1314,36 @@
        function saveConnectionSettings(closeAfter) {
          var btn = $('alasSaveConnBtn');
          if (!window.ScrcpyGateApi.isConfigured('alas.settings.update')) { toast('接口尚未配置：alas.settings.update', 'error'); return; }
-         var body = {
-           enabled: $('alasServiceEnabled').checked,
-           runtimeUrl: $('alasRuntimeUrl').value.trim(),
-           workbenchAlasVisible: $('alasWorkbenchVisible').checked
-         };
-         var token = $('alasTokenInput').value.trim(); if (token) { body.token = token; }
+         if (!validateConnectionUrl(drawerFields)) return;
+         var body = connectionBody(drawerFields);
+         body.enabled = $('alasServiceEnabled').checked;
+         body.workbenchAlasVisible = $('alasWorkbenchVisible').checked;
+         btn.disabled = true;
          setLoading(btn, true, '保存中…');
-         window.ScrcpyGateApi.configured('alas.settings.update', { method: 'PATCH', body: body }).then(function () { return loadOverview(false); }).then(function () {
+         window.ScrcpyGateApi.configured('alas.settings.update', { method: 'PUT', body: body }).then(function () {
            if (closeAfter) { closeDrawer('alasConnDrawer'); }
            $('alasTokenInput').value = '';
-           toast(token ? '连接设置与 API Token 已保存' : '连接设置已保存', 'success');
-         }).catch(function (error) { toast(apiError(error), 'error'); }).finally(function () { setLoading(btn, false); renderStats(); });
+           toast('连接设置已保存', 'success');
+           return loadOverview(false);
+         }).catch(function (error) { toast(apiError(error), 'error'); }).finally(function () { btn.disabled = false; setLoading(btn, false); renderStats(); });
        }
       $('alasTokenClearBtn').addEventListener('click', function () {
+        var mode = $('alasMode').value, native = mode === 'redawn';
+        if (mode !== activeMode || !tokenConfigured) return;
         confirmModal({
-          title: '清除 API Token',
-          body: '确定清除已配置的 ALAS API Token？清除后将无法连接 ALAS Runtime。',
+          title: native ? '清除连接凭据' : '清除 API Token',
+          body: native ? '清除原生 WebUI 密码和验证状态？本机免密连接也需要重新验证。' : '确定清除已配置的 ALAS API Token？清除后将无法连接 ALAS Runtime。',
           danger: true,
           okText: '清除',
            onConfirm: function (close, loading) {
              if (!window.ScrcpyGateApi.isConfigured('alas.settings.update')) { toast('接口尚未配置：alas.settings.update', 'error'); return; }
              loading(true);
-             window.ScrcpyGateApi.configured('alas.settings.update', { method: 'PATCH', body: { clearToken: true } }).then(function () { return loadOverview(false); }).then(function () { $('alasTokenInput').value = ''; loading(false); close(); toast('API Token 已清除', 'success'); }).catch(function (error) { loading(false); toast(apiError(error), 'error'); });
+             window.ScrcpyGateApi.configured('alas.settings.update', { method: 'PUT', body: { mode: mode, clearToken: true } }).then(function () {
+               $('alasTokenInput').value = '';
+               clearDraftCheck();
+               loading(false); close(); toast(native ? '连接凭据已清除' : 'API Token 已清除', 'success');
+               return loadOverview(false);
+             }).catch(function (error) { loading(false); toast(apiError(error), 'error'); });
            }
          });
        });
@@ -1250,7 +1406,7 @@
         if (!selectedUserId) { toast('请先在左侧选择用户', 'error'); return; }
         var u = userById(selectedUserId);
         if (u && u.role === 'admin') { toast('管理员无需单独建立配置关联', 'info'); return; }
-        if (!serviceEnabled) { toast('尚未配置 ALAS，请先在“连接设置”中填写 Runtime 地址和 Token 并启用服务', 'info'); return; }
+        if (!serviceEnabled) { toast('请先连接 ALAS', 'info'); return; }
         if (!CONFIGS.length) { toast('尚未发现 ALAS 配置，请先检查连接并刷新配置目录', 'info'); return; }
         openLinkDrawer('add', null, selectedUserId, null);
       });
@@ -1276,6 +1432,11 @@
         restoreListFocus('alasCfgList', 'data-cid', cid);
       });
       $('alasCfgPrimaryBtn').addEventListener('click', runPrimaryCfg);
+      $('alasCreateBtn').onclick = function () { openInstanceDialog(); };
+      $('alasCopyBtn').onclick = function () {
+        var cfg = cfgById(selectedCfgId);
+        if (cfg && cfg.inRuntime) openInstanceDialog(cfg.name);
+      };
       $('alasCfgAssignBtn').addEventListener('click', function () {
         if (!selectedCfgId) { toast('请先选择配置', 'error'); return; }
         openLinkDrawer('add', null, null, selectedCfgId);
@@ -1333,7 +1494,7 @@
       function startAlasHeartbeat() {
         stopAlasHeartbeat();
         alasHeartbeatTimer = window.setInterval(function () {
-          if (setup.open || document.visibilityState !== 'visible') { return; }
+          if (setup.open || !$('alasConfirmModal').hidden || $('alasConnDrawer').classList.contains('open') || document.visibilityState !== 'visible') { return; }
           if (dataState === 'loading') { return; }
           loadOverview(false, true).catch(function () {});
         }, ALAS_HEARTBEAT_MS);
@@ -1342,7 +1503,7 @@
         if (alasHeartbeatTimer) { window.clearInterval(alasHeartbeatTimer); alasHeartbeatTimer = null; }
       }
       document.addEventListener('visibilitychange', function () {
-        if (alasHeartbeatTimer && !setup.open && document.visibilityState === 'visible' && Date.now() - alasLastRefreshAt >= ALAS_VISIBLE_REFRESH_MIN_MS) {
+        if (alasHeartbeatTimer && !setup.open && $('alasConfirmModal').hidden && !$('alasConnDrawer').classList.contains('open') && document.visibilityState === 'visible' && Date.now() - alasLastRefreshAt >= ALAS_VISIBLE_REFRESH_MIN_MS) {
           loadOverview(false, true).catch(function () {});
         }
       });
@@ -1371,11 +1532,12 @@
         failed: '操作失败。请查看宿主机助手输出和 Runtime 日志。'
       };
       function setupStep(step) {
+        var native = $('setupMode').value === 'redawn';
         $('setupChoices').hidden = step !== 'choose';
         $('setupResult').hidden = step !== 'result';
         $('setupForm').hidden = $('setupSave').hidden = step !== 'manual';
-        $('setupSkip').hidden = step !== 'choose';
-        $('setupBack').hidden = step === 'choose';
+        $('setupSkip').hidden = !native && step !== 'choose';
+        $('setupBack').hidden = native || step === 'choose';
         $('setupInstall').hidden = $('setupFill').hidden = true;
         $('setupNotice').textContent = $('setupSecret').value = setupTicket = '';
         if (step === 'manual') $('setupUrl').focus();
@@ -1384,8 +1546,12 @@
       function openSetup(first) {
         setupInitial = first;
         $('setupSkip').textContent = tr(first ? '暂时跳过' : '关闭');
-        $('setupUrl').value = $('alasRuntimeUrl').value || '';
-        setupStep('choose');
+        if (first) {
+          selectConnectionMode(setupFields, 'redawn', savedUrls);
+        } else {
+          drawerFields.urls[drawerFields.current] = $('alasRuntimeUrl').value;
+          selectConnectionMode(setupFields, drawerFields.current, drawerFields.urls);
+        }
         setup.showModal();
         refreshIcons();
       }
@@ -1397,14 +1563,14 @@
       }
       function setupAction(action) {
         if (setupBusy) return;
-        var body = { action: action };
+        if (action === 'connect' && (!validateConnectionUrl(setupFields) || !$('setupSecret').reportValidity())) return;
+        var body = action === 'connect' ? connectionBody(setupFields) : {};
+         body.action = action;
+         body.mode = $('setupMode').value;
+         if (body.mode === 'redawn' && action !== 'connect' && action !== 'skip') return;
         if (setupTicket) body.ticket = setupTicket;
-        if (action === 'connect') {
-          body.url = $('setupUrl').value.trim();
-          body.token = $('setupSecret').value.trim();
-        }
         setupBusy = true;
-        setup.querySelectorAll('button,input').forEach(function (el) { el.disabled = true; });
+        setup.querySelectorAll('button,input,select').forEach(function (el) { el.disabled = true; });
         $('setupNotice').textContent = tr(action === 'detect' ? '正在检测本机…' : '正在处理…');
         window.ScrcpyGateApi.configured('alas.setup', { method: 'POST', body: body }).then(function (payload) {
           var result = unwrapData(payload);
@@ -1417,20 +1583,22 @@
             setupStep('result');
             setupTicket = result.ticket || '';
             $('setupInstall').dataset.action = result.next || '';
-            $('setupUrl').value = result.url || '';
+            if (result.url) $('setupUrl').value = result.url;
             $('setupAddress').textContent = [result.url].concat(result.roots || []).filter(Boolean).join('\n');
             $('setupGuide').hidden = !!setupTicket;
             $('setupInstall').hidden = !setupTicket;
             $('setupInstall').textContent = tr(result.state === 'managed' ? '确认连接' : result.state === 'stopped' ? '启动 ALAS' : '安装 Runtime');
             $('setupFill').hidden = !!setupTicket;
           }
-          $('setupNotice').textContent = tr(setupMessages[result.state] || setupMessages.failed);
+          $('setupNotice').textContent = tr(body.mode === 'redawn'
+            ? webuiMessages[result.state] || 'WebUI 连接失败'
+            : setupMessages[result.state] || setupMessages.failed);
         }).catch(function (error) {
           $('setupNotice').textContent = apiError(error);
           if (setupTicket) $('setupInstall').hidden = true;
         }).finally(function () {
           setupBusy = false;
-          setup.querySelectorAll('button,input').forEach(function (el) { el.disabled = false; });
+          setup.querySelectorAll('button,input,select').forEach(function (el) { el.disabled = false; });
         });
       }
       // 二进制下载直接使用同源会话，令牌只传给后台。
@@ -1471,7 +1639,7 @@
       $('setupForm').onsubmit = function (e) { e.preventDefault(); setupAction('connect'); };
       setup.oncancel = function (e) {
         if (setupBusy) e.preventDefault();
-        else if (setupInitial) { e.preventDefault(); enterManagement(); }
+        else if (setupInitial) { e.preventDefault(); setupAction('skip'); }
       };
       setup.onclose = function () { $('setupSecret').value = setupTicket = ''; };
       $('alasSetupBtn').onclick = function () { closeDrawer('alasConnDrawer'); openSetup(false); };

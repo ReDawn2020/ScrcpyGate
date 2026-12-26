@@ -84,14 +84,19 @@ def _store_catalog_entry(runtime: RuntimeState, key: tuple[str, str, str]) -> No
     _status_cache_trim(runtime)
 
 
-def runtime_catalog(runtime: RuntimeState | None = None) -> dict:
+def runtime_catalog(runtime: RuntimeState | None = None, *, settings: dict | None = None) -> dict:
     """Runtime 配置目录（`configs` 接口），带短 TTL 缓存 + 过期后台刷新。
 
     管理页首屏与「配置目录」页签都要它；不做缓存时每次都要多打一次上游（实测 ~31ms）。
     """
+    settings = settings or alas.public_settings()
+    # ReDawn shares an invalidatable one-second snapshot across status, listing
+    # and device matching. A separate stale cache would hide native panel writes.
+    if settings.get("mode") == "redawn":
+        return alas.list_configs(fresh=runtime is None)
     if runtime is None:
         return alas.list_configs()
-    key = (_ADMIN_CACHE_PREFIX + "-catalog", "", "")
+    key = (_ADMIN_CACHE_PREFIX + "-catalog", settings.get("mode", "gyre"), settings.get("base_url", ""))
     now = time.monotonic()
     cached = runtime.alas_status_cache.get(key)
     if cached:
@@ -236,32 +241,24 @@ def alas_binding_for_user(
         if user.get("role") == "admin":
             binding = {**binding, "can_run": True, "can_edit": True}
         return binding
-    if user.get("role") == "admin" and device_id is not None:
-        # Administrators inherit ALAS access globally.  A device-scoped row is
-        # optional; keep the selected device in the fallback so the embed
-        # proxy never loses its context.
-        return {
-            "username": user["username"],
-            "config_name": requested or alas.legacy_config_name(),
-            "device_id": device_id,
-            "device_name": "",
-            "can_run": True,
-            "can_edit": True,
-            "is_default": not requested,
-            "updated_at": 0,
-            "admin_fallback": True,
-        }
-    if allow_admin_global and user.get("role") == "admin" and device_id is None:
-        return {
-            "username": user["username"],
-            "config_name": requested or alas.legacy_config_name(),
-            "can_run": True,
-            "can_edit": True,
-            "is_default": not requested,
-            "updated_at": 0,
-            "admin_fallback": True,
-        }
-    return None
+    if user.get("role") != "admin" or (device_id is None and not allow_admin_global):
+        return None
+    # Keep a device context even for the administrator's global fallback.
+    # An implicit native selection must exist, never invent a legacy 'alas'.
+    selected = requested
+    if not selected:
+        if alas.current_mode() == "redawn":
+            names = admin_runtime_alas_config_names()
+            if not names:
+                return None
+            selected = names[0]
+        else:
+            selected = alas.legacy_config_name()
+    return {
+        "username": user["username"], "config_name": selected,
+        "device_id": device_id, "device_name": "", "can_run": True, "can_edit": True,
+        "is_default": not requested, "updated_at": 0, "admin_fallback": True,
+    }
 
 
 def require_alas_binding(
@@ -304,7 +301,7 @@ def public_user_alas_bindings(user: dict, device_id: str | None = None) -> list[
             if device_id is not None
             else storage.list_user_alas_bindings(user["username"])
         )
-        if not bindings and device_id is None:
+        if not bindings and device_id is None and alas.current_mode() == "gyre":
             bindings = [alas_binding_for_user(user, allow_admin_global=True)]
     else:
         bindings = storage.list_user_alas_bindings(user["username"], device_id, public_labels=True)
@@ -370,7 +367,7 @@ def match_runtime_configs_to_devices(runtime: RuntimeState | None = None) -> dic
     settings = alas.public_settings()
     if not settings.get("enabled") or not settings.get("token_set"):
         return {"ok": False, "error": "ALAS_RUNTIME_NOT_CONFIGURED", "matches": []}
-    catalog = runtime_catalog(runtime)
+    catalog = runtime_catalog(runtime, settings=settings)
     names = _runtime_config_names(catalog)
     if not names:
         return {
@@ -381,21 +378,20 @@ def match_runtime_configs_to_devices(runtime: RuntimeState | None = None) -> dic
     endpoints = _device_endpoint_index()
     matches: list[dict] = []
     truncated = False
+    native = settings.get("mode") == "redawn"
+    instances = {item["name"]: item for item in catalog.get("instances", [])} if native else {}
     for name in names:
-        result = alas.get_config(name)
-        if not result.get("ok"):
-            matches.append(
-                {
-                    "config_name": name,
-                    "state": "runtime_error",
-                    "detail": public_error_detail(result.get("error")),
-                }
-            )
-            # 一个配置读不到通常说明 Runtime 不可达，后面的也会逐个超时：直接收尾，
-            # 免得管理页为了一个下拉框等上几十秒。
-            truncated = True
-            break
-        serial = alas.emulator_serial(result)
+        if native:
+            serial = str(instances.get(name, {}).get("serial") or "").strip()
+        else:
+            result = alas.get_config(name, expected_mode="gyre")
+            if not result.get("ok"):
+                matches.append({"config_name": name, "state": "runtime_error",
+                                "detail": public_error_detail(result.get("error"))})
+                # Stop after a failed read rather than waiting for N timeouts.
+                truncated = True
+                break
+            serial = alas.emulator_serial(result)
         if not serial or serial.strip().lower() == "auto":
             # `auto` 是 ALAS 的「自动探测」，等于没有显式地址。
             matches.append({"config_name": name, "state": "no_address", "address": ""})
@@ -548,9 +544,10 @@ def auto_bind_admin_configs(username: str, runtime: RuntimeState | None = None) 
 
 
 def public_alas_status(result: dict, binding: dict) -> dict:
-    cleaned = dict(result or {})
-    cleaned.pop("settings", None)
-    cleaned.pop("configs", None)
+    # Allowlist the per-binding view: internal catalog rows contain other
+    # instances' names, device addresses and tasks; settings contain both URLs.
+    keys = ("ok", "mode", "checked_at", "configured", "status", "task", "config", "error")
+    cleaned = {key: result[key] for key in keys if key in result}
     cleaned["config"] = binding.get("config_name") or cleaned.get("config") or ""
     cleaned["can_run"] = bool(binding.get("can_run"))
     cleaned["can_edit"] = bool(binding.get("can_edit"))
@@ -565,13 +562,16 @@ async def cached_public_alas_status(
     device_id: str | None = None,
     *,
     runtime: RuntimeState,
+    mode: str | None = None,
 ) -> dict:
     """Read one ALAS status per config/device within the WAF-friendly TTL."""
+    mode = mode or await asyncio.to_thread(alas.current_mode)
     config_name = str(binding.get("config_name") or "").strip()
     if not config_name:
         return {
             "ok": False,
             "configured": False,
+            "mode": mode,
             "status": "unbound",
             "config": "",
             "can_run": False,
@@ -584,6 +584,7 @@ async def cached_public_alas_status(
         return {
             "ok": False,
             "configured": False,
+            "mode": mode,
             "status": "invalid_config",
             "config": "",
             "can_run": False,
@@ -594,7 +595,7 @@ async def cached_public_alas_status(
     now = time.monotonic()
     cache = state.alas_status_cache
     cached = cache.get(key)
-    if cached and now - cached[0] < state.alas_status_cache_ttl:
+    if mode != "redawn" and cached and now - cached[0] < state.alas_status_cache_ttl:
         return dict(cached[1])
     try:
         result = await asyncio.to_thread(alas.status_for_config, config_name, False)
@@ -607,7 +608,10 @@ async def cached_public_alas_status(
             "error": _alas_internal_error(exc),
         }
     payload = public_alas_status(result, {**binding, "config_name": config_name})
+    payload.setdefault("mode", mode)
     payload["checked_at"] = int(time.time())
+    if payload["mode"] == "redawn":
+        return payload
     cache[key] = (now, payload)
     if len(cache) > state.alas_status_cache_max_entries:
         oldest = min(cache.items(), key=lambda item: item[1][0])[0]
@@ -640,7 +644,7 @@ def bound_alas_config_names(bindings: list[dict] | None = None) -> list[str]:
 
 
 def admin_runtime_alas_config_names() -> list[str]:
-    """Return the configured Runtime catalog for administrator fallback access."""
+    """Return the actual catalog, putting a valid native default first."""
     settings = alas.public_settings()
     if not settings.get("enabled") or not settings.get("token_set"):
         return []
@@ -649,14 +653,12 @@ def admin_runtime_alas_config_names() -> list[str]:
     except Exception as exc:
         log.warning("ALAS_ADMIN_CATALOG_FAILED error_type=%s", type(exc).__name__)
         return []
-    names: list[str] = []
-    for raw in result.get("configs") or []:
-        try:
-            name = alas.sanitize_config_name(raw)
-        except ValueError:
-            continue
-        if name not in names:
-            names.append(name)
+    names = _runtime_config_names(result)
+    if names and settings.get("mode") == "redawn":
+        preferred = alas.legacy_config_name()
+        if preferred in names:
+            names.remove(preferred)
+            names.insert(0, preferred)
     return names
 
 
@@ -738,6 +740,28 @@ def _admin_status_payload(statuses: dict[str, dict], names: list[str]) -> dict:
 
 def _admin_status_from_cache(payload: dict) -> tuple[dict, list[dict]]:
     return dict(payload["result"]), [dict(item) for item in payload["config_statuses"]]
+
+
+def _redawn_statuses(catalog: dict, names: list[str]) -> dict[str, dict]:
+    """Build all rows from a single instances.list, without additional RPCs."""
+    instances = {item["name"]: item for item in catalog.get("instances", [])}
+    checked_at = int(time.time())
+    statuses = {}
+    for name in names:
+        row = instances.get(name)
+        if row is None:
+            # A stored binding may outlive the upstream instance. Never create
+            # one implicitly, or treat an absent instance as stopped.
+            statuses[name] = {
+                "ok": False, "config": name, "status": "disconnected", "task": "", "checked_at": checked_at,
+                "error": public_error_detail(catalog.get("error") or "ALAS instance not found"),
+            }
+        else:
+            statuses[name] = {
+                "ok": True, "config": name, "status": row["status"], "checked_at": checked_at,
+                "task": str(row.get("currentTask") or ""),
+            }
+    return statuses
 
 
 def _store_admin_status_entry(
@@ -842,6 +866,29 @@ def admin_alas_status_for_config(
                 for name in config_names
             ],
             "error": error,
+        }
+    if settings.get("mode") == "redawn":
+        try:
+            catalog = runtime_catalog(runtime, settings=settings)
+        except Exception as exc:
+            catalog = {"ok": False, "error": _alas_internal_error(exc)}
+        catalog_names = _runtime_config_names(catalog)
+        if not selected and catalog_names:
+            preferred = alas.legacy_config_name()
+            selected = preferred if preferred in catalog_names else catalog_names[0]
+        names = list(dict.fromkeys(([selected] if selected else []) + bound_configs + catalog_names))
+        if names:
+            payload = _admin_status_payload(_redawn_statuses(catalog, names), names)
+            result, config_statuses = payload["result"], payload["config_statuses"]
+        else:
+            # An empty WebUI is a valid target for the first explicit creation.
+            result = {"ok": bool(catalog.get("ok")), "config": "", "status": "unknown", "task": "",
+                      "error": public_error_detail(catalog.get("error"))}
+            config_statuses = []
+        return {
+            **result, "mode": "redawn", "settings": settings, "enabled": enabled, "token_set": token_set,
+            "configured": True, "configs": names, "bound_configs": bound_configs, "runtime_configs": catalog_names,
+            "config_statuses": config_statuses,
         }
     if not selected:
         base = {
@@ -1019,7 +1066,11 @@ async def admin_alas_overview(bindings: list[dict] | None = None) -> dict:
                 names.append(name)
         return names
 
-    if bound_configs:
+    native = summary["settings"].get("mode") == "redawn"
+    if native:
+        catalog = await load_catalog()
+        runtime_configs = runtime_config_names(catalog)
+    elif bound_configs:
         selected = bound_configs[0]
         catalog, selected_status_pair = await asyncio.gather(load_catalog(), load_status(selected))
         runtime_configs = runtime_config_names(catalog)
@@ -1045,13 +1096,17 @@ async def admin_alas_overview(bindings: list[dict] | None = None) -> dict:
         selected = runtime_configs[0]
         selected_status_pair = await load_status(selected)
 
-    selected_name, selected_status = selected_status_pair
     config_names = list(runtime_configs)
     for name in bound_configs:
         if name and name not in config_names:
             config_names.append(name)
 
-    status_by_config: dict[str, dict] = {selected_name: selected_status}
+    if native:
+        status_by_config = _redawn_statuses(catalog, config_names)
+        selected_status = {}
+    else:
+        selected_name, selected_status = selected_status_pair
+        status_by_config = {selected_name: selected_status}
     pending = [name for name in config_names if name not in status_by_config]
     selected_error = str(selected_status.get("error") or "")
     if pending and _alas_runtime_unreachable(selected_error):

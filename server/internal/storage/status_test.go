@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// TestRotation keeps the existing deploy script's readiness fields aligned with both protected settings.
+// TestRotation keeps the existing deploy script's readiness fields aligned with protected settings.
 func TestRotation(t *testing.T) {
 	dir := t.TempDir()
 	s, e := Open(dir)
@@ -81,6 +81,46 @@ func TestRotation(t *testing.T) {
 	}
 	if s.RotateCredentials() == nil {
 		t.Fatal("pending legacy token ignored")
+	}
+}
+
+func TestRedawnOnlyRotation(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	old := Token(32)
+	t.Setenv(keyEnv, old)
+	t.Setenv(keyEnv+"_PREVIOUS", "")
+	t.Setenv(keyEnv+"_FILE", filepath.Join(s.Dir, ".alas-token-encryption-key"))
+	sealed, err := s.Seal("v1:", "sample-redawn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save(map[string]string{redawnPasswordSetting: sealed}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(keyEnv, "")
+	if s.Provision() == nil || s.Setting(redawnPasswordSetting, "") != sealed {
+		t.Fatal("missing key was replaced or existing credential changed")
+	}
+	if m, err := s.rotationStatus(); err == nil || m["state"] != "redawn_unreadable" || m["decryptable"] != false {
+		t.Fatal("unreadable credential not detected")
+	}
+	t.Setenv(keyEnv+"_PREVIOUS", old)
+	t.Setenv(keyEnv, Token(32))
+	m, err := s.rotationStatus()
+	b, _ := json.Marshal(m)
+	if err != nil || m["needs_rotation"] != true || strings.Contains(string(b), "sample-redawn") || strings.Contains(string(b), sealed) {
+		t.Fatal("incorrect or unredacted rotation status")
+	}
+	if err := s.RotateCredentials(); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(keyEnv+"_PREVIOUS", "")
+	if v, err := s.Unseal("v1:", s.Setting(redawnPasswordSetting, "")); err != nil || v != "sample-redawn" {
+		t.Fatal("ReDawn credential still depends on the previous key")
 	}
 }
 

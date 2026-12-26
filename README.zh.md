@@ -57,9 +57,9 @@ docker compose version
 
 ## 连接 ALAS
 
-管理员可从「ALAS 管理 → 下载配套包」取得离线 ZIP。把它解压到已有 [ALAS](https://github.com/LmeSzinc/AzurLaneAutoScript) 目录旁，用 ALAS 的 Python 环境初始化并启动。无需安装 Gyre 客户端。使用现有 Runtime 的站点可继续沿用原地址、令牌和绑定。
+**ALAS++ / ReDawnUI（新站点默认）**：先用原启动器或容器启动 ALAS++。在「ALAS 管理」选择「ReDawn · ALAS++ 原生 WebUI」，填写 Gate 可访问的 WebUI 地址（同机示例 `http://127.0.0.1:22267`）和访问密码，点击「验证并连接」。无需配套包。只有回环连接可使用未设密码的 WebUI。试用本分支须从 `ReDawnGate` 源码构建，不能直接使用上方的 `dev` 镜像。详见[接入、迁移与回退](docs/deployment/redawngate.zh.md)。
 
-进入「连接设置 → 初始化向导 → 手动填写」，提交配套模块的地址和令牌，验证后为普通用户关联设备和配置。详见[远端安装、升级和回退](docs/deployment/guide.zh.md)。
+**Gyre · 旧版 Runtime API**：已有站点沿用原地址、令牌和绑定。仅此模式需要配套包或已有 Runtime，在向导中选择「手动填写」提交地址和令牌。详见[配套包安装与升级](docs/deployment/guide.zh.md#连接-alas)。
 
 工作台的「打开 ALAS 面板」会在浮窗内打开 ALAS 原生界面。普通用户按设备和配置绑定访问，启停与编辑权限分别授权。原生界面不依赖 Runtime 的参数接口。
 
@@ -71,7 +71,7 @@ docker compose version
 flowchart LR
     B["浏览器"] <-->|HTTPS / WSS| S["ScrcpyGate"]
     S <-->|ADB| D["Android · scrcpy"]
-    S -.-> A["ALAS 配套模块（可选）"]
+    S -.-> A["ReDawnUI 或旧版 Runtime（可选）"]
 ```
 
 服务器通过 ADB 启动设备上的 scrcpy 5.1 服务，将 H.264 视频流转发给浏览器。多人观看时共享同一路视频。服务器校验设备权限和当前控制权后，才会转发操作指令。

@@ -22,7 +22,7 @@ Compose 通过可选的 `env_file` 加载该文件，文件不存在时继续使
 | ADB | `ADB_SERVER_SOCKET` | 空 | 只在宿主网络模式下复用宿主 ADB server |
 | ADB | `ADB_PATH` | 空 | 留空时按 PATH 查找 `adb` |
 | 投屏 | `SCRCPY_STREAM_MODE` | `raw` | 保持 Raw v2 默认传输 |
-| ALAS 自愈 | `ALAS_HEALTH_CHECK_ENABLED` | `true` | 启用每日 ALAS 状态检查和保守的异常恢复 |
+| ALAS 自愈 | `ALAS_HEALTH_CHECK_ENABLED` | `true` | 每日检查状态。ReDawn 仅报告异常，Gyre 保留异常恢复 |
 | ALAS 自愈 | `ALAS_HEALTH_CHECK_INTERVAL_SECONDS` | `86400` | 检查间隔，限制在 5 分钟到 7 天 |
 | ALAS 自愈 | `ALAS_HEALTH_CHECK_STARTUP_DELAY_SECONDS` | `60` | 应用启动后首次检查前的等待时间 |
 | 日志 | `LOG_LEVEL` | `INFO` | 应用日志级别 |
@@ -265,6 +265,8 @@ Compose 的插值和容器环境是两个阶段。`${VAR:-default}` 在 Compose 
 **从旧版升级**时，原有无人观看分钟值会转换为秒，用作两种等待时间的初值。原值为 0 时保留正常离开的宽限逻辑，异常断线初值为 5 秒。新增的无操作释放控制权和无操作停止观看默认关闭，可在后台启用。原有隐藏和失焦分钟值保留，提醒不再额外延长一分钟。升级后请刷新已打开的工作台。
 
 ## 账户到期自动停止 ALAS
+
+自动停止只适用于 Gyre。使用 [ReDawn](redawngate.zh.md) 时，到期或停用会撤销访问，不会调用可能关闭模拟器的原生停止操作。
 
 「用户管理 → 账户到期策略」的自动停止选项默认关闭。开启后，账户到期或被停用时，只有没有其他有效账户可以运行该共享配置，才会自动停止仍在运行的任务。普通共用账户必须同时保留配置运行权和绑定设备的查看权；只有旁观、编辑或无效授权不阻止停止。无法核对权限时不发出自动停止指令；手动启停仍按原有权限执行。
 

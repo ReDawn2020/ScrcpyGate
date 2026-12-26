@@ -97,6 +97,7 @@ async def api_alas_status(request: Request):
     if not binding:
         return {
             "ok": False,
+            "mode": await asyncio.to_thread(alas.current_mode),
             "configured": False,
             "status": "unbound",
             "task": "",
@@ -110,6 +111,7 @@ async def api_alas_status(request: Request):
     except ValueError:
         return {
             "ok": False,
+            "mode": await asyncio.to_thread(alas.current_mode),
             "configured": False,
             "status": "invalid_config",
             "config": "",
@@ -124,16 +126,17 @@ async def api_alas_status(request: Request):
 @router.get("/api/alas/configs")
 async def api_alas_configs(request: Request):
     user = security.require_active_user(request)
+    mode = await asyncio.to_thread(alas.current_mode)
     device_id = await asyncio.to_thread(alas_device_for_user, user, request.query_params.get("device_id"))
     configs = await asyncio.to_thread(public_user_alas_bindings, user, device_id)
-    if user.get("role") == "admin" and device_id is not None and not configs:
+    if user.get("role") == "admin" and (device_id is not None or mode == "redawn") and not configs:
         names = await asyncio.to_thread(admin_runtime_alas_config_names)
-        if not names:
+        if not names and mode == "gyre":
             names = [alas.legacy_config_name()]
         configs = [
             {
                 "config_name": name,
-                "device_id": storage.public_device_id(device_id),
+                "device_id": storage.public_device_id(device_id) if device_id else "",
                 "device_name": "",
                 "can_run": True,
                 "can_edit": True,
@@ -145,7 +148,7 @@ async def api_alas_configs(request: Request):
     default_config = next((item["config_name"] for item in configs if item["is_default"]), "")
     if not default_config and len(configs) == 1:
         default_config = configs[0]["config_name"]
-    return {"configs": configs, "default_config": default_config}
+    return {"configs": configs, "default_config": default_config, "mode": mode}
 
 
 @router.post("/api/alas/toggle")
@@ -207,6 +210,7 @@ async def api_alas_exit_guard(request: Request):
     preference = await asyncio.to_thread(storage.get_user_alas_preference, user["username"])
     return {
         "ok": True,
+        "mode": await asyncio.to_thread(alas.current_mode),
         "enabled": bool(preference.get("restart_on_exit")),
         "grace_seconds": int(alas_exit_guard.EXIT_GUARD_GRACE_SECONDS),
     }
@@ -236,6 +240,7 @@ async def api_save_alas_exit_guard(request: Request):
     )
     return {
         "ok": True,
+        "mode": await asyncio.to_thread(alas.current_mode),
         "enabled": bool(preference.get("restart_on_exit")),
         "grace_seconds": int(alas_exit_guard.EXIT_GUARD_GRACE_SECONDS),
     }
@@ -273,6 +278,8 @@ async def alas_config_fields(request: Request):
         raise HTTPException(409, "配置正在使用，请停止任务后重新加载")
     if code in (404, 405):
         raise HTTPException(502, "请确认配置存在且 Alas-Gyre Runtime 支持 config-fields")
+    if code == 501:
+        raise HTTPException(501, "此接入模式请通过 ALAS 面板编辑任务参数")
     if code == 413:
         raise HTTPException(413, "修改内容过多，请分批保存")
     if code == 400 and write:

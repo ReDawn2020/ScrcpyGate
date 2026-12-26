@@ -257,7 +257,7 @@ def _normalize_ui_setting_updates(payload: dict) -> dict:
 # 用户会打开看的配置文件——留在导出里等于一个假开关。
 _VIDEO_IMPORT_INT_KEYS = ("video_bit_rate", "max_size", "max_fps")
 _VIDEO_IMPORT_PROFILE_KEYS = ("video_profile", "video_fullscreen_profile")
-_ALAS_IMPORT_FORBIDDEN_KEYS = ("token", "api_token", "clear_token")
+_ALAS_IMPORT_FORBIDDEN_KEYS = ("token", "api_token", "clear_token", "webui_password", "alas_redawn_password")
 _AUTO_STOP_MINUTES_MAX = 1440
 # 与 admin_video._parse_video_limits 的上限保持一致（10080 分钟 = 7 天）。
 _MAX_SESSION_MINUTES_MAX = 10080
@@ -356,6 +356,12 @@ def _normalize_imported_video(section: dict) -> dict[str, str]:
 
 def _validate_imported_alas(section: dict) -> dict:
     """Return a validated ALAS settings payload; credentials are never imported."""
+    current = alas.public_settings()
+    # Backups without a mode predate ReDawnUI. Only the connection wizard can
+    # switch protocols or bind a saved credential to a different endpoint.
+    mode = section.get("mode", "gyre")
+    if mode != current.get("mode", "gyre"):
+        raise HTTPException(status_code=400, detail=i18n.translate("server.error.invalid_setting_value"))
     for key in _ALAS_IMPORT_FORBIDDEN_KEYS:
         if key in section:
             raise HTTPException(
@@ -368,14 +374,12 @@ def _validate_imported_alas(section: dict) -> dict:
         payload["enabled"] = section["enabled"]
     if section.get("base_url") is not None:
         raw = str(section.get("base_url") or "").strip().rstrip("/") or "http://127.0.0.1:22267"
-        try:
-            alas.resolve_base_url(raw)
-        except ValueError as exc:
-            # Match save_settings: a syntax error is rejected, an unreachable
-            # Runtime still saves so it can become reachable later.
-            if "unreachable" not in str(exc):
-                raise
-        payload["base_url"] = section["base_url"]
+        if mode == "redawn" or current.get("token_set"):
+            if raw != current["base_url"]:
+                raise HTTPException(status_code=400, detail=i18n.translate("server.error.invalid_setting_value"))
+        else:
+            alas.runtime_url_candidates(raw)
+            payload["base_url"] = raw
     if "workbench_alas_visible" in section:
         parse_bool_strict(section["workbench_alas_visible"])
         payload["workbench_alas_visible"] = section["workbench_alas_visible"]

@@ -11,11 +11,12 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, HTTPException, Request, Response, WebSocket
 from fastapi.responses import HTMLResponse
 
-from .. import alas, alas_gateway, i18n, security, storage
+from .. import alas, alas_gateway, i18n, redawn_panel, security, storage
 from .. import alas_embed_content as embed_content
 from .. import alas_embed_policy as embed_policy
 from .. import alas_embed_transport as embed_transport
 from ..account_access import account_connections
+from ..alas_policy_permissions import CONFIG_QUERY_KEYS, SCRCPYGATE_CONTEXT_QUERY_KEYS
 from ..http_helpers import (
     alas_embed_denial_detail,
     alas_embed_denied_html_response,
@@ -34,6 +35,7 @@ from ..services.alas_service import (
     log_alas_websocket_close,
 )
 from ..services.gateway_service import (
+    _gateway_context,
     _gateway_iframe_src,
     _gateway_request_context,
     _gateway_websocket_context,
@@ -51,6 +53,7 @@ def _static_cache_device_context(decision, binding: dict | None) -> str:
         return context
     bound_device = str(binding.get("device_id") or "").strip()
     return storage.public_device_id(bound_device) if bound_device else ""
+
 
 @router.get("/alas/embed")
 @router.get("/alas/embed/", response_class=HTMLResponse)
@@ -93,42 +96,17 @@ async def alas_embed_page(request: Request):
             status_code=400 if requested else 403,
             detail=i18n.translate("server.error.invalid_alas_config"),
         )
-    if user.get("role") == "admin":
-        config_name = alas.sanitize_config_name(binding.get("config_name"))
-        proxy_params = {"config": config_name}
-        if device_id:
-            proxy_params["device_id"] = storage.public_device_id(device_id)
-        fallback_src = f"/alas/embed/proxy/?{urlencode(proxy_params)}" if requested or device_id else "/alas/embed/proxy/"
-        iframe_src = _gateway_iframe_src(
-            request,
-            user,
-            config_name=config_name if requested or device_id else "",
-            device_id=device_id,
-            fallback=fallback_src,
-        )
-        audit_request(
-            request,
-            user,
-            "alas_embed_open",
-            target_type="alas_config" if requested else "alas_shell",
-            target_id=config_name if requested else "admin",
-        )
-        return HTMLResponse(
-            embed_content.embed_shell_html(
-                i18n.translate("alas.shell.admin_title"),
-                iframe_src,
-                i18n.translate("alas.shell.admin_message"),
-            )
-        )
+    legacy_admin = user.get("role") == "admin" and await asyncio.to_thread(alas.current_mode) == "gyre"
     config_name = alas.sanitize_config_name(binding.get("config_name"))
     proxy_params = {"config": config_name}
     if device_id:
         proxy_params["device_id"] = storage.public_device_id(device_id)
-    fallback_src = f"/alas/embed/proxy/?{urlencode(proxy_params)}"
+    pin = not legacy_admin or bool(requested or device_id)
+    fallback_src = f"/alas/embed/proxy/?{urlencode(proxy_params)}" if pin else "/alas/embed/proxy/"
     iframe_src = _gateway_iframe_src(
         request,
         user,
-        config_name=config_name,
+        config_name=config_name if pin else "",
         device_id=device_id,
         fallback=fallback_src,
     )
@@ -136,16 +114,16 @@ async def alas_embed_page(request: Request):
         request,
         user,
         "alas_embed_open",
-        target_type="alas_config",
-        target_id=config_name,
+        target_type="alas_config" if requested or not legacy_admin else "alas_shell",
+        target_id=config_name if requested or not legacy_admin else "admin",
     )
-    return HTMLResponse(
-        embed_content.embed_shell_html(
-            i18n.translate("alas.shell.user_title", config=config_name),
-            iframe_src,
-            i18n.translate("alas.shell.bound_message", config=config_name),
-        )
-    )
+    if legacy_admin:
+        title = i18n.translate("alas.shell.admin_title")
+        message = i18n.translate("alas.shell.admin_message")
+    else:
+        title = i18n.translate("alas.shell.user_title", config=config_name)
+        message = i18n.translate("alas.shell.bound_message", config=config_name)
+    return HTMLResponse(embed_content.embed_shell_html(title, iframe_src, message))
 
 
 def _denied_proxy_response(request: Request, user: dict, binding: dict | None, decision, path: str):
@@ -170,10 +148,8 @@ def _denied_proxy_response(request: Request, user: dict, binding: dict | None, d
     raise HTTPException(status_code=decision.status_code, detail=denied_message)
 
 
-async def _require_alas_proxy_enabled(request: Request, user: dict, binding: dict | None, path: str) -> dict:
-    """Return ALAS settings or fail closed while the Runtime is unusable."""
-    settings = await asyncio.to_thread(alas.public_settings)
-    # public_settings reads alas_enabled and base_url in one database snapshot.
+def _require_alas_proxy_enabled(request: Request, user: dict, binding: dict | None, path: str, settings: dict) -> None:
+    """Validate the same snapshot that selected the proxy protocol."""
     if not settings.get("enabled"):
         log_alas_embed_denied(user, binding, "http", path or "/", "disabled")
         audit_request(
@@ -188,7 +164,7 @@ async def _require_alas_proxy_enabled(request: Request, user: dict, binding: dic
             detail=alas_embed_denial_detail(request, "disabled", path or "/"),
         )
         raise HTTPException(status_code=400, detail=i18n.translate("server.status.alas_control_disabled"))
-    if not settings.get("base_url"):
+    if not settings.get("base_url") or (settings.get("mode") == "redawn" and not settings.get("token_set")):
         log_alas_embed_denied(user, binding, "http", path or "/", "unconfigured")
         audit_request(
             request,
@@ -202,7 +178,28 @@ async def _require_alas_proxy_enabled(request: Request, user: dict, binding: dic
             detail=alas_embed_denial_detail(request, "unconfigured", path or "/"),
         )
         raise HTTPException(status_code=502, detail=i18n.translate("server.status.alas_runtime_not_configured"))
-    return settings
+
+
+def _asset_gateway_context(request: Request):
+    """Module imports carry cookies but not the document's query string."""
+    prefix = alas_gateway.ALAS_COOKIE + "_"
+    for key, value in request.cookies.items():
+        if key.startswith(prefix):
+            context_id = key[len(prefix):]
+            if alas_gateway.cookie_name(context_id) == key:
+                context = _gateway_context(context_id, value)
+                if context:
+                    return context
+    return None
+
+
+def _asset_binding(user: dict) -> dict | None:
+    # The default binding may have lost its view grant while a different
+    # device is open. Only public static assets can use another active grant.
+    for row in storage.list_user_alas_bindings(username=user["username"]):
+        if row.get("device_id") and storage.user_can(user["username"], row["device_id"], "view"):
+            return row
+    return None
 
 
 def _cached_static_proxy_response(base_url, path: str, decision, cache_device_context: str):
@@ -306,12 +303,21 @@ async def alas_embed_proxy(request: Request, path: str = ""):
         # The workbench shell issues a gateway ticket. As with the WebSocket
         # route, never serve upstream content on the primary origin in this mode.
         raise HTTPException(status_code=404, detail="Not Found")
+    settings = await asyncio.to_thread(alas.public_settings)
+    native = settings.get("mode") == "redawn"
+    asset = native and request.method in {"GET", "HEAD"} and not request.headers.get("upgrade") and redawn_panel.is_asset(path)
+    context_free = asset and not any(
+        key.lower() in CONFIG_QUERY_KEYS or key.lower() in SCRCPYGATE_CONTEXT_QUERY_KEYS
+        for key in request.query_params
+    )
     gateway_context = await asyncio.to_thread(_gateway_request_context, request) if is_gateway else None
+    if is_gateway and not gateway_context and context_free:
+        gateway_context = await asyncio.to_thread(_asset_gateway_context, request)
     if is_gateway and not gateway_context:
         raise HTTPException(status_code=401, detail=i18n.translate("server.security.login_required"))
     body = b""
     parsed_body = None
-    if request.method.upper() not in embed_policy.SAFE_METHODS:
+    if not native and request.method.upper() not in embed_policy.SAFE_METHODS:
         if gateway_context:
             expected_origin = alas_gateway.configured_origin()
             if security.normalize_origin(request.headers.get("origin", "")) != expected_origin:
@@ -325,6 +331,11 @@ async def alas_embed_proxy(request: Request, path: str = ""):
     else:
         user = security.require_active_user(request)
         gateway_record = None
+    if context_free and user.get("role") == "admin" and not gateway_record:
+        # No instance-specific data can be returned by this path. Don't
+        # resolve an administrator's default instance for every Vite import.
+        _require_alas_proxy_enabled(request, user, None, path, settings)
+        return await redawn_panel.proxy_http(request, settings["base_url"], path, embed_policy.ProxyDecision(True))
     requested_device_ref = request.query_params.get("device_id")
     if gateway_record and gateway_record.device_id:
         requested_device_id = (
@@ -351,6 +362,16 @@ async def alas_embed_proxy(request: Request, path: str = ""):
         config_name=requested_config,
         device_id=device_id,
     )
+    if native:
+        if context_free and not gateway_record and not binding:
+            binding = await asyncio.to_thread(_asset_binding, user)
+        decision = redawn_panel.panel_decision(
+            user, binding, device_id, gateway_record, request.query_params, asset=asset,
+        )
+        if not decision.allowed:
+            return _denied_proxy_response(request, user, binding, decision, path)
+        _require_alas_proxy_enabled(request, user, binding, path, settings)
+        return await redawn_panel.proxy_http(request, settings["base_url"], path, decision)
     readonly_static_request = embed_policy.is_readonly_static_request(request.method, path)
     missing_device_context = bool(
         user.get("role") != "admin"
@@ -394,7 +415,7 @@ async def alas_embed_proxy(request: Request, path: str = ""):
         )
     if not decision.allowed:
         return _denied_proxy_response(request, user, binding, decision, path)
-    settings = await _require_alas_proxy_enabled(request, user, binding, path)
+    _require_alas_proxy_enabled(request, user, binding, path, settings)
     cacheable_static = readonly_static_request and request.method.upper() in ("GET", "HEAD")
     cache_device_context = _static_cache_device_context(decision, binding)
     if cacheable_static:
@@ -471,6 +492,11 @@ async def alas_embed_websocket(websocket: WebSocket, path: str = ""):
         if requested_device_ref
         else None
     )
+    settings = await asyncio.to_thread(alas.public_settings)
+    native = settings.get("mode") == "redawn"
+    if native and (path != "api/v1/ws" or (requested_device_ref and not requested_device_id)):
+        await websocket.close(code=1008)
+        return
     if gateway_record and gateway_record.device_id:
         if requested_device_id and requested_device_id != gateway_record.device_id:
             await websocket.close(code=1008)
@@ -515,17 +541,18 @@ async def alas_embed_websocket(websocket: WebSocket, path: str = ""):
         and binding.get("device_id")
         and device_id is None
     )
-    decision = (
-        embed_policy.ProxyDecision(
+    if native:
+        decision = redawn_panel.panel_decision(user, binding, device_id, gateway_record, websocket.query_params)
+    elif missing_device_context:
+        decision = embed_policy.ProxyDecision(
             allowed=False,
             status_code=403,
             config_name=str(binding.get("config_name") or "") if binding else "",
             reason="missing device context",
         )
-        if missing_device_context
-        else embed_policy.proxy_decision(user, binding, path, query_params, method="WEBSOCKET")
-    )
-    if decision.allowed and (device_id or gateway_record):
+    else:
+        decision = embed_policy.proxy_decision(user, binding, path, query_params, method="WEBSOCKET")
+    if not native and decision.allowed and (device_id or gateway_record):
         gateway_config = gateway_record.config_name if gateway_record else ""
         decision = replace(
             decision,
@@ -534,7 +561,7 @@ async def alas_embed_websocket(websocket: WebSocket, path: str = ""):
             gateway_context=gateway_record.context_id if gateway_record else "",
             pin_config=bool(gateway_config),
         )
-    if decision.allowed and embed_policy.feature_gate_applies(user):
+    if not native and decision.allowed and embed_policy.feature_gate_applies(user):
         # 后台「配置开关」在服务端也生效：关掉的功能不下发它的行，其 callback 也随之被拒。
         # 只对普通用户取一次（管理员始终看到完整页面）。
         decision = replace(
@@ -559,8 +586,14 @@ async def alas_embed_websocket(websocket: WebSocket, path: str = ""):
         )
         await websocket.close(code=1008)
         return
-    settings = await asyncio.to_thread(alas.public_settings)
-    raw_base_url = await asyncio.to_thread(storage.get_setting, "alas_base_url", "")
+    if native:
+        settings = await asyncio.to_thread(alas._settings, True)
+        if settings.get("mode") != "redawn" or not settings.get("token_set") or settings.get("token_error"):
+            await websocket.close(code=1011)
+            return
+        raw_base_url = settings.get("base_url") or ""
+    else:
+        raw_base_url = await asyncio.to_thread(storage.get_setting, "alas_base_url", "")
     if not settings.get("enabled"):
         log_alas_websocket_close(connection_id, user, "disabled", 1011, phase="configuration")
         await audit_websocket_event(
@@ -652,6 +685,12 @@ async def alas_embed_websocket(websocket: WebSocket, path: str = ""):
     ):
         return
     try:
+        if native:
+            await redawn_panel.proxy_websocket(
+                websocket, settings, decision, user, device_id,
+                session_check=session_check, refresh_binding=refresh_binding, audit=proxy_audit,
+            )
+            return
         await embed_transport.proxy_websocket(
             websocket,
             settings.get("base_url") or raw_base_url,

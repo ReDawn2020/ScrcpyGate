@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/alas"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/audit"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
 	"net/http"
 	"net/netip"
@@ -82,13 +83,13 @@ func (s *Server) alasMatches(w http.ResponseWriter, r *http.Request) {
 		out["matches"] = matches
 	}
 	v, e := s.runtimeSettings()
-	if e != nil || !v.enabled || v.token == "" {
+	if e != nil || !v.configured() {
 		reply(w, 200, out)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	names, ok := v.client.Catalog(ctx)
+	names, serials, ok := v.catalog(ctx, true)
 	if !ok || len(names) == 0 {
 		out["error"] = "ALAS_RUNTIME_CATALOG_EMPTY"
 		reply(w, 200, out)
@@ -118,14 +119,20 @@ func (s *Server) alasMatches(w http.ResponseWriter, r *http.Request) {
 	}
 	truncated := false
 	for _, name := range names {
-		data, code := v.client.Do(ctx, "config", name, "", nil)
-		addr, state := adbEndpoint(emulatorSerial(data))
+		// Native instances.list already contains the serial; do not fetch
+		// an entire (potentially sensitive) configuration for each instance.
+		serial := serials[name]
+		if !v.client.IsRedawn() {
+			data, code := v.client.Do(ctx, "config", name, "", nil)
+			truncated = code != 200 || data == nil
+			serial = emulatorSerial(data)
+		}
+		addr, state := adbEndpoint(serial)
 		item := M{"config_name": name, "address": addr}
 		candidates := byEndpoint[addr]
 		switch {
-		case code != 200 || data == nil:
+		case truncated:
 			state = "runtime_error"
-			truncated = true
 			item["detail"] = "ALAS unavailable"
 		case state != "":
 		case len(candidates) == 0:
@@ -230,6 +237,10 @@ func (s *Server) configFields(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, "configuration denied")
 		return
 	}
+	if v.client.IsRedawn() {
+		fail(w, 501, "Edit ReDawnUI task parameters in the ALAS panel")
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
 	defer cancel()
 	var payload any
@@ -284,8 +295,11 @@ func (s *Server) configFields(w http.ResponseWriter, r *http.Request) {
 
 // checkRuntimeHealth keeps a failed catalog from erasing the previous running baseline.
 func (s *Server) checkRuntimeHealth(ctx context.Context, v runtimeSettings, previous map[string]string) map[string]string {
-	names, ok := v.activeClient().Catalog(ctx)
+	names, _, ok := v.catalog(ctx, true)
 	if !ok {
+		if v.client.IsRedawn() && ctx.Err() == nil && s.events != nil {
+			s.events.Write(audit.Event{User: "system", Action: "alas_health_check", Reason: "runtime_unavailable", Status: 503, Method: "SYSTEM"})
+		}
 		return previous
 	}
 	states := map[string]string{}
@@ -299,16 +313,23 @@ func (s *Server) checkRuntimeHealth(ctx context.Context, v runtimeSettings, prev
 		states[name] = state
 		switch state {
 		case "idle", "unknown", "stopped":
-			if previous[name] != "running" {
+			if v.client.IsRedawn() || previous[name] != "running" {
 				continue
 			}
 		case "error", "crashed", "failed", "startup_failed", "disconnected", "unreachable":
 		default:
 			continue
 		}
+		// Native health checks report issues, never trigger scheduler actions.
+		if v.client.IsRedawn() {
+			if s.events != nil && ctx.Err() == nil {
+				s.events.Write(audit.Event{User: "system", Action: "alas_health_check", Target: name, Reason: state, Status: 503, Method: "SYSTEM"})
+			}
+			continue
+		}
 		allowed := func() bool {
 			active, e := s.runtimeSettings()
-			if e != nil || !active.enabled || v.client != active.client || ctx.Err() != nil {
+			if e != nil || v.client != active.activeClient() || ctx.Err() != nil {
 				return false
 			}
 			var permit bool
@@ -342,10 +363,10 @@ func (s *Server) monitorHealth(ctx context.Context) {
 			return
 		case <-timer.C:
 			v, e := s.runtimeSettings()
-			if e != nil || !v.enabled || v.client != last {
+			if e != nil || !v.configured() || v.client != last {
 				previous = nil
 			}
-			if e == nil && v.enabled && v.token != "" {
+			if e == nil && v.configured() {
 				last = v.client
 				previous = s.checkRuntimeHealth(ctx, v, previous)
 			}

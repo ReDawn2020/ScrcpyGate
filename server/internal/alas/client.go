@@ -26,8 +26,9 @@ const allowedNetworks = "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,::1
 var errTarget = errors.New("invalid ALAS target")
 
 type Client struct {
-	Base  string
-	token string
+	Base   string
+	token  string
+	redawn bool
 }
 type Payload = map[string]any
 
@@ -73,7 +74,7 @@ func NewClient(raw, token string) (Client, error) {
 	if len(candidates) == 0 || len(token) > 512 || strings.IndexFunc(token, func(r rune) bool { return r < 33 || r > 126 }) >= 0 {
 		return Client{}, errTarget
 	}
-	return Client{candidates[0], token}, nil
+	return Client{Base: candidates[0], token: token}, nil
 }
 
 // allowed validates every resolved address before opening a pinned connection.
@@ -167,6 +168,14 @@ func Name(raw string) string {
 	return n
 }
 
+func upstreamLimit() int64 {
+	limit, e := strconv.ParseInt(os.Getenv("ALAS_UPSTREAM_RESPONSE_MAX_BYTES"), 10, 64)
+	if e != nil {
+		limit = 16 << 20
+	}
+	return max(64<<10, min(64<<20, limit))
+}
+
 // request does one bounded round trip without environment proxies or redirects.
 func (c Client) request(ctx context.Context, tr *http.Transport, method, op string, params url.Values, data any) (Payload, int) {
 	timeout := 3 * time.Second
@@ -205,11 +214,7 @@ func (c Client) request(ctx context.Context, tr *http.Transport, method, op stri
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, resp.StatusCode
 	}
-	limit, e := strconv.ParseInt(os.Getenv("ALAS_UPSTREAM_RESPONSE_MAX_BYTES"), 10, 64)
-	if e != nil {
-		limit = 16 << 20
-	}
-	limit = max(64<<10, min(64<<20, limit))
+	limit := upstreamLimit()
 	b, e := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if e != nil || int64(len(b)) > limit {
 		return nil, 502
@@ -225,6 +230,9 @@ func (c Client) request(ctx context.Context, tr *http.Transport, method, op stri
 
 // Probe only submits a credential after the endpoint has rejected anonymous access.
 func (c Client) Probe(ctx context.Context, legacy bool) Payload {
+	if c.IsRedawn() {
+		return c.probeRedawn(ctx)
+	}
 	out := Payload{"base_url": c.Base, "ok": false, "token_configured": c.token != "", "state": "unreachable", "companion_version": Version()}
 	tr, e := c.Transport(ctx)
 	if e != nil {
@@ -280,6 +288,9 @@ func (c Client) Do(ctx context.Context, op, name, target string, data any) (Payl
 
 // Authorized rechecks delayed actions after DNS resolution and before writing to the Runtime.
 func (c Client) Authorized(ctx context.Context, op, name, target string, data any, allowed func() bool) (Payload, int) {
+	if c.IsRedawn() {
+		return c.redawnDo(ctx, op, name, target, data, allowed)
+	}
 	if c.token == "" {
 		return nil, 400
 	}

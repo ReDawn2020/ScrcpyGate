@@ -40,7 +40,11 @@ func (s *Server) exitGuard(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "preferences unavailable")
 		return
 	}
-	reply(w, 200, M{"ok": true, "enabled": enabled, "grace_seconds": 60})
+	mode := s.db.Setting("alas_mode", "gyre")
+	if mode != "redawn" {
+		mode = "gyre"
+	}
+	reply(w, 200, M{"ok": true, "mode": mode, "enabled": enabled, "grace_seconds": 60})
 }
 
 // offline checks page presence while the caller holds the hub lock.
@@ -83,7 +87,7 @@ func (s *Server) runExits(ctx context.Context, now time.Time) {
 			return
 		}
 		v, e := s.runtimeSettings()
-		if e != nil || !v.enabled || v.token == "" {
+		if e != nil || !v.configured() {
 			continue
 		}
 		names, e := s.userConfigNames(user)
@@ -97,7 +101,7 @@ func (s *Server) runExits(ctx context.Context, now time.Time) {
 			}
 			permitted := func() bool {
 				current, e := s.runtimeSettings()
-				if e != nil || !current.enabled || current.client != v.client || ctx.Err() != nil {
+				if e != nil || current.activeClient() != v.client || ctx.Err() != nil {
 					return false
 				}
 				var ok bool
@@ -112,6 +116,13 @@ func (s *Server) runExits(ctx context.Context, now time.Time) {
 				return !s.live.closing && s.live.offline(user) && s.live.exits[user].IsZero()
 			}
 			if !permitted() {
+				continue
+			}
+			if v.client.IsRedawn() {
+				// Native restart only starts a stopped or failed scheduler.
+				if v.control(ctx, "restart", name, permitted)["ok"] == true {
+					s.guardEvent(user, name, "alas_exit_start")
+				}
 				continue
 			}
 			switch v.runtimeStatus(ctx, name)["status"] {
@@ -137,7 +148,8 @@ func (s *Server) enforceExpiry(ctx context.Context) {
 		return
 	}
 	v, e := s.runtimeSettings()
-	if e != nil || !v.enabled || v.token == "" {
+	// Native scheduler.stop invokes user cleanup and may close the emulator.
+	if e != nil || !v.configured() || v.client.IsRedawn() {
 		return
 	}
 	rows, e := s.db.Query(`SELECT b.username,b.config_name,u.enabled,u.expires_at FROM user_alas_configs b JOIN users u USING(username)
@@ -175,7 +187,7 @@ func (s *Server) enforceExpiry(ctx context.Context) {
 		}
 		permitted := func() bool {
 			current, e := s.runtimeSettings()
-			if e != nil || !current.enabled || current.client != v.client || ctx.Err() != nil {
+			if e != nil || current.activeClient() != v.client || ctx.Err() != nil {
 				return false
 			}
 			var ok bool

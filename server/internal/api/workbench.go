@@ -172,7 +172,8 @@ func (s *Server) workbench(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	selected := ""
-	status := M{"ok": false, "configured": false, "status": "not_selected", "config": "", "can_run": false, "can_edit": false, "checked_at": time.Now().Unix()}
+	v, runtimeErr := s.runtimeSettings()
+	status := M{"ok": false, "mode": v.mode, "configured": false, "status": "not_selected", "config": "", "can_run": false, "can_edit": false, "checked_at": time.Now().Unix()}
 	if ref := r.URL.Query().Get("device_id"); ref != "" {
 		id, e := s.db.ResolveDevice(ref)
 		if e != nil {
@@ -190,9 +191,8 @@ func (s *Server) workbench(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		status["status"] = "unbound"
-		if a, ok := s.chooseBinding(u, id, alas.Name(n)); ok {
-			v, e := s.runtimeSettings()
-			if e != nil {
+		if a, ok := s.chooseRuntimeBinding(r.Context(), u, v, id, alas.Name(n)); ok {
+			if runtimeErr != nil {
 				status["status"] = "disconnected"
 			} else {
 				status = v.runtimeStatus(r.Context(), a.Name)
@@ -215,7 +215,7 @@ func (s *Server) workbench(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	reply(w, 200, M{"user": u.Public(), "devices": devices, "sessions": deviceSessions(devices), "selected_device_id": selected, "alas": status,
-		"workbench_alas_visible": u.Visible && s.db.Setting("workbench_alas_visible", "true") == "true",
+		"workbench_alas_visible": u.Visible && v.visible,
 		"workbench_features":     layout["features"].(M)[u.Role], "workbench_layout": layout["layout"].(M)[u.Role],
 		"admin_devices": adminDevices, "admin_sessions": s.viewers(adminDevices), "alas_assignments": all, "quality": q.payload(false), "updated_at": time.Now().Unix()})
 }

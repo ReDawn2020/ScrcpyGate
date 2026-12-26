@@ -57,13 +57,17 @@ def _should_restart(status: str, previous: str | None) -> bool:
     return status in RECOVERABLE_AFTER_RUNNING_STATUSES and previous == HEALTHY_STATUS
 
 
+def _restart_gyre(action: str, name: str) -> dict:
+    return alas.control_for_config(action, name, expected_mode="gyre")
+
+
 def check_once(
     previous_statuses: MutableMapping[str, str] | None = None,
     *,
     settings_loader: Callable[[], dict] = alas.public_settings,
     catalog_loader: Callable[[], dict] = alas.list_configs,
     status_loader: Callable[[str, bool], dict] = alas.status_for_config,
-    restart_loader: Callable[[str, str], dict] = alas.control_for_config,
+    restart_loader: Callable[[str, str], dict] = _restart_gyre,
 ) -> dict[str, Any]:
     """Run one isolated health pass using injectable ALAS loaders."""
 
@@ -103,14 +107,23 @@ def check_once(
     statuses: dict[str, str] = {}
     restarted: list[str] = []
     failed: list[str] = []
+    native = settings.get("mode") == "redawn"
+    instances = {item["name"]: item for item in catalog.get("instances", [])} if native else {}
     for name in names:
         try:
-            result = status_loader(name, False) or {}
+            result = instances.get(name) if native and "instances" in catalog else status_loader(name, False)
             status = _normal_status(result)
         except Exception as exc:  # pragma: no cover - injected failure path
             status = "unreachable"
             log_event(log, "ALAS_HEALTH_STATUS_FAILED", level=logging.WARNING, config=name, error_type=type(exc).__name__)
         statuses[name] = status
+        if native:
+            # Report only: neither a deliberate stop nor a failed task is an
+            # authorization for the daily sweep to start a ReDawn instance.
+            if status in EXPLICITLY_UNHEALTHY_STATUSES:
+                failed.append(name)
+                log_event(log, "ALAS_HEALTH_UNHEALTHY", level=logging.WARNING, config=name, status=status)
+            continue
         if not _should_restart(status, previous.get(name)):
             continue
         try:

@@ -59,7 +59,9 @@ def stop_expired_user_alas(
     if not name or not should_continue():
         return []
     try:
-        if not storage.get_ui_settings().get("stop_alas_on_expiry"):
+        # A native user stop can close the emulator. Account expiry/disable
+        # revokes Gate access but must never send that operation to ReDawn.
+        if alas.current_mode() == "redawn" or not storage.get_ui_settings().get("stop_alas_on_expiry"):
             return []
     except Exception:
         log_event(log, "ALAS_EXPIRY_GUARD_SETTINGS_FAILED", level=logging.WARNING, user=name)
@@ -108,14 +110,15 @@ def stop_expired_user_alas(
         # The Runtime status request can take seconds. Re-read the policy and
         # current bindings so a renewal or a late co-runner can cancel the stop.
         def stop_allowed() -> bool:
-            return should_continue() and _may_stop(name, config_name, runtime_name, expected_access) and should_continue()
+            return (should_continue() and alas.current_mode() == "gyre"
+                    and _may_stop(name, config_name, runtime_name, expected_access) and should_continue())
 
         if not stop_allowed():
             continue
         try:
             # Check again after Runtime DNS resolution, immediately before
             # opening the POST. The automated lane needs no post-stop GET.
-            kwargs = dict(deadline=deadline, before_open=stop_allowed, refresh_status=False) if options else {}
+            kwargs = dict(deadline=deadline, before_open=stop_allowed, refresh_status=False, expected_mode="gyre") if options else {}
             result = alas.control_for_config("stop", config_name, **kwargs)
             ok = bool(result.get("ok"))
         except Exception:

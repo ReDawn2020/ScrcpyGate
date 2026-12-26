@@ -214,14 +214,31 @@ func (s *Server) syncTemplate(ctx context.Context, user, name string, remove boo
 	if (remove || current != "" && current != "provider: null") && storage.Digest(current) != last {
 		return skip("manual_config_preserved")
 	}
-	if state := v.runtimeStatus(ctx, name); state["ok"] != true || state["status"] == "running" {
+	state := v.readStatus(ctx, name, true)
+	if state["ok"] != true || state["status"] == "running" || c.IsRedawn() && state["status"] != "stopped" && state["status"] != "error" {
 		return failed("runtime_rejected")
 	}
-	if n, u, q, e := snapshot(); e != nil || n != count || u != owner || q != qq {
+	allowed := func() bool {
+		active, err := s.runtimeSettings()
+		if err != nil || !active.configured() || active.client != c {
+			return false
+		}
+		n, u, q, e := snapshot()
+		return e == nil && n == count && u == owner && q == qq
+	}
+	if !allowed() {
 		return skip("binding_changed")
 	}
-	block["OnePushConfig"] = rendered
-	if result, _ := c.Do(ctx, "config", name, name, data); result == nil {
+	op, target := "config", name
+	if c.IsRedawn() {
+		// The native compare-and-set must use the exact upstream value,
+		// including whitespace, not the trimmed value used for our digest.
+		op, target = "onepush", ""
+		data = alas.Payload{"expected": block["OnePushConfig"], "value": rendered}
+	} else {
+		block["OnePushConfig"] = rendered
+	}
+	if result, _ := c.Authorized(ctx, op, name, target, data, allowed); result == nil {
 		return failed("runtime_rejected")
 	}
 	digest, status := storage.Digest(rendered), "applied"

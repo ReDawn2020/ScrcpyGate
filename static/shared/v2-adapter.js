@@ -1461,7 +1461,7 @@
     var s = String(status || '').toLowerCase();
     if (s === 'disconnected' || s === 'unreachable' || s === 'timeout') return 'unreachable';
     if (s === 'error') return 'error';
-    if (s === 'running' || s === 'stopped' || s === 'idle') return 'connected';
+    if (s === 'running' || s === 'stopped' || s === 'idle' || s === 'connected') return 'connected';
     return 'unchecked';
   }
 
@@ -1515,7 +1515,7 @@
         return '/alas/embed/?' + query.join('&');
       }
       // 逐配置状态:每行显示各自状态,而不是共享同一个总体状态。
-      var statusByConfig = {};
+      var statusByConfig = Object.create(null);
       (status.config_statuses || []).forEach(function (s) {
         if (s && s.config) statusByConfig[s.config] = s;
       });
@@ -1523,9 +1523,10 @@
         var own = statusByConfig[name];
         if (!own && status.config === name) own = status;
         if (!own) return { status: 'unknown', task: '', error: '' };
-        return { status: dashboardAlasEntry(own, null, null).code, task: own.task || '', error: own.error || '' };
+        var updating = settings.mode === 'redawn' && ['starting', 'stopping', 'updating'].indexOf(own.status) >= 0;
+        return { status: updating ? own.status : dashboardAlasEntry(own, null, null).code, task: own.task || '', error: own.error || '' };
       }
-      var configSeen = {};
+      var configSeen = Object.create(null);
       var configs = [];
       assignments.forEach(function (a) {
         if (configSeen[a.config_name]) return;
@@ -1536,7 +1537,7 @@
           configId: a.config_name,
           name: a.config_name,
           displayName: a.config_name,
-          task: own.task || '自动化任务',
+          task: own.task || (settings.mode === 'redawn' ? '—' : '自动化任务'),
           inRuntime: runtimeConfigs.indexOf(a.config_name) >= 0,
           device: a.device_id || '',
           deviceId: a.device_id || '',
@@ -1558,7 +1559,7 @@
           configId: name,
           name: name,
           displayName: name,
-          task: own.task || '自动化任务',
+          task: own.task || (settings.mode === 'redawn' ? '—' : '自动化任务'),
           inRuntime: true,
           bound: false,
           device: '',
@@ -1595,6 +1596,10 @@
         });
       });
       var statusLabel = status.status || '—';
+      // A verified native WebUI with an empty catalog has no instance status.
+      var emptyWebui = settings.mode === 'redawn' && settings.enabled && settings.token_set &&
+        !runtimeConfigs.length && status.status === 'unknown' && status.ok !== false && !status.error;
+      var connection = emptyWebui ? 'connected' : alasConnState(status.status);
       var summary = '服务' + (settings.enabled ? '已启用' : '未启用') + ' · 绑定 ' + configs.length + ' 个配置';
       return {
         ok: true,
@@ -1611,9 +1616,12 @@
              : settings.workbenchAlasVisible,
            true
          ),
+         mode: settings.mode || (settings.base_url || settings.token_set || settings.enabled ? 'gyre' : 'redawn'),
          runtimeUrl: settings.base_url || '',
-        connState: alasConnState(status.status),
-        connection: { state: alasConnState(status.status), status: status.status },
+         redawnUrl: settings.redawn_url || '',
+         gyreUrl: settings.gyre_url || '',
+        connState: connection,
+        connection: { state: connection, status: status.status },
         tokenConfigured: settings.token_set === true,
         hasToken: settings.token_set === true,
         // 服务端 ALAS Token 加密密钥状态（仅布尔与来源）：缺失时页面提前提示，
@@ -6877,18 +6885,28 @@
     return adaptAlasOverview({ refresh: !!(opts && opts.query && opts.query.refresh) });
   }
 
+  // A connection test and a save must address the same upstream with the
+  // same credential. Never forward a token as a WebUI password or vice versa.
+  function alasConnectionPayload(body) {
+    var req = {};
+    if (body.mode) req.mode = body.mode;
+    if (body.runtimeUrl !== undefined) req.base_url = body.runtimeUrl;
+    if (body.mode === 'redawn') {
+      if (body.webui_password) req.webui_password = body.webui_password;
+    } else if (body.token) req.api_token = body.token;
+    return req;
+  }
+
   function handlerAlasSettingsUpdate(opts) {
     var body = (opts && opts.body) || {};
-    var req = {};
+    var req = alasConnectionPayload(body);
     if (body.enabled !== undefined) req.enabled = !!body.enabled;
-    if (body.runtimeUrl !== undefined) req.base_url = body.runtimeUrl;
     var workbenchVisible = body.workbenchAlasVisible;
     if (workbenchVisible === undefined) workbenchVisible = body.workbench_alas_visible;
     if (workbenchVisible !== undefined) req.workbench_alas_visible = settingBoolean(workbenchVisible, true);
-    if (body.token) req.api_token = body.token;
     if (body.clearToken) req.clear_token = true;
     return apiPut('/api/admin/alas', req).then(function (r) {
-      return r || { ok: true };
+      return requireSuccessful(r, '连接设置保存失败') || { ok: true };
     });
   }
 
@@ -6979,9 +6997,7 @@
 
   function handlerAlasConnectionCheck(opts) {
     var body = (opts && opts.body) || {};
-    var req = {};
-    if (body.runtimeUrl) req.base_url = body.runtimeUrl;
-    return apiPost('/api/admin/alas/check', req).then(function (payload) {
+    return apiPost('/api/admin/alas/check', alasConnectionPayload(body)).then(function (payload) {
       var d = (payload && payload.data && typeof payload.data === 'object') ? payload.data : (payload || {});
       return {
         state: d.state || (d.ok ? 'connected' : 'unreachable'),
@@ -7034,7 +7050,7 @@
           openUrl: '/alas/embed/'
         };
       });
-      return { configs: configs, default_config: payload.default_config || '' };
+      return { mode: payload.mode, configs: configs, default_config: payload.default_config || '' };
     });
   }
 
@@ -7047,8 +7063,10 @@
       var status = payload.status || 'unknown';
       var labels = { running: '运行中', error: '异常', unbound: '未绑定', stopped: '已停止', disabled: '已禁用', disconnected: '已断开' };
       return {
+        mode: payload.mode,
         state: status,
         status: status,
+        task: payload.task || '',
         label: labels[status] || status,
         detail: payload.error || '',
         message: payload.error || '',
@@ -7923,6 +7941,11 @@
     },
     'alas.overview': handlerAlasOverview,
     'alas.settings.update': handlerAlasSettingsUpdate,
+    'alas.instances.create': function (opts) {
+      var req = { name: opts.body.name };
+      if (opts.body.source) req.source = opts.body.source;
+      return apiPost('/api/admin/alas/instances', req).then(function (r) { return requireSuccessful(r, '实例创建失败'); });
+    },
     'alas.config.action': handlerAlasConfigAction,
     'alas.relations.update': handlerAlasRelationUpdate,
     'alas.relations.create': handlerAlasRelationCreate,

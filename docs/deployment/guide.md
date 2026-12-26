@@ -71,9 +71,11 @@ aspect ratio.
 
 ## Connect ALAS
 
+**ALAS++ users:** Choose ReDawn (the first-run default), verify your running WebUI's address and password, then bind users to devices and instances. Skip the Runtime helper, package and token steps below. See [ReDawnGate (Chinese)](redawngate.zh.md).
+
 ### First visit to ALAS management
 
-An unconfigured site shows the setup wizard on the first administrator visit. Installing ScrcpyGate, opening the page and refreshing it do not scan, install or start anything. **Skip for now** dismisses the wizard site-wide. Reopen it under **Connection settings → Setup wizard**. For an existing Runtime, choose **Enter manually**. The URL and token are saved only after verification.
+An unconfigured site shows the setup wizard on the first administrator visit. Installing ScrcpyGate, opening the page and refreshing it do not scan, install or start anything. **Skip for now** dismisses the wizard site-wide. Reopen it under **Connection settings → Setup wizard**. For an existing Runtime, choose **Gyre → Enter manually**. The URL and token are saved only after verification.
 
 On Linux with ALAS and its dependencies already installed, use the helper as an alternative to the manual steps below. Run it as the ALAS user with a trusted directory. Stop the original instance first and check which tasks may resume on startup.
 
@@ -118,10 +120,10 @@ As an administrator, open **ALAS management → Connection settings** (`/alas`).
 
 ![ALAS connection settings with an example address and the token omitted](../assets/screenshots/en-US-alas.png)
 
-Enter the **Runtime URL** and **API Token**, then click **Save settings**. Reopen the panel and click **Test connection**. After a successful check, refresh the configuration catalog and confirm that the expected names appear.
+Enter the **Runtime URL** and **API Token**, then click **Test connection**. After a successful check, click **Save settings**, refresh the configuration catalog and confirm that the expected names appear.
 
 > [!IMPORTANT]
-> The test uses the address in the form and the **previously saved token**. Save a new or rotated token before testing. Leaving the field blank preserves the stored token. The remote API token and the local ScrcpyGate encryption key serve different purposes.
+> Testing uses the address and token in the form without saving them. A blank field reuses a saved Gyre token only for the same address. Enter the token again when changing addresses. The remote API token and the local ScrcpyGate encryption key serve different purposes.
 
 ### 4. Grant access to a regular user
 

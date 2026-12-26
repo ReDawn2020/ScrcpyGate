@@ -27,6 +27,7 @@ TOKEN_KEY_ENV = "ALAS_TOKEN_ENCRYPTION_KEY"
 TOKEN_PREVIOUS_KEY_ENV = "ALAS_TOKEN_ENCRYPTION_KEY_PREVIOUS"
 TOKEN_KEY_FILE_ENV = "ALAS_TOKEN_ENCRYPTION_KEY_FILE"
 TOKEN_KEY_FILE_NAME = ".alas-token-encryption-key"
+REDAWN_PASSWORD_SETTING = "alas_redawn_password"
 
 
 class AlasTokenError(ValueError):
@@ -140,12 +141,16 @@ def _check_database_before_key_creation() -> None:
     try:
         with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
             rows = dict(conn.execute(
-                "SELECT key,value FROM settings WHERE key IN ('alas_token','push_onepush_config')"
+                "SELECT key,value FROM settings WHERE key IN ('alas_token','push_onepush_config',?)",
+                (REDAWN_PASSWORD_SETTING,),
             ).fetchall())
     except sqlite3.Error as exc:
         raise AlasTokenError("database cannot be checked; no key was created") from exc
     if str(rows.get("push_onepush_config") or "").startswith(PUSH_PREFIX):
         raise AlasTokenError("encrypted push configuration exists; restore its matching key before provisioning")
+    # ReDawn has no plaintext legacy format. Protect even malformed nonempty records.
+    if rows.get(REDAWN_PASSWORD_SETTING):
+        raise AlasTokenError("stored ReDawn credential exists; restore its matching key before provisioning")
     if is_encrypted_token(str(rows.get("alas_token") or "")):
         raise AlasTokenError("encrypted ALAS token exists; restore its matching key before provisioning")
 
