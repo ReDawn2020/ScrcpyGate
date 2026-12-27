@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -60,18 +61,15 @@ func NormalizeURL(raw string) string {
 	return u.Scheme + "://" + net.JoinHostPort(host, port)
 }
 
-// allowed validates every resolved address before opening a pinned connection.
-func allowed(host string, ips []netip.Addr) bool {
-	if len(ips) == 0 {
-		return false
+func hostRules() []string {
+	rules := strings.Split(os.Getenv("ALAS_ALLOWED_HOSTS"), ",")
+	for i, s := range rules {
+		rules[i] = strings.Trim(strings.ToLower(strings.TrimSpace(s)), "[].")
 	}
-	host = strings.TrimSuffix(strings.ToLower(host), ".")
-	for _, s := range strings.Split(os.Getenv("ALAS_ALLOWED_HOSTS"), ",") {
-		s = strings.Trim(strings.ToLower(strings.TrimSpace(s)), "[].")
-		if host == s || strings.HasPrefix(s, "*.") && strings.HasSuffix(host, s[1:]) {
-			return true
-		}
-	}
+	return rules
+}
+
+func networkRules() []netip.Prefix {
 	raw := strings.TrimSpace(os.Getenv("ALAS_ALLOWED_CIDRS"))
 	if raw == "" {
 		raw = allowedNetworks
@@ -83,10 +81,58 @@ func allowed(host string, ips []netip.Addr) bool {
 		}
 		p, e := netip.ParsePrefix(strings.TrimSpace(s))
 		if e != nil {
-			return false
+			return nil // One invalid prefix disables the entire CIDR branch.
 		}
 		networks = append(networks, p)
 	}
+	return networks
+}
+
+var hostLabel = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// Only expose IP literals and DNS patterns, never arbitrary environment text.
+func displayableHost(rule string) bool {
+	if ip, err := netip.ParseAddr(rule); err == nil {
+		return ip.Zone() == ""
+	}
+	name := strings.TrimPrefix(rule, "*.")
+	if len(rule) > 253 || strings.Trim(name, "0123456789.") == "" {
+		return false
+	}
+	for label := range strings.SplitSeq(name, ".") {
+		if !hostLabel.MatchString(label) {
+			return false
+		}
+	}
+	return true
+}
+
+// AllowedTargets reports the ALAS host overrides and IP ranges without resolving any host.
+func AllowedTargets() (hosts, cidrs []string) {
+	hosts, cidrs = []string{}, []string{}
+	for _, rule := range hostRules() {
+		if displayableHost(rule) {
+			hosts = append(hosts, rule)
+		}
+	}
+	for _, p := range networkRules() {
+		cidrs = append(cidrs, p.Masked().String())
+	}
+	return hosts, cidrs
+}
+
+// allowed validates every resolved address before opening a pinned connection.
+func allowed(host string, ips []netip.Addr) bool {
+	if len(ips) == 0 {
+		return false
+	}
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	for _, s := range hostRules() {
+		if host == s || strings.HasPrefix(s, "*.") && strings.HasSuffix(host, s[1:]) {
+			return true
+		}
+	}
+	networks := networkRules()
 	for _, ip := range ips {
 		if !slices.ContainsFunc(networks, func(p netip.Prefix) bool { return p.Contains(ip.Unmap()) }) {
 			return false
