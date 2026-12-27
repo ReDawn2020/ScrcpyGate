@@ -33,7 +33,7 @@ func redawnLoginField(key string) bool {
 // Preserve native JSON (including schema order, large integers and error
 // details). Inspect decoded strings so JSON escapes cannot hide an echoed
 // password. Never apply the ordinary device/token filter to a media grant.
-func (t *redawnTab) adminFrame(data []byte, media bool) ([]byte, bool) {
+func (t *redawnTab) adminFrame(data []byte, method string) ([]byte, bool) {
 	dec := jsontext.NewDecoder(bytes.NewReader(data))
 	var out bytes.Buffer
 	var copied int64
@@ -53,8 +53,13 @@ func (t *redawnTab) adminFrame(data []byte, media bool) ([]byte, bool) {
 		kind, n := dec.StackIndex(dec.StackDepth())
 		key := kind == '{' && n%2 == 1
 		if redawnLoginField(text) && (key || strings.HasSuffix(string(dec.StackPointer()), "/key")) {
-			// Password is not a native setting. Fail closed on a changed contract.
-			return nil, false
+			// Remark.Boss.Password belongs to an instance, not the WebUI login.
+			// An export is the raw config; other config replies wrap it in values.
+			path := string(dec.StackPointer())
+			if !(key && (method == "config.export" && path == "/result/Remark/Boss/Password" ||
+				path == "/result/values/Remark/Boss/Password" && slices.Contains([]string{"config.get", "config.patch", "instances.create", "fleetTraining.reset"}, method))) {
+				return nil, false
+			}
 		}
 		if t.secret == "" || !strings.Contains(text, t.secret) {
 			continue
@@ -63,7 +68,7 @@ func (t *redawnTab) adminFrame(data []byte, media bool) ([]byte, bool) {
 		if dec.StackDepth() == 1 && (key || path == "/id" || path == "/type" || path == "/topic") {
 			continue
 		}
-		if media && !key && path == "/result/token" && text != t.secret {
+		if method == "background.access" && !key && path == "/result/token" && text != t.secret {
 			continue
 		}
 		// Short passwords commonly occur in protocol names and UI labels.
@@ -73,7 +78,7 @@ func (t *redawnTab) adminFrame(data []byte, media bool) ([]byte, bool) {
 				continue
 			}
 		}
-		if key {
+		if key || method == "config.export" {
 			return nil, false
 		}
 		end := dec.InputOffset()

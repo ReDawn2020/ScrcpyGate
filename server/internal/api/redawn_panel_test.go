@@ -213,6 +213,9 @@ func TestRedawnPanelAdminRPC(t *testing.T) {
 	for _, tc := range []struct{ method, params, result string }{
 		{"instances.list", `{}`, `[{"name":"one","currentTask":"Future"},{"name":"two","serial":"127.0.0.1:5555"}]`},
 		{"instances.create", `{"name":"two","source":"one"}`, `{"instance":"two","values":{}}`},
+		{"config.get", `{"instance":"two"}`, `{"instance":"two","values":{"Remark":{"Boss":{"Password":"example"}}}}`},
+		{"config.patch", `{"instance":"two","changes":[]}`, `{"values":{"Remark":{"Boss":{"Password":""}}}}`},
+		{"config.export", `{"instance":"two"}`, `{"Remark":{"Boss":{"Password":"example"}}}`},
 		{"instances.importable", `{}`, `[{"name":"copy","modified":123}]`},
 		{"instances.importConfig", `{"name":"copy","content":"{}"}`, `{"name":"copy"}`},
 		{"config.export", `{"instance":"copy"}`, `{"Alas":{"Emulator":{"Serial":"auto"},"Error":{"OnePushConfig":"configured"}},"Daily":{"State":{"Counter":9007199254740993}}}`},
@@ -274,6 +277,14 @@ func TestRedawnPanelAdminSession(t *testing.T) {
 		if raw, ok := b.response([]byte(frame)); !ok || raw != nil {
 			t.Fatal(string(raw))
 		}
+	}
+	request("config.get", `{"instance":"one"}`, true)
+	if got := response(`{"values":{"Remark":{"Boss":{"Password":"not-for-browser"}}}}`); !strings.Contains(got, `"[redacted]"`) {
+		t.Fatal("login secret leaked")
+	}
+	request("settings.get", `{}`, true)
+	if got, ok := b.response([]byte(`{"v":1,"type":"response","id":"x","ok":true,"result":{"Password":"private"}}`)); !ok || !strings.Contains(string(got), "FORBIDDEN") || strings.Contains(string(got), "private") {
+		t.Fatal("sensitive response must fail without disconnecting")
 	}
 	request("update.apply", `{}`, true)
 	raw, ok := b.response([]byte(`{"v":1,"type":"response","id":"x","ok":false,"error":{"code":"ALIGNMENT_REQUIRED","message":"echo not-for-\u0062rowser","details":{"confirmationId":"confirm"}}}`))

@@ -545,8 +545,12 @@
       });
 
       /* ===== 弹窗控制 ===== */
-      function openModal(id) {
-        var modal = $(id), mask = $(id + 'Mask');
+      var modalMasks = { devDeleteModal: 'devDeleteMask', devDisableModal: 'devDisableMask' };
+      var confirmation = null;
+      function openModal(id, deviceId) {
+        if (confirmation) closeModal(confirmation.id);
+        confirmation = { id: id, deviceId: deviceId };
+        var modal = $(id), mask = $(modalMasks[id]);
         modal.classList.add('open');
         mask.classList.add('open');
         modal.setAttribute('aria-hidden', 'false');
@@ -555,10 +559,13 @@
         refreshIcons();
       }
       function closeModal(id) {
-        var modal = $(id), mask = $(id + 'Mask');
+        if (!confirmation || confirmation.id !== id) return;
+        confirmation = null;
+        var modal = $(id), mask = $(modalMasks[id]);
         modal.classList.remove('open');
         mask.classList.remove('open');
         setTimeout(function () {
+          if (modal.classList.contains('open')) return;
           modal.hidden = true;
           mask.hidden = true;
           modal.setAttribute('aria-hidden', 'true');
@@ -567,16 +574,12 @@
       document.querySelectorAll('[data-close-modal]').forEach(function (btn) {
         btn.addEventListener('click', function () { closeModal(btn.getAttribute('data-close-modal')); });
       });
-      document.querySelectorAll('.alas-modal-mask').forEach(function (mask) {
-        mask.addEventListener('click', function () {
-          var id = mask.id.replace('Mask', '');
-          closeModal(id);
-        });
+      Object.keys(modalMasks).forEach(function (id) {
+        $(modalMasks[id]).addEventListener('click', function () { closeModal(id); });
       });
       document.addEventListener('keydown', function (e) {
         if (e.key === 'Escape') {
-          if (!$('devDeleteModal').hidden) closeModal('devDeleteModal');
-          else if (!$('devDisableModal').hidden) closeModal('devDisableModal');
+          if (confirmation) closeModal(confirmation.id);
           else if ($('devAccessDrawer').classList.contains('open')) closeAccessDrawer();
           else closeDrawer();
         }
@@ -948,19 +951,30 @@
         var d = devById(selectedId);
         if (!d) { return; }
         $('devDeleteBody').innerHTML = '确定删除设备「<strong>' + esc(d.name) + '</strong>」？删除后该设备将从列表中移除，且无法恢复。';
-        openModal('devDeleteModal');
+        openModal('devDeleteModal', d.id);
       }
       function confirmDelete() {
-        if (!selectedId) { closeModal('devDeleteModal'); return; }
-        var d = devById(selectedId);
+        var target = confirmation;
         var btn = $('devDeleteConfirmBtn');
+        if (!target || target.id !== 'devDeleteModal' || btn.disabled) return;
+        var d = devById(target.deviceId);
+        if (!d) { closeModal(target.id); return; }
+        btn.disabled = true;
         setLoading(btn, true, '删除中…');
-        window.ScrcpyGateApi.configured('devices.delete', { params: { id: selectedId }, method: 'DELETE' }).then(function () {
-          var name = d ? d.name : '设备';
-          DEVICES = DEVICES.filter(function (x) { return x.id !== selectedId; });
-          selectedId = DEVICES.length ? DEVICES[0].id : null;
-          closeModal('devDeleteModal'); renderAll(); toast('设备「' + name + '」已删除', 'success');
-        }).catch(function (error) { toast(apiError(error), 'error'); }).finally(function () { setLoading(btn, false); });
+        window.ScrcpyGateApi.configured('devices.delete', { params: { id: target.deviceId }, method: 'DELETE' }).then(function () {
+          DEVICES = DEVICES.filter(function (x) { return x.id !== target.deviceId; });
+          if (selectedId === target.deviceId) selectedId = DEVICES.length ? DEVICES[0].id : null;
+          if (confirmation === target) closeModal(target.id);
+          renderAll(); toast('设备「' + d.name + '」已删除', 'success');
+        }).catch(function (error) { toast(apiError(error), 'error'); }).finally(function () { btn.disabled = false; setLoading(btn, false); });
+      }
+      function applyEnabled(id, enabled, payload) {
+        var d = devById(id);
+        if (!d) return;
+        var updated = payload && Array.isArray(payload.devices)
+          ? payload.devices.find(function (item) { return item.id === id; })
+          : payload && (payload.device || payload.data || payload);
+        Object.assign(d, normalizeDevice(Object.assign({}, d, updated, { id: id, enabled: enabled })));
       }
       function openDisableModal() {
         if (!selectedId) { toast('请先选择设备', 'error'); return; }
@@ -969,22 +983,25 @@
         if (d.status === 'disabled') {
           /* 停用设备的按钮为“启用”，直接启用 */
           window.ScrcpyGateApi.configured('devices.update', { params: { id: d.id }, method: 'PATCH', body: { enabled: true } }).then(function (payload) {
-            Object.assign(d, normalizeDevice(Object.assign({}, d, payload && (payload.device || payload.data || payload)))); renderAll(); toast('设备已启用', 'success');
+            applyEnabled(d.id, true, payload); renderAll(); toast('设备已启用', 'success');
           }).catch(function (error) { toast(apiError(error), 'error'); });
           return;
         }
         $('devDisableBody').innerHTML = '确定停用设备「<strong>' + esc(d.name) + '</strong>」？停用后该设备将不可投屏，且无法进行连接检测与状态刷新。';
-        openModal('devDisableModal');
+        openModal('devDisableModal', d.id);
       }
       function confirmDisable() {
-        if (!selectedId) { closeModal('devDisableModal'); return; }
-        var d = devById(selectedId);
+        var target = confirmation;
         var btn = $('devDisableConfirmBtn');
+        if (!target || target.id !== 'devDisableModal' || btn.disabled) return;
+        if (!devById(target.deviceId)) { closeModal(target.id); return; }
+        btn.disabled = true;
         setLoading(btn, true, '停用中…');
-        window.ScrcpyGateApi.configured('devices.update', { params: { id: selectedId }, method: 'PATCH', body: { enabled: false } }).then(function (payload) {
-          if (d) Object.assign(d, normalizeDevice(Object.assign({}, d, payload && (payload.device || payload.data || payload))));
-          closeModal('devDisableModal'); renderAll(); toast('设备已停用', 'success');
-        }).catch(function (error) { toast(apiError(error), 'error'); }).finally(function () { setLoading(btn, false); });
+        window.ScrcpyGateApi.configured('devices.update', { params: { id: target.deviceId }, method: 'PATCH', body: { enabled: false } }).then(function (payload) {
+          applyEnabled(target.deviceId, false, payload);
+          if (confirmation === target) closeModal(target.id);
+          renderAll(); toast('设备已停用', 'success');
+        }).catch(function (error) { toast(apiError(error), 'error'); }).finally(function () { btn.disabled = false; setLoading(btn, false); });
       }
 
       /* ===== 事件绑定 ===== */

@@ -103,6 +103,11 @@ class PanelChecks(unittest.TestCase):
             self.assertTrue(panel.allowed(method, params, ADMIN), method)
             self.assertFalse(panel.allowed(method, params, RUNNER), method)
         self.assertEqual(panel.project_result("config.export", raw, ADMIN), raw)
+        remark = {"Remark": {"Boss": {"Password": "example"}}}
+        self.assertEqual(panel.project_result("config.export", remark, ADMIN), remark)
+        for method in ("config.get", "config.patch", "instances.create", "fleetTraining.reset"):
+            self.assertEqual(panel.project_result(method, {"values": remark}, ADMIN)["values"], remark)
+            self.assertNotIn("example", str(panel.project_result(method, {"values": remark}, ADMIN, "example")))
         for payload in ({"Alas": {"X": {"WebuiPassword": "secret"}}}, {"Alas": {"X": {"Text": "runtime-secret"}}}):
             with self.assertRaises(ValueError):
                 panel.project_result("config.export", payload, ADMIN, "runtime-secret")

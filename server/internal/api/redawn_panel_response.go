@@ -34,7 +34,8 @@ func (t *redawnTab) response(data []byte) ([]byte, bool) {
 			if msg.Topic == "instances" && t.invalidate != nil {
 				t.invalidate()
 			}
-			return t.adminFrame(data, false)
+			frame, _ := t.adminFrame(data, "")
+			return frame, true // Drop a sensitive event without closing other pending requests.
 		}
 		value, ok := t.event(msg.Topic, msg.Data, msg.Seq)
 		if !ok {
@@ -53,7 +54,13 @@ func (t *redawnTab) response(data []byte) ([]byte, bool) {
 			t.invalidate()
 		}
 		if t.Admin {
-			return t.adminFrame(data, msg.OK && method == "background.access")
+			if !msg.OK {
+				method = ""
+			}
+			if frame, safe := t.adminFrame(data, method); safe {
+				return frame, true
+			}
+			return redawnJSON(redawnError(msg.ID, "FORBIDDEN"))
 		}
 		if !msg.OK {
 			code, _ := msg.Error["code"].(string)
