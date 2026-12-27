@@ -234,11 +234,16 @@
           </div>
           </div>
           <div class="mg-toolbar-actions">
+            <button class="mg-refresh" id="mg-control-mode" type="button" title="控制模式" aria-label="控制模式" aria-pressed="false" aria-controls="mg-control-bar"><i data-lucide="mouse-pointer-click" aria-hidden="true"></i><span>控制模式</span></button>
             <button class="mg-refresh mg-primary" id="mg-start-all" type="button" title="全部截图" aria-label="全部截图"><i data-lucide="play" aria-hidden="true"></i><span>全部截图</span></button>
             <button class="mg-refresh" id="mg-stop-all" type="button" title="全部停止" aria-label="全部停止"><i data-lucide="square" aria-hidden="true"></i><span>全部停止</span></button>
             <button class="mg-refresh" id="mg-refresh" type="button" title="刷新" aria-label="刷新"><i data-lucide="refresh-cw" aria-hidden="true"></i><span>刷新</span></button>
             <button class="mg-refresh" id="mg-settings" type="button" title="显示设置" aria-label="显示设置" aria-haspopup="dialog" aria-controls="mg-settings-dialog"><i data-lucide="sliders-horizontal" aria-hidden="true"></i><span>显示设置</span></button>
           </div>
+        </div>
+        <div class="mg-control-bar" id="mg-control-bar" role="group" aria-label="多窗口控制" hidden>
+          <button class="mg-refresh" id="mg-control-all" type="button"><i data-lucide="list-checks" aria-hidden="true"></i><span>选择可控窗口</span></button>
+          <span id="mg-control-status" role="status" aria-live="polite"></span>
         </div>
         <p class="mg-refresh-status" id="mg-refresh-status" role="status" aria-live="polite" hidden></p>
         <section class="mg-alas" id="mg-alas" aria-label="ALAS 运行状态">

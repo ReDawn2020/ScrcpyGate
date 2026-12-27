@@ -4,7 +4,7 @@
  * - 每个格子独立一条 `/ws/devices/{id}/video` 连接 + 独立 JMuxer/MSE 播放器，
  *   与单画面适配器（v2-adapter.js）互不干扰；进入宫格前页面会先结束单画面观看。
  * - 每台已登记的可见设备一个窗口。按可用尺寸等分，手动缩放仍可用。
- * - 点击「开始截图」才真正起流，并受 maxLive 限制。观看不会申请控制权。
+ * - 点击「开始截图」才真正起流，并受 maxLive 限制。仅明确选中的窗口申请独立控制权。
  */
 (function (global) {
   'use strict';
@@ -43,6 +43,10 @@
     var tiles = Object.create(null);
     var order = [];
     var controls = null;
+    var controlMode = false;
+    var control = global.ScrcpyGateGridControl.create({
+      wsBase: wsBase, tr: tr, onNotice: onNotice, onChange: renderControls, canControl: canControl
+    });
     var alasTimer = null;
     var alasBusy = false;
     var alasPromise = null;
@@ -163,6 +167,7 @@
       if (controls.stopAll) controls.stopAll.disabled = !active || (live === 0 && !refreshPromise);
       if (controls.refreshAll) controls.refreshAll.disabled = !active || !restartableTiles().length;
       if (controls.empty) controls.empty.hidden = order.length > 0;
+      renderControls();
     }
     function noticeText(template, values) {
       var text = tr(template);
@@ -217,6 +222,76 @@
         '</article>';
     }
 
+    /* 只有当前观看连接已解码的画面才能申请控制。单纯收到视频包并不等于可操作。 */
+    function canControl(tile) {
+      return active && controlMode && tiles[tile.deviceId] === tile && tile.device.online === true &&
+        tile.device.permission !== false && tile.device.canControl !== false && tile.state === 'playing' &&
+        tile.ws && tile.ws.readyState === 1 && tile.clientId && tile.firstFrameAt !== null &&
+        tile.video.readyState >= 2 && tile.video.videoWidth > 0 && tile.video.videoHeight > 0;
+    }
+
+    function unselected(tile) {
+      return canControl(tile) && !control.owned(tile) && !control.pending(tile);
+    }
+
+    function controlLabel(button, text) {
+      var label = button.querySelector('span');
+      if (label && label.textContent !== text) label.textContent = text;
+      button.title = text;
+      button.setAttribute('aria-label', text);
+    }
+
+    function renderControls() {
+      if (!controls) return;
+      var list = tileList();
+      var count = list.filter(control.owned).length;
+      var pending = list.some(control.pending);
+      if (controls.controlMode) {
+        controls.controlMode.disabled = !active || !order.length;
+        controls.controlMode.setAttribute('aria-pressed', String(controlMode));
+        controlLabel(controls.controlMode, tr(controlMode ? '退出控制' : '控制模式'));
+      }
+      if (controls.controlBar) controls.controlBar.hidden = !controlMode;
+      if (controls.controlAll) {
+        var available = list.some(unselected);
+        controls.controlAll.disabled = !available && !count && !pending;
+        controlLabel(controls.controlAll, tr(available || (!count && !pending) ? '选择可控窗口' : '全部释放'));
+      }
+      if (controls.controlStatus) {
+        controls.controlStatus.textContent = pending ? tr('正在申请控制权…') : count ? noticeText('已控制 {0} 台 · 各自操作', [count]) :
+          list.some(unselected) ? tr('点击窗口下方的「控制」选择设备') : tr('请先开始截图，等待可控画面就绪');
+      }
+      list.forEach(function (tile) {
+        var owned = control.owned(tile), waiting = control.pending(tile);
+        var button = tile.buttons.control;
+        button.hidden = !controlMode || tile.state !== 'playing';
+        button.disabled = !owned && !waiting && !canControl(tile);
+        button.setAttribute('aria-pressed', String(owned));
+        controlLabel(button, tr(owned ? '释放控制' : waiting ? '取消申请' : tile.device.canControl === false ? '仅观看' : '控制'));
+        tile.element.classList.toggle('is-controlled', owned);
+        tile.meta.textContent = owned ? tr('控制中') : statusText(tile.device);
+        tile.stage.tabIndex = controlMode ? -1 : 0;
+        tile.stage.setAttribute('role', controlMode ? 'group' : 'button');
+        tile.stage.setAttribute('aria-label', controlMode ? String(tile.device.name || tile.deviceId) :
+          noticeText('打开设备 {0} 的单视图', [tile.device.name || tile.deviceId]));
+      });
+    }
+
+    function setControlMode(enabled) {
+      if (!enabled) {
+        control.releaseAll();
+      }
+      controlMode = enabled;
+      renderControls();
+    }
+
+    function toggleMode() { setControlMode(!controlMode); }
+    function toggleAll() {
+      var available = tileList().filter(unselected);
+      if (available.length) available.forEach(control.toggle);
+      else control.releaseAll();
+    }
+
     function ensureTile(device) {
       var tile = tiles[device.id];
       if (tile) return tile;
@@ -265,20 +340,23 @@
       };
       tile.buttons.start.addEventListener('click', function () { startTile(tile); });
       tile.buttons.stop.addEventListener('click', function () { stopTile(tile); });
-      tile.buttons.open.addEventListener('click', function () { onOpenDevice(tile.deviceId, { control: false }); });
-      tile.buttons.control.addEventListener('click', function () { onOpenDevice(tile.deviceId, { control: true }); });
-      var stage = element.querySelector('.mg-stage');
-      stage.addEventListener('click', function () { onOpenDevice(tile.deviceId, { control: false }); });
-      stage.addEventListener('keydown', function (event) {
-        if (event.key !== 'Enter' && event.key !== ' ') return;
+      tile.buttons.open.addEventListener('click', function () { onOpenDevice(tile.deviceId); });
+      tile.buttons.control.addEventListener('click', function () { control.toggle(tile); });
+      tile.stage.addEventListener('click', function () { if (!controlMode) onOpenDevice(tile.deviceId); });
+      tile.stage.addEventListener('keydown', function (event) {
+        if (controlMode || (event.key !== 'Enter' && event.key !== ' ')) return;
         event.preventDefault();
-        if (!event.repeat) onOpenDevice(tile.deviceId, { control: false });
+        if (!event.repeat) onOpenDevice(tile.deviceId);
       });
       tiles[device.id] = tile;
       // 屏幕区按真实画面比例自适应：竖屏手机不再被塞进 16:9 的黑框里。
       tile.video.addEventListener('loadedmetadata', function () { syncStageAspect(tile, true); });
       tile.video.addEventListener('loadeddata', function () {
-        if (tile.ws && tile.jmuxer && tile.video.readyState >= 2) tile.firstFrameAt = performance.now();
+        if (tile.ws && tile.jmuxer && tile.video.readyState >= 2) {
+          tile.firstFrameAt = performance.now();
+          syncStageAspect(tile, true);
+          renderControls();
+        }
       });
       tile.video.addEventListener('resize', function () { syncStageAspect(tile, true); });
       applyStageAspect(tile);
@@ -315,6 +393,7 @@
       tile.element.style.setProperty('--mg-stage-aspect', String(Math.round(aspect * 1000) / 1000));
       tile.element.style.setProperty('--mg-stage-aspect-inverse', String(Math.round((1 / aspect) * 1000) / 1000));
       applyStageRotation(tile, aspect);
+      control.syncGeometry(tile);
       if (orientation === 'device') scheduleWidthSync();
     }
 
@@ -410,12 +489,10 @@
       tile.overlay.hidden = !busy && !tile.error;
       tile.buttons.start.hidden = isLive(tile) || state === 'starting';
       tile.buttons.stop.hidden = !isLive(tile) && state !== 'starting';
-      tile.buttons.control.hidden = !playing;
       tile.buttons.start.disabled = tile.device.online !== true || noPermission || busy;
       tile.buttons.stop.disabled = false;
       var placeholderText = tile.device.online !== true ? statusText(tile.device) : (noPermission ? tr('仅观看') : tr('未截图'));
       if (tile.error) placeholderText = tile.error;
-      tile.meta.textContent = statusText(tile.device);
       tile.placeholderText.textContent = placeholderText;
       tile.overlayText.textContent = tile.error || (state === 'starting' ? tr('正在开始截图…') : tr('正在连接…'));
       var spinner = tile.overlay.querySelector('.mg-spinner');
@@ -427,6 +504,7 @@
     /* ---------------- 播放器 ---------------- */
 
     function destroyPlayer(tile, keepSnapshot) {
+      control.release(tile);
       if (!keepSnapshot && tile.transitionFrame) {
         tile.transitionFrame.dispose();
         tile.transitionFrame = null;
@@ -437,6 +515,7 @@
         tile.jmuxer = null;
       }
       tile.firstFrameAt = null;
+      tile.buttons.control.disabled = true;
     }
 
     function ensurePlayer(tile) {
@@ -616,6 +695,7 @@
     }
 
     function stopTile(tile, keepError) {
+      control.release(tile);
       tile.requestEpoch = (tile.requestEpoch || 0) + 1;
       clearRetry(tile);
       var token = tile.viewerToken;
@@ -805,6 +885,8 @@
       if (host) host.innerHTML = '';
       tiles = Object.create(null);
       order = [];
+      if (controls.controlMode) controls.controlMode.addEventListener('click', toggleMode);
+      if (controls.controlAll) controls.controlAll.addEventListener('click', toggleAll);
       if (hostObserver) hostObserver.observe(host);
       else global.addEventListener('resize', scheduleWidthSync);
       syncToolbar();
@@ -821,11 +903,10 @@
         ids.push(device.id);
         var tile = ensureTile(device);
         if (!tile) return;
+        if (device.online !== true || device.canControl === false) control.release(tile);
         tile.device = device;
         var name = tile.element.querySelector('.mg-name');
         name.textContent = name.title = device.name || device.id;
-        tile.stage.setAttribute('aria-label', noticeText('打开设备 {0} 的单视图', [device.name || device.id]));
-        if (isLive(tile)) tile.meta.textContent = statusText(device);
         var dot = tile.element.querySelector('.mg-dot');
         if (dot) dot.className = 'mg-dot ' + (device.online === true ? 'on' : device.online === false ? 'off' : 'unknown');
         if (isLive(tile) && device.online !== true) stopTile(tile);
@@ -845,6 +926,7 @@
         var current = host.children[index];
         if (current !== tile.element) host.insertBefore(tile.element, current || null);
       });
+      if (!order.length && controlMode) setControlMode(false);
       scheduleWidthSync();
       if (global.lucide) refreshIcons();
       syncToolbar();
@@ -869,6 +951,7 @@
 
     function stopAll() {
       batchToken += 1;
+      setControlMode(false);
       var pending = [];
       order.forEach(function (id) {
         var tile = tiles[id];
@@ -916,6 +999,7 @@
     function refreshDevices(loadDevices) {
       if (refreshPromise) return refreshPromise;
       if (!active) return Promise.resolve({ cancelled: true });
+      setControlMode(false);
       var token = ++batchToken;
       var targets = restartableTiles().map(function (tile) { return { tile: tile, epoch: tile.requestEpoch || 0 }; });
       function cancelled() { return !active || token !== batchToken; }
@@ -956,7 +1040,10 @@
       if (hostObserver) hostObserver.disconnect();
       else global.removeEventListener('resize', scheduleWidthSync);
       if (widthSyncRaf) global.cancelAnimationFrame(widthSyncRaf);
+      if (controls && controls.controlMode) controls.controlMode.removeEventListener('click', toggleMode);
+      if (controls && controls.controlAll) controls.controlAll.removeEventListener('click', toggleAll);
       stopAll();
+      control.destroy();
       if (host) host.innerHTML = '';
       tiles = Object.create(null);
       order = [];

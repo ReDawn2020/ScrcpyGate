@@ -488,6 +488,7 @@
       "<script src=\"/static/shared/viewer-policy.js\"></script>",
       "<script src=\"/static/shared/record-cadence.js\"></script>",
       "<script src=\"/static/shared/v2-adapter.js\"></script>",
+      "<script src=\"/static/shared/mirror-grid-control.js\"></script>",
       "<script src=\"/static/shared/mirror-grid.js\"></script>",
       "<script defer src=\"/static/shared/mirror-page.js\"></script>",
       "<link rel=\"stylesheet\" href=\"/static/css/interface-controls.css\">",

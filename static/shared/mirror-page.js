@@ -558,7 +558,11 @@ document.addEventListener('DOMContentLoaded',function(){
         gridView.mount(host,{
           startAll:document.getElementById('mg-start-all'),
           stopAll:document.getElementById('mg-stop-all'),
-          empty:document.getElementById('mg-empty')
+          empty:document.getElementById('mg-empty'),
+          controlMode:document.getElementById('mg-control-mode'),
+          controlBar:document.getElementById('mg-control-bar'),
+          controlAll:document.getElementById('mg-control-all'),
+          controlStatus:document.getElementById('mg-control-status')
         });
         gridView.setThumbnailFps(pendingGridFps||1);
         gridView.setMaxLive(GRID_MAX_LIVE);
@@ -642,7 +646,7 @@ document.addEventListener('DOMContentLoaded',function(){
         else selectDevice(id);
         if(document.body.classList.contains('sg-mobile-nav')) toggle.click();
       }
-      function openDeviceFromGrid(deviceId,options){
+      function openDeviceFromGrid(deviceId){
         if(!deviceId) return;
         // 先切回单画面并拿到「停止宫格观看端」的 Promise（setViewMode 内部只停一次，
         // 避免第二次 stopTile 在 stop-self 请求返回前就断开 WebSocket 导致 404），
@@ -658,18 +662,6 @@ document.addEventListener('DOMContentLoaded',function(){
         var begin=function(){
           if(!stillSelected() || generation!==watchRequestGeneration || watchState!=='idle') return;
           startWatchFlow();
-          generation=watchRequestGeneration;
-          if(options&&options.control){
-            var tries=0;
-            var timer=setInterval(function(){
-              if(!stillSelected() || generation!==watchRequestGeneration){ clearInterval(timer); return; }
-              tries+=1;
-              if(watchState==='playing'){
-                clearInterval(timer);
-                if(controlState!=='self'){ try{ acquireBtn.click(); }catch(e){} }
-              }else if(tries>60){ clearInterval(timer); }
-            },500);
-          }
         };
         if(stopped&&typeof stopped.then==='function') stopped.catch(function(){}).then(begin);
         else begin();

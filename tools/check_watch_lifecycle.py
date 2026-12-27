@@ -197,7 +197,8 @@ def main():
             window.setTimeout=realTimer; window.clearTimeout=realClear;
           }
         }""")
-        page.add_script_tag(path=str(Path(__file__).resolve().parents[1] / "static/shared/mirror-grid.js"))
+        for script in ("input.js", "mirror-grid-control.js", "mirror-grid.js"):
+            page.add_script_tag(path=str(Path(__file__).resolve().parents[1] / "static/shared" / script))
         # Drive a real tile button and its HTTP/WS adapter. Only the server, decoder,
         # and long backoff delays are simulated; verify decoded input as well as UI state.
         page.evaluate("""async () => {
@@ -252,9 +253,7 @@ def main():
               ws.onmessage({data:bytes.buffer});
             };
             const close = ws => { ws.readyState=3; return ws.onclose({code:1006}); };
-            grid.mount(host); grid.render([]); assert(!host.querySelector('.mg-tile'), 'no empty grid slots');
-            grid.render([{id:'G',name:'G',online:true,permission:true}]);
-            assert(host.querySelectorAll('.mg-tile').length===1, 'one device, one tile');
+            grid.mount(host); grid.render([{id:'G',name:'G',online:true,permission:true}]);
             grid.setThumbnailFps(5);
             await grid.setActive(true);
             const begin = sockets.length;
@@ -296,6 +295,82 @@ def main():
           } finally {
             grid.destroy(); host.remove(); ScrcpyGateApi.request=realRequest;
             window.JMuxer=oldPlayer; window.setTimeout=realTimer;
+          }
+        }""")
+        # Keep real grid, lease and ScrcpyInput handlers; fake only capture and the network.
+        page.evaluate("""async () => {
+          const check = (ok, why) => { if (!ok) throw Error(why); };
+          const settle = () => new Promise(r => setTimeout(r, 0));
+          const realRequest = ScrcpyGateApi.request, oldPlayer = window.JMuxer;
+          const host = document.createElement('div'), controlMode = document.createElement('button');
+          const grid = ScrcpyGateMirrorGrid.create();
+          document.body.append(controlMode, host);
+          const devices = ['A','B','C'].map(id => ({id, name:id, online:true, permission:true, canControl:true}));
+          const tile = id => host.querySelector(`[data-device-id="${id}"]`);
+          const button = id => tile(id).querySelector('[data-action="control"]');
+          const pressed = el => el.getAttribute('aria-pressed') === 'true';
+          const receive = (ws, msg) => ws.onmessage({data:JSON.stringify(msg)});
+          const commands = [], requests = [], videos = {}, controls = {};
+          async function open(id, kind) {
+            const before = sockets.length;
+            tile(id).querySelector(`[data-action="${kind==='video'?'start':'control'}"]`).click();
+            await settle();
+            const ws = sockets.at(-1);
+            check(sockets.length===before+1 && new URL(ws.url).pathname===`/ws/devices/${id}/${kind}`, 'open '+id+' '+kind);
+            ws.readyState=1; ws.bufferedAmount=0; ws.frames=[];
+            ws.send = data => typeof data==='string' ? commands.push(JSON.parse(data)) : ws.frames.push(new DataView(data));
+            ws.onopen();
+            receive(ws, {type:'hello', device_id:id, client_id:kind+id, video_transport:'legacy-annexb'});
+            return ws;
+          }
+          const tap = video => {
+            const rect = video.getBoundingClientRect();
+            for (const type of ['mousedown','mouseup']) video.dispatchEvent(new MouseEvent(type, {
+              bubbles:true, cancelable:true, button:0, buttons:type==='mousedown'?1:0,
+              clientX:rect.left+40, clientY:rect.top+240
+            }));
+          };
+          try {
+            window.JMuxer = class { feed() {} destroy() {} };
+            ScrcpyGateApi.request = async path => { requests.push(path); return {ok:true, viewer_token:path}; };
+            grid.mount(host, {controlMode});
+            grid.render([]); check(!host.querySelector('.mg-tile'), 'no empty grid slots');
+            grid.render(devices.slice(0,1)); check(host.querySelectorAll('.mg-tile').length===1, 'one device, one tile');
+            grid.render(devices); await grid.setActive(true);
+            for (const {id} of devices) {
+              const ws = videos[id] = await open(id, 'video'), video = tile(id).querySelector('video');
+              ws.onmessage({data:new Uint8Array([0,0,1,0x65]).buffer});
+              const width = id==='B' ? 640 : 320;
+              Object.defineProperties(video, {readyState:{value:2}, videoWidth:{value:width}, videoHeight:{value:width*2}});
+              video.style.cssText='display:block;width:160px;height:320px;object-fit:contain';
+              video.dispatchEvent(new Event('loadedmetadata'));
+              video.dispatchEvent(new Event('loadeddata'));
+            }
+            controlMode.click();
+            const source = tile('A').querySelector('video');
+            for (const {id} of devices) {
+              const ws = controls[id] = await open(id, 'control');
+              check(!pressed(button(id)), 'handshake is not a lease');
+              if (id==='A') { tap(source); check(!ws.frames.length, 'no input before grant'); }
+              const owner = id==='C' ? 'busy' : 'admin';
+              receive(ws, {type:'control_lock', ok:id!=='C', owner, lock:{username:owner}});
+              await settle();
+              check(pressed(button(id))===(id!=='C'), 'lease result '+id);
+            }
+            const {A,B,C} = controls;
+            tap(source);
+            check(A.frames.length===2 && !B.frames.length && !C.frames.length, 'single input stays local');
+            videos.B.readyState=3; await videos.B.onclose({code:1006});
+            check(B.closed && !A.closed && !pressed(button('B')), 'disconnect releases only its control channel');
+            await grid.setActive(false);
+            check(A.closed && C.closed && videos.A.closed && videos.C.closed, 'leave grid closes remaining channels');
+            const acquire = commands.filter(m => m.type==='acquire_control');
+            check(acquire.length===3 && acquire.every(m => m.only_if_free && !m.force) &&
+              !commands.some(m => ['release_control','takeover_control'].includes(m.type)) &&
+              !requests.some(path => path.includes('/control/')), 'never force, take over or release another lease');
+          } finally {
+            grid.destroy(); host.remove(); controlMode.remove();
+            ScrcpyGateApi.request=realRequest; window.JMuxer=oldPlayer;
           }
         }""")
         page.evaluate("""async () => {

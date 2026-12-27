@@ -296,6 +296,7 @@ EXTRA_SCRIPTS = {
         f'<script src="{asset_url("shared/viewer-policy.js")}"></script>',
         f'<script src="{asset_url("shared/record-cadence.js")}"></script>',
         V2_ADAPTER_SCRIPT_TAG,
+        f'<script src="{asset_url("shared/mirror-grid-control.js")}"></script>',
         MIRROR_GRID_SCRIPT_TAG,
         PAGE_SCRIPT_TAGS["mirror"],
     ],
