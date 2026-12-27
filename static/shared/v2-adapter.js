@@ -5971,11 +5971,7 @@
       if (state.deviceId && String(deviceId) !== String(state.deviceId)) return Promise.resolve({ ok: true, stale: true });
       var pending = body.client_id || body.viewer_token ? apiPost(endpoint, body) : Promise.resolve({ ok: true });
       resetWatchBinding();
-      return pending.catch(function (error) {
-        // The socket close may already have removed this viewer.
-        if (httpStatus(error) === 404) return { ok: true, alreadyStopped: true };
-        throw error;
-      });
+      return pending;
     }
     return apiPost(endpoint, body).then(function (payload) {
       if (generation === watchBindingGeneration) clearCurrentSession(deviceId, '');

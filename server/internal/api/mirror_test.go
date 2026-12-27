@@ -174,14 +174,23 @@ func TestMirrorSockets(t *testing.T) {
 		t.Fatal("idle cleanup interrupted a shared stream", w.Code, w.Body)
 	}
 	stopTile := `{"client_id":"` + tile["client_id"].(string) + `"}`
-	if w = call(s, "POST", prefix+"/mirror/stop-self", stopTile, sid, csrf); w.Code != 404 {
-		t.Fatal("viewer could stop another user's tile", w.Code)
+	stopSelf := prefix + "/mirror/stop-self"
+	if w = call(s, "POST", stopSelf, "{}", sid, csrf); w.Code != 400 {
+		t.Fatal("missing viewer identity accepted", w.Code)
 	}
-	if w = call(s, "POST", prefix+"/mirror/stop-self", stopTile, admin, key); w.Code != 200 {
+	if w = call(s, "POST", stopSelf, stopTile, sid, csrf); w.Code != 200 || !strings.Contains(w.Body.String(), `"stopped":false`) {
+		t.Fatal("viewer could stop another user's tile", w.Code, w.Body)
+	}
+	if w = call(s, "POST", stopSelf, stopTile, admin, key); w.Code != 200 || !strings.Contains(w.Body.String(), `"stopped":true`) {
 		t.Fatal(w.Code, w.Body)
 	}
 	if _, _, err := grid.Read(ctx); websocket.CloseStatus(err) != 4412 {
 		t.Fatal("grid tile still attached", err)
+	}
+	for _, body := range []string{stopTile, `{"viewer_token":"retired"}`} {
+		if w = call(s, "POST", stopSelf, body, admin, key); w.Code != 200 || !strings.Contains(w.Body.String(), `"stopped":false`) {
+			t.Fatal("retired viewer cleanup", w.Code, w.Body)
+		}
 	}
 	if err := wsjson.Write(ctx, video, M{"type": "video_cadence", "token": 3, "windowMs": 3000}); err != nil {
 		t.Fatal(err)

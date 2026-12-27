@@ -282,12 +282,8 @@ func (s *Server) mirrorRequest(w http.ResponseWriter, r *http.Request) {
 			fail(w, 400, "missing viewer")
 			return
 		}
-		stopped := session != nil && session.Disconnect(u.Name, client, token, idle)
-		if !idle && !stopped {
-			fail(w, 404, "viewer not found")
-			return
-		}
-		result["stopped"] = stopped
+		// The socket can close before its HTTP cleanup. Only remove the caller's own viewer.
+		result["stopped"] = session != nil && session.Disconnect(u.Name, client, token, idle)
 		if !idle {
 			result["viewer"] = M{"username": u.Name, "client_id": client}
 		}
