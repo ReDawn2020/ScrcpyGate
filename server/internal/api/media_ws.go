@@ -43,6 +43,9 @@ type incoming struct {
 
 // sessionValid rechecks the account, login lifetime and password-change flag for long-lived requests.
 func (s *Server) sessionValid(u *request) bool {
+	if !s.live.network.Load().allows(u.peer) {
+		return false
+	}
 	session, e := s.guard.SessionHash(u.Hash)
 	return e == nil && session.Name == u.Name && session.Role == u.Role && session.Active() && !session.MustChange
 }
@@ -82,8 +85,9 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 	} else {
 		c.SetReadLimit(s.cfg.BrowserReadLimit(192 << 10))
 	}
-	p := &page{ip: u.ip, user: u.Name, hash: u.Hash, device: d.ID, control: control, notices: make(chan M, 16), revoked: make(chan struct{})}
+	p := &page{ip: u.ip, peer: u.peer, user: u.Name, hash: u.Hash, device: d.ID, control: control, notices: make(chan M, 16), revoked: make(chan struct{})}
 	if !s.live.register(p) {
+		c.Close(4403, "access revoked")
 		return
 	}
 	defer s.live.unregister(p)

@@ -103,6 +103,8 @@ GET /api/admin/access/records
 POST /api/admin/access/export
 GET /api/admin/access/status
 GET /api/admin/access/hints
+GET /api/admin/network-access
+PUT /api/admin/network-access
 GET /api/admin/ip-bans
 POST /api/admin/ip-bans
 DELETE /api/admin/ip-bans/{ip}

@@ -62,6 +62,7 @@ type Server struct {
 type requestKey struct{}
 type request struct {
 	auth.Session
+	peer                    networkPeer
 	panel                   *handoff
 	ip, sid, action, reason string
 }
@@ -77,8 +78,11 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 		return nil, e
 	}
 	s := &Server{Mux: chi.NewRouter(), db: db, cfg: c, events: events, guard: g, root: root, version: strings.TrimPrefix(pages.Version, "v"), cookie: "wsid"}
-	if c.Bool("SESSION_COOKIE_SECURE", false) || strings.HasPrefix(c.String("PUBLIC_BASE_URL", ""), "https://") {
+	if c.Bool("SESSION_COOKIE_SECURE", false) || strings.HasPrefix(strings.ToLower(c.String("PUBLIC_BASE_URL", "")), "https://") {
 		s.cookie = "__Host-wsid"
+	}
+	if e := s.loadNetworkPolicy(); e != nil {
+		return nil, e
 	}
 	if e := s.gateway.init(c.String("ALAS_EMBED_ORIGIN", ""), c.String("PUBLIC_BASE_URL", "")); e != nil {
 		return nil, e
@@ -309,27 +313,38 @@ func containsIP(raw string, ip netip.Addr) bool {
 	return false
 }
 
-// source walks the trusted part of the forwarding chain from the right.
-func (s *Server) source(r *http.Request) (netip.Addr, bool) {
+// source walks the trusted part of the forwarding chain from the right. Keep
+// compatibility for deployments without a policy, but never treat an absent or
+// malformed client identity as a local proxy when enforcing a saved policy.
+func (s *Server) source(r *http.Request) (networkPeer, bool) {
 	host, _, _ := net.SplitHostPort(r.RemoteAddr)
 	ip, _ := netip.ParseAddr(host)
-	ip = ip.Unmap()
+	peer := networkPeer{ip: ip.Unmap(), https: r.TLS != nil}
 	nets := s.cfg.String("TRUSTED_PROXY_IPS", "127.0.0.1,::1")
-	if !s.cfg.Bool("TRUST_PROXY", false) || !containsIP(nets, ip) {
+	if !s.cfg.Bool("TRUST_PROXY", false) || !containsIP(nets, peer.ip) {
 		for _, h := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-IP"} {
-			if r.Header.Get(h) != "" {
-				return ip, false
+			if len(r.Header.Values(h)) != 0 {
+				return peer, false
 			}
 		}
-		return ip, true
+		return peer, true
 	}
+	proto := r.Header.Get("X-Forwarded-Proto")
+	peer.incomplete = len(r.Header.Values("X-Forwarded-For")) != 1 || len(r.Header.Values("X-Forwarded-Proto")) != 1 || (proto != "http" && proto != "https")
+	peer.https = proto == "https" || (proto == "" && r.TLS != nil)
 	chain := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
 	for i := len(chain) - 1; i >= 0; i-- {
-		if addr, e := netip.ParseAddr(strings.TrimSpace(chain[i])); e == nil && !containsIP(nets, addr.Unmap()) {
-			return addr.Unmap(), true
+		addr, e := netip.ParseAddr(strings.TrimSpace(chain[i]))
+		if e != nil || addr.Zone() != "" {
+			peer.incomplete = true
+			continue
+		}
+		if i == 0 || !containsIP(nets, addr.Unmap()) {
+			peer.ip = addr.Unmap()
+			break
 		}
 	}
-	return ip, true
+	return peer, true
 }
 
 // boundary applies the same host, origin, ban and geo checks to HTTP and WebSocket handshakes.
@@ -347,25 +362,18 @@ func (s *Server) boundary(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		ip, ok := s.source(r)
+		peer, ok := s.source(r)
 		if !ok {
 			fail(w, 403, "untrusted proxy")
 			return
 		}
-		public, _ := url.Parse(s.cfg.String("PUBLIC_BASE_URL", ""))
-		base := ""
-		if public != nil {
-			base = public.Host
-		}
+		ip := peer.ip
 		host := strings.ToLower(strings.TrimSuffix((&url.URL{Host: r.Host}).Hostname(), "."))
-		scheme := "http"
-		if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
-			scheme = "https"
-		}
+		scheme := peer.scheme()
 		requestOrigin := canonicalOrigin(scheme, r.Host)
 		isGateway := s.gateway.host != "" && strings.TrimPrefix(requestOrigin, scheme+"://") == s.gateway.host
 		allowed := isGateway
-		for _, v := range strings.Split("localhost,127.0.0.1,::1,scrcpygate,web-scrcpy,"+s.cfg.String("ALLOWED_HOSTS", "")+","+base, ",") {
+		for _, v := range s.hostRules() {
 			v = strings.TrimSpace(v)
 			if v == host || strings.EqualFold((&url.URL{Host: v}).Hostname(), host) {
 				allowed = true
@@ -392,7 +400,7 @@ func (s *Server) boundary(next http.Handler) http.Handler {
 				return
 			}
 			permitted := strings.EqualFold(origin, requestOrigin) || strings.EqualFold(origin, scheme+"://"+r.Host)
-			for _, v := range strings.Split(s.cfg.String("ALLOWED_ORIGINS", "")+","+s.cfg.String("PUBLIC_BASE_URL", ""), ",") {
+			for _, v := range s.originRules() {
 				if strings.EqualFold(origin, strings.TrimRight(strings.TrimSpace(v), "/")) {
 					permitted = true
 				}
@@ -412,6 +420,11 @@ func (s *Server) boundary(next http.Handler) http.Handler {
 			fail(w, 403, "ip_banned")
 			return
 		}
+		if !s.live.network.Load().allows(peer) {
+			s.deniedAccess(r, ip.String(), 403, "deny_network")
+			fail(w, 403, "network_access_denied")
+			return
+		}
 		status, country, decision := s.geoDecision(ip)
 		if status != 0 {
 			s.deniedAccess(r, ip.String(), status, map[bool]string{true: "db_unavailable", false: "deny_geo"}[status == 503])
@@ -422,7 +435,7 @@ func (s *Server) boundary(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		u := &request{ip: ip.String()}
+		u := &request{ip: ip.String(), peer: peer}
 		if isGateway {
 			if proxy && !s.gatewayLogin(r, u) {
 				fail(w, 401, "invalid gateway context")

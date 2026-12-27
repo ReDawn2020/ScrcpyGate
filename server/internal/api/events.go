@@ -8,17 +8,21 @@ import (
 	"net/http"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 type page struct {
 	user, hash, device, ip string
+	peer                   networkPeer
+	networkRevoked         bool
 	control, panel         bool
 	notices                chan M
 	revoked                chan struct{}
 }
 type hub struct {
 	mu       sync.Mutex
+	network  atomic.Pointer[networkPolicy]
 	pending  sync.WaitGroup
 	pages    map[*page]bool
 	closing  bool
@@ -73,7 +77,7 @@ func (h *hub) revoke(user, hash string) {
 func (h *hub) register(p *page) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.closing {
+	if h.closing || !h.network.Load().allows(p.peer) {
 		return false
 	}
 	if p.device == "" {
@@ -88,7 +92,7 @@ func (h *hub) unregister(p *page) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	delete(h.pages, p)
-	if p.device == "" && !h.closing && h.offline(p.user) {
+	if p.device == "" && !p.networkRevoked && !h.closing && h.offline(p.user) {
 		h.exits[p.user] = time.Now().Add(time.Minute)
 	}
 }
@@ -115,8 +119,9 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request) {
 	}
 	defer c.CloseNow()
 	c.SetReadLimit(s.cfg.BrowserReadLimit(4096))
-	p := &page{ip: u.ip, user: u.Name, hash: u.Hash, notices: make(chan M, 16), revoked: make(chan struct{})}
+	p := &page{ip: u.ip, peer: u.peer, user: u.Name, hash: u.Hash, notices: make(chan M, 16), revoked: make(chan struct{})}
 	if !s.live.register(p) {
+		c.Close(4403, "access revoked")
 		return
 	}
 	defer s.live.unregister(p)

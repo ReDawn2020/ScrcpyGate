@@ -270,11 +270,12 @@ type panelBridge struct {
 // panelSocket serializes RPC correlation on one loop.
 func (s *Server) panelSocket(w http.ResponseWriter, r *http.Request, id string, bridge panelBridge, valid func() bool) {
 	u := current(r)
-	reg := &page{ip: u.ip, panel: true, user: u.Name, hash: u.Hash, device: id, revoked: make(chan struct{})}
+	reg := &page{ip: u.ip, peer: u.peer, panel: true, user: u.Name, hash: u.Hash, device: id, revoked: make(chan struct{})}
 	if id == "" {
 		reg.device = "@panel"
 	}
 	if !s.live.register(reg) {
+		fail(w, 403, "access revoked")
 		return
 	}
 	defer s.live.unregister(reg)

@@ -17,6 +17,10 @@ func clip(text string, n int) string { r := []rune(text); return string(r[:min(n
 func (s *Server) challenge(w http.ResponseWriter, r *http.Request) {
 	u := current(r)
 	st := s.guard.Status(u.ip, "")
+	policy := s.live.network.Load()
+	// This only authorizes the browser compatibility library. The signed
+	// challenge, its lifetime, and server-side verification are unchanged.
+	httpVerification := policy != nil && !u.peer.https && policy.allows(u.peer)
 	w.Header().Set("Pragma", "no-cache")
 	if r.URL.Query().Get("status") == "1" {
 		pending, err := s.db.AdminSetupPending()
@@ -25,7 +29,8 @@ func (s *Server) challenge(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		m := M{"challenge": nil, "captcha_enabled": st.Enabled && st.Captcha, "captcha_required": st.Required,
-			"setup_required": pending, "setup_code_required": pending && setupCodeRequired(r),
+			"http_verification": httpVerification,
+			"setup_required":    pending, "setup_code_required": pending && setupCodeRequired(r),
 			"min_password_length": s.cfg.Int("MIN_PASSWORD_LENGTH", 12)}
 		if st.Retry > 0 {
 			m["locked"] = M{"retry_after_ms": st.Retry * 1000, "failures": st.Failures}
@@ -52,7 +57,8 @@ func (s *Server) challenge(w http.ResponseWriter, r *http.Request) {
 		reply(w, 429, M{"code": "CAPTCHA_ISSUE_RATE_LIMITED", "retry_after_ms": retry})
 		return
 	}
-	reply(w, 200, M{"challenge": c, "captcha_required": st.Required, "expires_in_ms": max(0, c.Expires*1000-time.Now().UnixMilli())})
+	reply(w, 200, M{"challenge": c, "captcha_required": st.Required, "http_verification": httpVerification,
+		"expires_in_ms": max(0, c.Expires*1000-time.Now().UnixMilli())})
 }
 
 // cookieValue never exposes the raw token through a JSON response.

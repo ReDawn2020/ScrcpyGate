@@ -17,6 +17,8 @@ import (
 
 // accessRoutes exposes IP history and traffic records only under the administrator prefix.
 func (s *Server) accessRoutes(r chi.Router) {
+	r.Get("/api/admin/network-access", s.networkAccess)
+	r.Put("/api/admin/network-access", s.networkAccess)
 	r.Get("/api/admin/ip-bans", s.bans)
 	r.Post("/api/admin/ip-bans", s.bans)
 	r.Delete("/api/admin/ip-bans/{ip}", s.bans)
@@ -244,7 +246,8 @@ func accessWhere(q url.Values, start, end int64) (string, []any) {
 }
 
 const accessTotals = `count(*) requests,coalesce(sum(status BETWEEN 400 AND 499),0) errors_4xx,coalesce(sum(status>=500),0) errors_5xx,
- coalesce(sum(decision='deny_ban'),0) denied_ban,coalesce(sum(decision='deny_geo'),0) denied_geo,coalesce(sum(decision='observe_geo'),0) observe_geo`
+ coalesce(sum(decision='deny_ban'),0) denied_ban,coalesce(sum(decision='deny_geo'),0) denied_geo,coalesce(sum(decision='observe_geo'),0) observe_geo,
+ coalesce(sum(decision='deny_network'),0) denied_network`
 
 // accessHints reports the same bounded observation thresholds without changing the ban list.
 func (s *Server) accessHints(end int64, window int, poll bool) (M, error) {
