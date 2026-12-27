@@ -159,13 +159,19 @@ def main():
                 event("forward_remove", address=address, port=int(args[2].removeprefix("tcp:")))
             elif args[1].startswith("tcp:"):
                 port = int(args[1][4:])
+                if port == 0:
+                    # Match adb forward tcp:0: report an ephemeral port for the shell below.
+                    with socket.socket() as sock:
+                        sock.bind(("127.0.0.1", 0))
+                        port = sock.getsockname()[1]
+                    print(port)
                 path.write_text(str(port))
                 event("forward_set", address=address, port=port)
             else:
                 return 1
     elif args[0] == "shell":
         cmd = " ".join(args[1:])
-        if cmd.startswith("CLASSPATH=/data/local/tmp/scrcpy-server.jar ") and "com.genymobile.scrcpy.Server" in cmd:
+        if cmd.startswith("CLASSPATH=/data/local/tmp/scrcpygate-server-") and "com.genymobile.scrcpy.Server" in cmd:
             return shell_server(address, cmd)
         if "dumpsys display" in cmd:
             print("mCurrentOrientation=0")

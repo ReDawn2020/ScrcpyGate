@@ -68,9 +68,12 @@ Validation uses isolated synthetic APIs and frames with the real page/grid contr
 
 ## Workbench video capsule regression
 
-Run `python -m tools.check_video_capsule` from the checkout with Python Playwright,
-Chromium with H.264/MediaSource support, ffmpeg with libx264, and the normal app
-dependencies installed. Set `SG_QA_CHROMIUM` for a non-default executable.
-The test starts a temporary loopback service and exercises the actual login,
+On a POSIX host with `python3` on `PATH`, [build the Go gateway](../../CONTRIBUTING.md#checks-before-a-pull-request)
+and install the dependencies in `requirements-dev.txt`, Python Playwright 1.48
+or later, Chromium with H.264/MediaSource support, and ffmpeg with libx264.
+From the repository root,
+run `python -m tools.check_video_capsule --go "$PWD/build/scrcpygate"`.
+Set `SG_QA_CHROMIUM` for a non-default Chromium executable.
+The test starts a temporary Go service on loopback and exercises the actual login,
 workbench, video WebSocket, H.264 decode and MSE fallback. The Android source
 and WebRTC signaling/statistics are simulated; it is not an ICE or UDP test.

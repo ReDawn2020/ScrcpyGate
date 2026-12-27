@@ -1,8 +1,12 @@
-"""Chromium on the real authenticated workbench, native H.264/MSE, simulated RTP stats."""
+"""Chromium on the authenticated Go workbench, native H.264/MSE, simulated RTP stats.
+
+    python -m tools.check_video_capsule --go path/to/scrcpygate
+"""
 
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -10,32 +14,41 @@ import re
 import secrets
 import shutil
 import subprocess
-import sys
 import tempfile
-
-from tools.ci_native import SERVE, ready
 
 REPO = Path(__file__).resolve().parents[1]
 FIXTURES = REPO / "tools" / "fixtures"
-
-seed = """
-import os
-from app import storage
-storage.init_db()
-storage.upsert_user('local-viewer', os.environ['SG_QA_PASSWORD'], 'user')
-storage.set_setting('video_bandwidth_preset','10mbps')
-storage.set_setting('video_bandwidth_profile','h264:10mbps')
-storage.set_setting('video_preset_balanced_video_bit_rate','3500000')
-dev=storage.create_device('Fixture Android','sg-test-a',True)
-storage.set_permission('local-viewer',dev,True,False)
-print(storage.public_device_id(dev))
-"""
+VIEWER = "local-viewer"
 
 MEDIA = """() => {
     const v=ScrcpyGateV2.state.videoEl;
     return v && !v.srcObject && v.currentSrc.startsWith('blob:') && v.videoWidth===160 && v.videoHeight===96 &&
       !!v.getVideoPlaybackQuality && v.getVideoPlaybackQuality().totalVideoFrames>=2;
 }"""
+
+
+async def seed(admin, password):
+    credentials = {"username": VIEWER, "password": password}
+    (await admin.put("/api/admin/users", json=credentials)).raise_for_status()
+    # A bandwidth tier caps the bitrate but does not rewrite the built-in balanced profile.
+    preset = {"name": "Capsule", "width": 1280, "height": 720, "fps": 30, "bitrate_mbps": 3.5}
+    saved = (await admin.post("/api/admin/video/presets", json=preset)).raise_for_status().json()
+    profile = saved["preset"]["id"]
+    video = {
+        "enabled_presets": [profile],
+        "default_preset_id": profile,
+        "bandwidth_profile_id": "h264:10mbps",
+        "stream_mode": "raw",
+    }
+    settings = (await admin.put("/api/admin/video", json=video)).raise_for_status().json()
+    assert settings["defaults"]["video_bit_rate"] == 3_500_000, settings["defaults"]
+    device = {"name": "Fixture Android", "address": "sg-test-a"}
+    created = (await admin.put("/api/admin/devices", json=device)).raise_for_status().json()
+    row = next(item for item in created["devices"] if item["id"] == created["device_id"])
+    assert row["adb_ok"], "The synthetic ADB device is offline"
+    grant = {"username": VIEWER, "device_id": row["public_id"], "can_view": True, "can_control": False}
+    (await admin.put("/api/admin/permissions", json=grant)).raise_for_status()
+    return row["public_id"]
 
 
 def clip(folder):
@@ -127,7 +140,7 @@ def verify(page, base, password, dev, media, options):
 
     page.route_web_socket(re.compile(r"/ws/devices/[^/]+/video(?:\?|$)"), route_video)
     page.goto(base + "/login")
-    page.locator("#username").fill("local-viewer")
+    page.locator("#username").fill(VIEWER)
     page.locator("#password").fill(password)
     page.locator("#login-submit").click()
     page.wait_for_url("**/mirror**")
@@ -244,71 +257,50 @@ def verify(page, base, password, dev, media, options):
     }
 
 
-def main():
+def run_browser(base, password, dev, media, options):
     from playwright.sync_api import sync_playwright
 
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--repo", type=Path, default=REPO)
-    parser.add_argument("--expect", choices=("v9", "fixed"), default="fixed")
-    parser.add_argument("--viewer", type=Path, help="Override only rtc-viewer.js when testing a separate patch")
-    options = parser.parse_args()
-    repo = options.repo.resolve()
-    if not (repo / "app" / "main.py").is_file():
-        parser.error("--repo must be a ScrcpyGate checkout")
+    chromium = os.environ.get("SG_QA_CHROMIUM") or shutil.which("chromium")
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(
+            executable_path=chromium, args=["--disable-gpu", "--autoplay-policy=no-user-gesture-required"]
+        )
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, locale="zh-CN")
+        result = verify(page, base, password, dev, media, options)
+        print(json.dumps({"chromium": browser.version, "variant": options.expect, **result}, ensure_ascii=False))
+        browser.close()
+
+
+async def check(options):
+    if __package__:
+        from .check_initial_setup import sandbox
+    else:
+        from check_initial_setup import sandbox
+
     with tempfile.TemporaryDirectory(prefix="scrcpygate-capsule-") as temp:
         folder = Path(temp)
         media = clip(folder)
         password = secrets.token_urlsafe(32)
-        app_python = os.environ.get("SG_QA_APP_PYTHON", sys.executable)
-        chromium = os.environ.get("SG_QA_CHROMIUM") or shutil.which("chromium")
-        env = {k: os.environ[k] for k in ("PATH", "LANG", "LC_ALL", "LD_LIBRARY_PATH", "TZ") if k in os.environ}
-        env.update(
-            HOME=temp,
-            TMPDIR=temp,
-            WEB_SCRCPY_DATA_DIR=str(folder / "data"),
-            ADB_PATH=str(FIXTURES / "capsule-adb"),
-            ADB_AUTOCONNECT="false",
-            GEO_MODE="off",
-            GEO_UPDATE_ENABLED="false",
-            ALAS_HEALTH_CHECK_ENABLED="false",
-            SESSION_COOKIE_SECURE="false",
-            INITIAL_ADMIN_PASSWORD=secrets.token_urlsafe(32),
-            SG_QA_PASSWORD=password,
-            SG_SMOKE_FIXTURES=temp,
-            SCRCPY_CODEC_PROBE="false",
-            SG_RTC_TARGET="",
-            NO_PROXY="127.0.0.1,localhost",
-            PYTHONDONTWRITEBYTECODE="1",
-        )
-        dev = (
-            subprocess.check_output([app_python, "-c", seed], cwd=repo, env=env, text=True, timeout=20)
-            .strip()
-            .splitlines()[-1]
-        )
-        portfile = folder / "port"
-        with (folder / "server.log").open("wb") as log:
-            process = subprocess.Popen(
-                [app_python, "-c", SERVE, str(portfile)], cwd=repo, env=env, stdout=log, stderr=subprocess.STDOUT
-            )
-        try:
-            _, base = ready(process, portfile)
-            with sync_playwright() as pw:
-                browser = pw.chromium.launch(
-                    executable_path=chromium, args=["--disable-gpu", "--autoplay-policy=no-user-gesture-required"]
-                )
-                page = browser.new_page(viewport={"width": 1440, "height": 900}, locale="zh-CN")
-                result = verify(page, base, password, dev, media, options)
-                print(
-                    json.dumps({"chromium": browser.version, "variant": options.expect, **result}, ensure_ascii=False)
-                )
-                browser.close()
-        finally:
-            process.terminate()
-            try:
-                process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=5)
+        async with sandbox(options.go, root=options.repo.resolve(), capsule_dir=folder) as (admin, _):
+            dev = await seed(admin, password)
+            # The synchronous Playwright driver needs its own thread outside the sandbox's event loop.
+            await asyncio.to_thread(run_browser, admin.headers["Origin"], password, dev, media, options)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--go", "--binary", type=Path, required=True, metavar="BINARY", help="serve a locally built ScrcpyGate executable"
+    )
+    parser.add_argument("--repo", type=Path, default=REPO)
+    parser.add_argument("--expect", choices=("v9", "fixed"), default="fixed")
+    parser.add_argument("--viewer", type=Path, help="Override only rtc-viewer.js when testing a separate patch")
+    options = parser.parse_args()
+    if not (options.repo / "static/shared/rtc-viewer.js").is_file():
+        parser.error("--repo must be a ScrcpyGate checkout")
+    if os.name != "posix" or not os.access(FIXTURES / "capsule-adb", os.X_OK):
+        parser.error("the synthetic adb fixture requires POSIX and an executable tools/fixtures/capsule-adb")
+    asyncio.run(check(options))
 
 
 if __name__ == "__main__":

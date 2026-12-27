@@ -70,8 +70,10 @@
 
 ## 投屏画质胶囊回归
 
-安装项目依赖、Python Playwright、支持 H.264/MediaSource 的 Chromium 与提供
-libx264 的 ffmpeg，在源码目录执行 `python -m tools.check_video_capsule`。
-可用 `SG_QA_CHROMIUM` 指定 Chromium 路径。测试在临时回环服务上验证真实登录、
+在 POSIX 环境中确认 `PATH` 可找到 `python3`，再[构建 Go 网关](../../CONTRIBUTING.md#checks-before-a-pull-request)，
+安装 `requirements-dev.txt` 中的依赖、Python Playwright 1.48 或更高版本、
+支持 H.264/MediaSource 的 Chromium 与提供 libx264 的 ffmpeg。在仓库根目录执行
+`python -m tools.check_video_capsule --go "$PWD/build/scrcpygate"`。
+可用 `SG_QA_CHROMIUM` 指定 Chromium 路径。测试在回环地址启动临时 Go 服务，验证真实登录、
 投屏工作台、视频 WebSocket、H.264 解码与 MSE 回退；Android 数据源及 WebRTC
 信令／统计使用模拟数据，不验证 ICE 或 UDP。
