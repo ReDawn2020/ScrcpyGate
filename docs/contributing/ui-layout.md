@@ -39,6 +39,14 @@ These rules cover all pages in `static/pages/`. They apply the hierarchy and int
 
 When editing a page, check heading, page-level choice, task container, local actions, save area, and dialogs against this map, then inspect desktop, tablet, phone, long text, both themes, keyboard, and touch. Layout work must not change API, permission, WebSocket, or business-state semantics.
 
+## Phone grid on this branch
+
+- At widths up to 767px, or with a coarse primary pointer and height up to 500px, the toolbar shows control mode, snapshot all, stop all, refresh, and display settings, in that order. Respect safe areas and keep action targets at least 44 × 44px. Wrap the actions on narrow cards rather than hiding controls.
+- The workspace is the only vertical scroller. Derive automatic columns from available width and device count, never from the height of the previous rows. Desktop still fits the video aspect ratios to the available rectangle.
+- Swiping a device name scrolls the list without sending device input. When the viewport rotates or the workspace scrolls, release each held pointer exactly once without dropping control, sync selection, or keyboard input. See the [phone instructions in Chinese](../deployment/multiview.zh.md#手机上怎么操作).
+
+With Playwright and Chromium installed, run `python -m tools.check_watch_lifecycle` from the repository root. This offline check exercises layout, touch, and control permissions; it does not replace testing on a phone. The version notes below describe historical behavior.
+
 ## Workbench changes in 2.1.10
 
 - At widths up to 767px and on short touch landscapes, grid commands use four Lucide icons: snapshot all, stop all, refresh, and display settings. Their touch targets remain at least 44px. Zoom, frame rate, and orientation move into a centered dialog using the same controls and saved values; desktop keeps these settings inline.
