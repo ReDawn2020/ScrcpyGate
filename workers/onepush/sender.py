@@ -1,16 +1,43 @@
-"""Bounded, DNS-pinned HTTP transport used by both ScrcpyGate entrypoints."""
+"""Bounded, DNS-pinned HTTP transport for one Go-queued notification."""
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import json
 import os
 import socket
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
 
-from app.alas_network import _NoRedirectHandler, _PinnedHTTPHandler, _PinnedHTTPSHandler
-from app.alas_response import ResponseBodyTooLarge, read_bounded_response
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _pinned_opener(address: str):
+    # Retain the URL hostname for Host, SNI and certificate verification. Only
+    # the socket connects to the already validated IP; never resolve it again.
+    def connect(endpoint, timeout, source_address=None):
+        return socket.create_connection((address, endpoint[1]), timeout, source_address)
+
+    def connection(cls):
+        def create(host, **kwargs):
+            client = cls(host, **kwargs)
+            client._create_connection = connect
+            return client
+        return create
+
+    class PinnedHTTP(HTTPHandler):
+        def http_open(self, req):
+            return self.do_open(connection(http.client.HTTPConnection), req)
+
+    class PinnedHTTPS(HTTPSHandler):
+        def https_open(self, req):
+            return self.do_open(connection(http.client.HTTPSConnection), req, context=self._context)
+
+    return build_opener(ProxyHandler({}), _NoRedirect(), PinnedHTTP(), PinnedHTTPS())
 
 
 def _resolved_target(url: str) -> str:
@@ -61,19 +88,18 @@ def send(config: dict, variables: dict[str, str]) -> None:
         else:
             raise ValueError("notification_request_unsupported")
         request = Request(target, data=body, headers=headers, method=method.upper())
-        opener = build_opener(
-            ProxyHandler({}), _NoRedirectHandler(), _PinnedHTTPHandler(address), _PinnedHTTPSHandler(address)
-        )
         try:
-            with opener.open(request, timeout=5) as upstream:
-                content = read_bounded_response(upstream, 65536, chunk_size=8192)
+            with _pinned_opener(address).open(request, timeout=5) as upstream:
+                if upstream.length is not None and upstream.length > 65536:
+                    raise ValueError("notification_response_too_large")
+                content = upstream.read(65537)
+                if len(content) > 65536:
+                    raise ValueError("notification_response_too_large")
                 status_code = upstream.status
                 response_headers = dict(upstream.headers)
         except HTTPError as exc:
             exc.close()
             raise ValueError("notification_http_error") from None
-        except ResponseBodyTooLarge:
-            raise ValueError("notification_response_too_large") from None
         response = requests.Response()
         response.status_code = status_code
         response.url = target
