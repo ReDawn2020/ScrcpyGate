@@ -2,8 +2,10 @@ package device
 
 import (
 	"context"
+	"crypto/sha256"
+	"database/sql"
+	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -79,20 +81,28 @@ func TestCodecDiscovery(t *testing.T) {
 	if queries != 2 {
 		t.Fatal("fingerprint checks", queries)
 	}
-	if os.Getenv("SG_PYTHON_INTEROP") == "1" {
-		t.Setenv("WEB_SCRCPY_DATA_DIR", db.Dir)
-		cmd := exec.Command("python", "-c", `from app import codec_probe as probe
-import hashlib,json
-key=hashlib.sha256(json.dumps(["dev","test-usb","Android/board/build:13/release-keys"]).encode()+probe.JAR.read_bytes()+b"86400").hexdigest()
-assert probe._cache(key)["name"]=="avc.demo"
-probe._cache(key,dict(name="avc.demo",min=1,max=3000000))`)
-		cmd.Dir = root
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatal(err, string(out))
-		}
-		if st := makeMonitor().CheckCapture(t.Context(), "dev"); st.Codec == nil || st.Codec.Max != 3000000 {
-			t.Fatal("Python cache row ignored")
-		}
+	// The legacy cache key includes JSON whitespace, the exact probe bytes and the decimal TTL.
+	jar, err := os.ReadFile(filepath.Join(root, "app", "codec", "codec-probe.jar"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := append([]byte(`["dev", "test-usb", "Android/board/build:13/release-keys"]`), jar...)
+	key := fmt.Sprintf("%x", sha256.Sum256(append(input, "86400"...)))
+	cache, err := sql.Open("sqlite", filepath.Join(db.Dir, "codec-cache.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cache.Close()
+	var name string
+	if err = cache.QueryRow(`SELECT json_extract(report,'$.name') FROM avc WHERE id=? AND expires>unixepoch()`, key).Scan(&name); err != nil || name != "avc.demo" {
+		t.Fatal("legacy cache lookup", name, err)
+	}
+	const report = `{"name": "avc.demo", "min": 1, "max": 3000000}`
+	if _, err = cache.Exec(`INSERT OR REPLACE INTO avc VALUES(?,unixepoch()+86400,?)`, key, report); err != nil {
+		t.Fatal(err)
+	}
+	if st := makeMonitor().CheckCapture(t.Context(), "dev"); st.Codec == nil || st.Codec.Max != 3000000 || pushes != 1 {
+		t.Fatal("legacy cache row ignored", st.Codec, pushes)
 	}
 	fingerprint = "new-version"
 	check(makeMonitor(), false, 2)

@@ -2,68 +2,72 @@ package storage
 
 import (
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// TestPythonRoundTrip verifies credentials and retained session IDs in both runtimes.
-func TestPythonRoundTrip(t *testing.T) {
-	if os.Getenv("SG_PYTHON_INTEROP") != "1" {
-		t.Skip("set SG_PYTHON_INTEROP=1 in the Python reference environment")
-	}
+// TestLegacyV3 verifies an existing installation before and after credential rotation.
+func TestLegacyV3(t *testing.T) {
+	const sid = "3K2NTqRpQkn0w4YbGW92SegmXestS7-hhfHp5lP_u6k"
+	t.Setenv(keyEnv, strings.Repeat("1a", 32))
+	t.Setenv(keyEnv+"_PREVIOUS", "")
 	dir := t.TempDir()
-	t.Setenv("ALAS_TOKEN_ENCRYPTION_KEY", strings.Repeat("1a", 32))
-	t.Setenv("WEB_SCRCPY_DATA_DIR", dir)
-	t.Setenv("INITIAL_ADMIN_PASSWORD", "admin-reference-test")
-	// Run imports in a fresh process, with an empty data directory.
-	python := func(code string) string {
-		cmd := exec.Command("python", "-c", code)
-		cmd.Dir = filepath.Join("..", "..", "..")
-		out, e := cmd.CombinedOutput()
-		if e != nil {
-			t.Fatalf("%v %s", e, out)
-		}
-		return strings.TrimSpace(string(out))
+	fixture, err := os.ReadFile("testdata/legacy_v3.sql")
+	if err != nil {
+		t.Fatal(err)
 	}
-	sid := python(`from app import storage as s, alas_secrets as a
-s.init_db()
-s.set_settings({"push_onepush_config":a.encrypt_push_config("test"),
-                a.REDAWN_PASSWORD_SETTING:a.encrypt_token(" 原生 WebUI ")})
-print(s.create_session("admin")["sid"])`)
-	db, e := Open(dir)
-	if e != nil {
-		t.Fatal(e)
+	legacy, err := openSQLite(dir, "webscrcpy.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = legacy.Exec(string(fixture))
+	closeErr := legacy.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closeErr != nil {
+		t.Fatal(closeErr)
+	}
+
+	db, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
 	}
 	defer db.Close()
-	var hash string
-	if e = db.QueryRow("SELECT password_hash FROM users JOIN sessions USING(username) WHERE sid=?", Digest(sid)).Scan(&hash); e != nil || !CheckPassword("admin-reference-test", hash) {
-		t.Fatal("legacy session", e)
+	if db.Setting("_admin_setup_pending", "") == "1" {
+		t.Fatal("existing installation reopened initial setup")
 	}
-	for k, prefix := range map[string]string{"push_onepush_config": "p1:", redawnPasswordSetting: "v1:"} {
-		value, e := db.Unseal(prefix, db.Setting(k, ""))
-		if e != nil {
-			t.Fatal(e)
+	check := func(pass string) {
+		t.Helper()
+		var hash string
+		if err := db.QueryRow("SELECT password_hash FROM users JOIN sessions USING(username) WHERE username='admin' AND sid=?", Digest(sid)).Scan(&hash); err != nil {
+			t.Fatal("legacy session:", err)
 		}
-		b, e := db.Seal(prefix, value+"2")
-		if e != nil {
-			t.Fatal(e)
+		if !CheckPassword(pass, hash) {
+			t.Fatal("admin password rejected")
 		}
-		if e = db.Save(map[string]string{k: b}); e != nil {
-			t.Fatal(e)
+		for _, tc := range []struct{ key, prefix, want string }{
+			{"push_onepush_config", "p1:", "test"},
+			{redawnPasswordSetting, "v1:", " 原生 WebUI "},
+		} {
+			got, err := db.Unseal(tc.prefix, db.Setting(tc.key, ""))
+			if err != nil || got != tc.want {
+				t.Fatalf("%s: got %q, %v; want %q", tc.key, got, err, tc.want)
+			}
 		}
 	}
-	if _, e = db.Exec("UPDATE users SET password_hash=?", HashPassword("new-test-password")); e != nil {
-		t.Fatal(e)
+	check("admin-reference-test")
+
+	t.Setenv(keyEnv+"_PREVIOUS", os.Getenv(keyEnv))
+	t.Setenv(keyEnv, strings.Repeat("2b", 32))
+	if err := db.RotateCredentials(); err != nil {
+		t.Fatal(err)
 	}
-	db.Close()
-	python(`from app import storage as s, alas_secrets as a
-s.init_db()
-assert s.authenticate("admin","new-test-password")
-values=s.get_settings(["push_onepush_config",a.REDAWN_PASSWORD_SETTING])
-assert a.decrypt_token(values[a.REDAWN_PASSWORD_SETTING])[0]==" 原生 WebUI 2"
-assert a.decrypt_push_config(values["push_onepush_config"])=="test2"`)
+	t.Setenv(keyEnv+"_PREVIOUS", "")
+	if _, err := db.Exec("UPDATE users SET password_hash=? WHERE username='admin'", HashPassword("new-test-password")); err != nil {
+		t.Fatal(err)
+	}
+	check("new-test-password")
 }
 
 // TestAuditHead ensures an empty store has a valid audit chain before the first write.

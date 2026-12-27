@@ -3,8 +3,6 @@ package auth
 import (
 	"encoding/base64"
 	"encoding/json"
-	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -12,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
 )
 
 // browser uses the actual inline solver, retaining the full signed challenge.
@@ -91,42 +91,45 @@ func TestEnvelope(t *testing.T) {
 	}
 }
 
-// TestPythonEnvelope verifies signatures and atomic consumption with the legacy application.
-func TestPythonEnvelope(t *testing.T) {
-	if os.Getenv("SG_PYTHON_INTEROP") != "1" {
-		t.Skip("enable reference runtime")
-	}
-	dir := t.TempDir()
-	t.Setenv("WEB_SCRCPY_DATA_DIR", dir)
-	t.Setenv("LOGIN_CAPTCHA_BITS_BASE", "8")
-	s, e := storage.Open(dir)
+// TestLegacyEnvelope pins a v1 proof across an upgrade, independent of the current issuer.
+func TestLegacyEnvelope(t *testing.T) {
+	// Synthetic key bytes 0..31; the signature covers sorted, compact JSON, not the wire order.
+	const key = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+	const id = "0123456789abcdef0123456789abcdef"
+	const signature = "a2a5dcd0a216b95235c091e5472625c89c6f189468b44dea71d2686fc20c0187"
+	const payload = `{"challenge":{"version":1,"provider":"builtin","purpose":"login",
+		"id":"` + id + `","expires_at":4102444800,
+		"parameters":{"algorithm":"SHA-256","max_number":127,"salt":"fedcba9876543210fedcba9876543210",
+		"targets":["35d6d5f023b11c8b6529d70f119dd6d4495d738b415bbaff7052aa4c5b8bacef",
+		"753137d35a34d94e788e4eef5e51bac7198e47c5af7c8b865c68316485056f1b",
+		"0eb55da01c30192b83cbe67f73a48154b0b59d054a198ac44e4558a816158478",
+		"e4fe0f19f263dfb28922db41d0c26d1450fcd1d89d97e9c8c5b6c6b792515af0"]},
+		"signature":"` + signature + `"},"solution":[0,1,63,127]}`
+	s, e := storage.Open(t.TempDir())
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer s.Close()
+	if e = s.Save(map[string]string{"login_captcha_hmac_key": key}); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.Exec(`INSERT INTO login_pow_challenges(challenge_id,provider,fingerprint,expires,ip,username)
+		VALUES(?,'builtin',?,4102444800,'ip','demo')`, id, signature); e != nil {
+		t.Fatal(e)
+	}
 	g, e := New(s)
 	if e != nil {
 		t.Fatal(e)
 	}
-	c, _, e := g.Issue("ip", "demo", 1)
-	if e != nil {
-		t.Fatal(e)
-	}
-	cmd := exec.Command("python", "-c", `from app import login_guard as g
-import sys,json
-assert g.verify_proof(sys.stdin.read(),"ip","demo")["ok"]
-print(json.dumps(g.issue_challenge("ip","demo",1)))`)
-	cmd.Dir = filepath.Join("..", "..", "..")
-	cmd.Stdin = strings.NewReader(browser(t, c))
-	out, e := cmd.CombinedOutput()
-	if e != nil {
-		t.Fatal(e, string(out))
-	}
-	if e = json.Unmarshal(out, &c); e != nil {
-		t.Fatal(e, string(out))
-	}
-	if why := g.Verify(browser(t, c), "ip", "demo"); why != "ok" {
-		t.Fatal(why)
+	for _, tc := range []struct{ raw, want string }{
+		{strings.Replace(payload, `"max_number":127`, `"max_number":128`, 1), "signature_mismatch"},
+		{strings.Replace(payload, `[0,1,63,127]`, `[0,1,63,126]`, 1), "insufficient_work"},
+		{payload, "ok"},
+		{payload, "challenge_reused"},
+	} {
+		if got := g.Verify(base64.StdEncoding.EncodeToString([]byte(tc.raw)), "ip", "demo"); got != tc.want {
+			t.Fatalf("legacy proof: got %q, want %q", got, tc.want)
+		}
 	}
 }
 
