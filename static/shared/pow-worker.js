@@ -7,8 +7,9 @@ self.onmessage = async function (event) {
   busy = true;
   var data = event.data || {}, unreported = 0, last = performance.now();
   try {
-    ScrcpyGatePow.validate(data.challenge);
+    ScrcpyGatePow.validate(data.challenge, data.allowHttp);
     if (!Number.isInteger(data.index) || data.index < 0 || data.index >= 4) throw new Error('proof_of_work_bad_challenge');
+    await ScrcpyGatePow.prepare(data.allowHttp);
     var result = await ScrcpyGatePow.solvePuzzle(data.challenge, data.index, null,
       performance.now() + Math.min(60000, Math.max(1, data.timeoutMs || 30000)), function (n) {
         unreported += n;

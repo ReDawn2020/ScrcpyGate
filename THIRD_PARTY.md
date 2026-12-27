@@ -59,6 +59,14 @@ Git normalizes the file to LF. The previously listed SHA-256 `70381d825b1a246288
 corresponds to the same content with CRLF line endings.
 Update the version, hash, and bundled license when replacing this file.
 
+## js-sha256
+
+- File: `static/vendor/sha256.min.js`, unmodified `package/build/sha256.min.js` from [js-sha256 0.11.1](https://registry.npmjs.org/js-sha256/-/js-sha256-0.11.1.tgz).
+- Upstream: https://github.com/emn178/js-sha256
+- Purpose: Local SHA-256 compatibility for browser verification when Web Crypto is unavailable on explicitly permitted HTTP. No CDN or external requests at runtime.
+- License: MIT (`static/vendor/JS_SHA256_LICENSE`), copyright 2014–2025 Chen, Yi-Cyuan.
+- SHA-256: `4b53da9acab6a5d4010107be2025002fe1a22da64804dd5200b46895cb899219`
+
 ## Lucide Icons
 
 - Files: `static/vendor/lucide.min.js`, `static/icons/lucide.svg`, `static/icons/LUCIDE_LICENSE`

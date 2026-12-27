@@ -556,6 +556,7 @@
     '验证失败，请重试。': 'Verification failed. Please retry.',
     '验证组件加载失败，请刷新页面重试。': 'Verification could not load. Refresh the page to retry.',
     '人机验证需要 HTTPS；本地测试请使用 localhost 或 SSH 隧道。': 'Verification requires HTTPS. For local tests, use localhost or an SSH tunnel.',
+    '当前使用明文 HTTP，密码和会话可能泄露。建议改用 HTTPS。': 'This connection uses unencrypted HTTP. Passwords and session cookies may be exposed. Use HTTPS if possible.',
     '登录已暂时封禁，请稍后重试。': 'Sign-in is temporarily blocked. Please try again later.',
     '人机验证': 'Human verification', '等待拖动滑块': 'Waiting for the slider',
     '按住滑块，拖动到最右侧': 'Drag the slider to the far right',

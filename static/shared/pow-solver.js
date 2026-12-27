@@ -1,4 +1,4 @@
-/* ScrcpyGate PoW v1: bounded SHA-256 preimages, no third-party code. */
+/* ScrcpyGate PoW v1: Web Crypto by default, local js-sha256 on permitted HTTP. */
 (function (global) {
   'use strict';
   var encoder = new TextEncoder();
@@ -7,7 +7,25 @@
   var workerPath = script && script.src ? new URL('pow-worker.js', script.src).href : '';
   var DOMAIN = 'ScrcpyGate:login:pow:v1';
   function hex(bytes) { return Array.from(bytes, function (n) { return n.toString(16).padStart(2, '0'); }).join(''); }
-  function check(challenge) {
+  function nativeDigest() { return global.crypto && global.crypto.subtle; }
+  function compatible(allowHttp) {
+    return allowHttp === true && global.location && global.location.protocol === 'http:';
+  }
+  // Do not fetch the compatibility library on secure pages, on older servers,
+  // or just because a browser lacks Web Crypto. Use the same bytes in workers.
+  async function prepare(allowHttp) {
+    if (nativeDigest()) return;
+    if (!compatible(allowHttp)) throw new Error('webcrypto_unavailable');
+    if (!global.sha256) {
+      if (typeof document === 'undefined') global.importScripts('/static/vendor/sha256.min.js');
+      else await import('/static/vendor/sha256.min.js');
+    }
+    if (!global.sha256 || typeof global.sha256.arrayBuffer !== 'function') throw new Error('webcrypto_unavailable');
+  }
+  function digest(bytes) {
+    return nativeDigest() ? global.crypto.subtle.digest('SHA-256', bytes) : global.sha256.arrayBuffer(bytes);
+  }
+  function check(challenge, allowHttp) {
     var p = challenge && challenge.parameters;
     if (!challenge || challenge.version !== 1 || challenge.provider !== 'builtin' || challenge.purpose !== 'login'
         || !/^[0-9a-f]{32}$/.test(challenge.id) || !p || p.algorithm !== 'SHA-256'
@@ -16,7 +34,7 @@
         || !p.targets.every(function (target) { return /^[0-9a-f]{64}$/.test(target); })) {
       throw new Error('proof_of_work_bad_challenge');
     }
-    if (!global.crypto || !global.crypto.subtle) throw new Error('webcrypto_unavailable');
+    if (!nativeDigest() && !compatible(allowHttp)) throw new Error('webcrypto_unavailable');
     return p;
   }
   function abortError() { return new DOMException('Verification cancelled', 'AbortError'); }
@@ -32,7 +50,7 @@
       checkStop(signal, deadline);
       var size = Math.min(64, p.max_number - start + 1);
       var batch = Array.from({ length: size }, function (_, offset) {
-        return global.crypto.subtle.digest('SHA-256', encoder.encode(prefix + (start + offset)));
+        return digest(encoder.encode(prefix + (start + offset)));
       });
       var results = await Promise.all(batch);
       checkStop(signal, deadline);
@@ -51,6 +69,7 @@
     throw new Error('proof_of_work_exhausted');
   }
   async function inline(challenge, options, progress) {
+    await prepare(options.allowHttp);
     var solution = [], hashes = 0;
     for (var i = 0; i < 4; i++) {
       var result = await puzzle(challenge, i, options.signal, options.deadline, function (n) { hashes += n; progress(hashes); });
@@ -72,7 +91,8 @@
       }
       function cancel() { finish(abortError()); }
       function dispatch(worker) {
-        if (next < 4) worker.postMessage({ challenge: challenge, index: next++, timeoutMs: Math.max(1, options.deadline - performance.now()) });
+        if (next < 4) worker.postMessage({ challenge: challenge, allowHttp: options.allowHttp,
+          index: next++, timeoutMs: Math.max(1, options.deadline - performance.now()) });
       }
       if (options.signal && options.signal.aborted) { cancel(); return; }
       if (options.signal) options.signal.addEventListener('abort', cancel, { once: true });
@@ -98,10 +118,10 @@
     });
   }
   async function solve(challenge, onProgress, options) {
-    check(challenge);
     options = options || {};
+    check(challenge, options.allowHttp);
     var started = performance.now(), lastReport = 0;
-    var opts = { signal: options.signal, workers: options.workers,
+    var opts = { signal: options.signal, workers: options.workers, allowHttp: options.allowHttp === true,
       deadline: started + Math.min(60000, Math.max(1, options.timeoutMs || 30000)) };
     function progress(hashes) {
       if (onProgress && performance.now() - lastReport >= 100) {
@@ -120,14 +140,15 @@
     } else result = await inline(challenge, opts, progress);
     return { solution: result.solution, hashes: result.hashes, elapsedMs: performance.now() - started };
   }
-  async function benchmark() {
+  async function benchmark(options) {
+    await prepare(options && options.allowHttp);
     var challenge = { version: 1, provider: 'builtin', purpose: 'login', id: hex(crypto.getRandomValues(new Uint8Array(16))),
       parameters: { algorithm: 'SHA-256', salt: hex(crypto.getRandomValues(new Uint8Array(16))), max_number: 2047, targets: [] } };
     for (var i = 0; i < 4; i++) {
       var input = DOMAIN + ':' + challenge.id + ':' + challenge.parameters.salt + ':' + i + ':1023';
-      challenge.parameters.targets.push(hex(new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(input)))));
+      challenge.parameters.targets.push(hex(new Uint8Array(await digest(encoder.encode(input)))));
     }
-    return solve(challenge);
+    return solve(challenge, null, options);
   }
-  global.ScrcpyGatePow = { solve: solve, benchmark: benchmark, solvePuzzle: puzzle, validate: check, workerUrl: workerPath };
+  global.ScrcpyGatePow = { solve: solve, benchmark: benchmark, solvePuzzle: puzzle, validate: check, prepare: prepare, workerUrl: workerPath };
 })(typeof window !== 'undefined' ? window : self);

@@ -49,6 +49,7 @@
     var submitButton = document.getElementById('login-submit');
     var warning = document.getElementById('login-context-warning');
     var canVerify = !!(window.isSecureContext && window.crypto && window.crypto.subtle);
+    var httpVerification = false;
     var checking = true, setup = false, needsCode = false, minLength = 0;
     var confirmPwd = document.getElementById('confirm-password');
     var setupCode = document.getElementById('setup-code');
@@ -143,6 +144,7 @@
     }
     async function syncStatus() {
         var revision = ++statusRevision;
+        httpVerification = false;
         checking = true;
         updateSubmit();
         var controller = new AbortController();
@@ -154,8 +156,11 @@
             if (revision !== statusRevision || captcha.busy) return;
             configureSetup(payload);
             if (payload.locked) return applyLock(payload.locked.retry_after_ms);
-            warning.hidden = canVerify || !payload.captcha_enabled;
-            if (!warning.hidden) warning.textContent = t('人机验证需要 HTTPS；本地测试请使用 localhost 或 SSH 隧道。');
+            httpVerification = payload.http_verification === true && window.location.protocol === 'http:';
+            warning.hidden = canVerify || (!payload.captcha_enabled && !httpVerification);
+            if (!warning.hidden) warning.textContent = t(httpVerification
+                ? '当前使用明文 HTTP，密码和会话可能泄露。建议改用 HTTPS。'
+                : '人机验证需要 HTTPS；本地测试请使用 localhost 或 SSH 隧道。');
             if (payload.captcha_required) armCaptcha();
             else unarmCaptcha();
         } catch (_) {
@@ -187,9 +192,9 @@
         }
         return response.json();
     }
-    async function solveChallenge(challenge, signal) {
+    async function solveChallenge(challenge, signal, allowHttp) {
         if (challenge.provider !== 'builtin') throw new Error('验证组件加载失败，请刷新页面重试。');
-        return window.ScrcpyGatePow.solve(challenge, null, { signal: signal });
+        return window.ScrcpyGatePow.solve(challenge, null, { signal: signal, allowHttp: allowHttp });
     }
     function encodeProof(value) {
         var bytes = new TextEncoder().encode(JSON.stringify(value));
@@ -211,7 +216,7 @@
             controller.signal.addEventListener('abort', function () { reject(new DOMException('Cancelled', 'AbortError')); }, { once: true });
         });
         var work = Promise.resolve().then(function () {
-            if (!canVerify) {
+            if (!canVerify && !httpVerification) {
                 throw new Error('人机验证需要 HTTPS；本地测试请使用 localhost 或 SSH 隧道。');
             }
             return fetchChallenge(name, controller.signal);
@@ -231,7 +236,7 @@
                 invalidateProof();
                 state('expired', '重新验证', '验证已过期，请重新验证。');
             }, lifetime);
-            var result = await solveChallenge(challenge, controller.signal);
+            var result = await solveChallenge(challenge, controller.signal, httpVerification && payload.http_verification === true);
             // Give the spinner/check transition enough time to be understood.
             await new Promise(function (resolve) { setTimeout(resolve, Math.max(0, 300 - (performance.now() - started))); });
             if (token !== generation || controller.signal.aborted) return null;
