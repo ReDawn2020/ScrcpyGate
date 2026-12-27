@@ -448,7 +448,7 @@
       return { effective: lastTileWidth, requested: lastTileRequestedWidth };
     }
 
-    // CSS 弹性布局先划出扣除工具栏、状态与底栏的矩形；只测这块空间，不用卡片撑出的高度。
+    // 桌面有固定的可用高度；手机由整个工作区滚动，不能用上一轮卡片撑出的高度反推行数。
     var hostObserver = global.ResizeObserver ? new global.ResizeObserver(scheduleWidthSync) : null;
     var widthSyncRaf = 0;
     function scheduleWidthSync() {
@@ -466,24 +466,29 @@
       lastTileWidth = Math.min(lastTileRequestedWidth, width);
       if (host.classList.contains('is-auto') && order.length) {
         var list = tileList();
-        var gap = parseFloat(global.getComputedStyle(host).columnGap) || 0;
-        var height = host.clientHeight;
-        var chrome = list[0].element.offsetHeight - list[0].stage.offsetHeight;
-        var columns = 1, rows = list.length, best = -1;
-        // 优先让完整画面尽可能大。最小卡宽保留三枚操作键；高度不足时允许纵向滚动。
+        var style = global.getComputedStyle(host);
+        var gap = parseFloat(style.columnGap) || 0;
+        // 保留三枚操作键。手机取最少行数，再均分各行，避免六个窗口排成五加一。
         var maxColumns = Math.min(list.length, Math.max(1, Math.floor((width + gap) / (158 + gap))));
-        for (var n = 1; n <= maxColumns; n++) {
-          var lines = Math.ceil(list.length / n);
-          var w = (width - gap * (n - 1)) / n - 10;
-          var h = (height - gap * (lines - 1)) / lines - chrome;
-          if (h < 108 && n < maxColumns) continue;
-          var score = 0;
-          list.forEach(function (tile) {
-            var aspect = stageAspectFor(tile);
-            var videoHeight = Math.min(w / aspect, Math.max(108, h));
-            score += videoHeight * videoHeight * aspect;
-          });
-          if (score > best) { best = score; columns = n; rows = lines; }
+        var rows = Math.ceil(list.length / maxColumns);
+        var columns = Math.ceil(list.length / rows);
+        if (style.overflowY !== 'visible') {
+          var height = host.clientHeight;
+          var chrome = list[0].element.offsetHeight - list[0].stage.offsetHeight;
+          var best = -1;
+          for (var n = 1; n <= maxColumns; n++) {
+            var lines = Math.ceil(list.length / n);
+            var w = (width - gap * (n - 1)) / n - 10;
+            var h = (height - gap * (lines - 1)) / lines - chrome;
+            if (h < 108 && n < maxColumns) continue;
+            var score = 0;
+            list.forEach(function (tile) {
+              var aspect = stageAspectFor(tile);
+              var videoHeight = Math.min(w / aspect, Math.max(108, h));
+              score += videoHeight * videoHeight * aspect;
+            });
+            if (score > best) { best = score; columns = n; rows = lines; }
+          }
         }
         host.style.setProperty('--mg-columns', String(columns));
         host.style.setProperty('--mg-rows', String(rows));

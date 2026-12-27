@@ -3,12 +3,72 @@ import shutil
 from pathlib import Path
 
 
+def check_grid_layout(browser):
+    """Exercise the real grid CSS and controller without a device or HTTP server."""
+    page = browser.new_page(has_touch=True, viewport={"width": 320, "height": 568})
+    static = Path(__file__).resolve().parents[1] / "static"
+    page.route("**/*", lambda route: route.abort())
+    page.set_content("""<!doctype html><main class="app is-grid">
+      <div class="workspace"><section class="mirror-grid">
+        <div class="mg-toolbar"><button class="mg-refresh">Control</button></div>
+        <div class="mg-grid is-auto"></div>
+        <div class="mg-grid-foot"><button class="mg-add-device">Add</button></div>
+      </section></div></main>""")
+    page.add_style_tag(path=str(static / "css/mirror-page.css"))
+    for script in ("viewer-policy.js", "mirror-grid-control.js", "mirror-grid.js"):
+        page.add_script_tag(path=str(static / "shared" / script))
+    page.evaluate("""() => {
+      const grid = ScrcpyGateMirrorGrid.create({orientation:'device'}), host = document.querySelector('.mg-grid');
+      grid.mount(host);
+      grid.render(Array.from({length:6}, (_,i) => ({id:String(i+1),online:true})));
+      for (const button of host.querySelectorAll('[data-action=control]')) button.hidden = false;
+    }""")
+    # The same phone landscape must not inherit a previous portrait or desktop row count.
+    for width, height, columns, minimum in [
+        (320, 568, 1, 248), (390, 844, 2, 248), (844, 390, 3, 184),
+        (390, 844, 2, 248), (1440, 960, 6, 108), (844, 390, 3, 184),
+    ]:
+        page.set_viewport_size({"width": width, "height": height})
+        page.evaluate("""async ([cols, minimum]) => {
+          const work = document.querySelector('.workspace'), host = document.querySelector('.mg-grid');
+          const check = (ok, name) => { if (!ok) throw Error(innerWidth + 'px: ' + name); };
+          const frame = () => new Promise(requestAnimationFrame);
+          const landscape = innerWidth === 844;
+          for (const video of host.querySelectorAll('video')) {
+            Object.defineProperties(video, {
+              videoWidth:{configurable:true,value:landscape ? 1920 : 1080},
+              videoHeight:{configurable:true,value:landscape ? 1080 : 1920}
+            });
+            video.dispatchEvent(new Event('loadedmetadata'));
+          }
+          work.scrollTop = 0;
+          await frame(); await frame(); await frame();
+          const tiles = [...host.children], boxes = tiles.map(t => t.getBoundingClientRect());
+          const actual = new Set(boxes.map(b=>b.left)).size;
+          check(tiles.length===6 && actual===cols, `expected ${cols} columns, got ${actual}`);
+          check(boxes.every(b => Math.abs(b.width-boxes[0].width)<1 && Math.abs(b.height-boxes[0].height)<1), 'unequal tiles');
+          check(work.scrollWidth<=work.clientWidth && host.scrollWidth<=host.clientWidth, 'horizontal overflow');
+          check(tiles.every(t=>t.querySelector('.mg-stage').clientHeight>=minimum), 'preview too short');
+          if (minimum > 108) {
+            check(host.scrollHeight<=host.clientHeight+1 && work.scrollHeight>work.clientHeight, 'nested vertical scroll');
+            for (const btn of host.querySelectorAll('.mg-btn:not([hidden])')) {
+              const box = btn.getBoundingClientRect(), tile = btn.closest('.mg-tile').getBoundingClientRect();
+              check(box.width>=44 && box.height>=44 && box.left>=tile.left && box.right<=tile.right, 'touch target');
+            }
+            work.scrollTop = work.scrollHeight;
+            const add = document.querySelector('.mg-add-device').getBoundingClientRect();
+            check(add.bottom<=innerHeight && add.top>=tiles.at(-1).getBoundingClientRect().bottom, 'unreachable footer');
+          } else check(work.scrollHeight<=work.clientHeight+1, 'stale mobile height');
+        }""", [columns, minimum])
+    page.close()
+
 
 def main():
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=shutil.which("chromium"))
+        check_grid_layout(browser)
         page = browser.new_page()
         page.route("http://localhost/**", lambda route: route.fulfill(body="<html></html>", content_type="text/html"))
         page.goto("http://localhost/mirror")
