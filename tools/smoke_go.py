@@ -1,4 +1,4 @@
-"""Check a fresh Go preview privately on loopback, with or without Docker."""
+"""Check a fresh ScrcpyGate server privately on loopback, with or without Docker."""
 
 import argparse
 import http.cookiejar
@@ -34,7 +34,7 @@ def check(port, password, *, setup=False):
         except (URLError, ConnectionError):
             time.sleep(0.2)
     else:
-        raise RuntimeError("Go preview did not start")
+        raise RuntimeError("ScrcpyGate did not start")
     assert b"pow-solver.js" in request("/login")
     credentials = {"username": "admin", "password": password}
     if setup:
@@ -58,17 +58,19 @@ def check(port, password, *, setup=False):
     alas = json.loads(request("/api/admin/alas"))
     assert alas["ok"] and "settings" in alas and "status" in alas
     request("/api/auth/logout", {})
-    print("Go preview OK: health, login, admin, PoW, settings, GeoIP, logs, ALAS settings, logout")
+    print("ScrcpyGate OK: health, login, admin, PoW, settings, GeoIP, logs, ALAS settings, logout")
 
 
 def main():
     """Always launch binaries against new disposable data and never use a production password."""
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--binary", type=Path)
-    source.add_argument("--container-port", type=int)
+    source.add_argument("--binary", "--go", type=Path, metavar="BINARY")
+    source.add_argument("--container-port", type=int, help="port of a disposable server using PREVIEW_TEST_PASSWORD")
     args = parser.parse_args()
-    if args.container_port:
+    if args.container_port is not None:
+        if not 1 <= args.container_port <= 65535:
+            parser.error("--container-port must be in 1..65535")
         check(args.container_port, os.environ["PREVIEW_TEST_PASSWORD"])
         return
     exe = args.binary.resolve()

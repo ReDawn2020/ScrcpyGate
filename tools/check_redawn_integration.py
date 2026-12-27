@@ -1,30 +1,26 @@
-"""Exercise a disposable Gate against an in-memory ReDawn WebUI on loopback.
+"""Exercise a disposable Go server against an in-memory ReDawn WebUI on loopback.
 
-    python tools/check_redawn_integration.py --python
     python tools/check_redawn_integration.py --go path/to/scrcpygate
 """
 
-import argparse
 import asyncio
 from contextlib import asynccontextmanager
 from http import HTTPStatus
 import json
-import os
-from pathlib import Path
 import secrets
 import socket
-import subprocess
-import sys
-import tempfile
 
 import httpx
 from websockets.exceptions import ConnectionClosed
 from websockets.legacy.client import connect
 from websockets.legacy.server import serve
 
+if __package__:
+    from .check_initial_setup import HOST, parse_binary, sandbox
+else:
+    from check_initial_setup import HOST, parse_binary, sandbox
 
-ROOT = Path(__file__).resolve().parents[1]
-HOST = "127.0.0.1"
+
 ADMIN = "/api/admin/alas"
 VISIBILITY = ADMIN + "/redawn-visibility"
 PROXY = "/alas/embed/proxy/"
@@ -107,76 +103,6 @@ class WebUI:
             else:
                 reply.update(ok=False, error={"code": "INVALID_REQUEST", "message": "Unsupported test RPC"})
             await ws.send(json.dumps(reply))
-
-
-@asynccontextmanager
-async def sandbox(go_binary: Path | None = None, *, initial_setup: bool = False):
-    """Yield a logged-in admin, or (anonymous client, data directory) for first-run checks."""
-    with tempfile.TemporaryDirectory(prefix="scrcpygate-redawn-") as tmp:
-        with socket.socket() as sock:
-            sock.bind((HOST, 0))
-            port = str(sock.getsockname()[1])
-        base = f"http://{HOST}:{port}"
-        # An absent ADB_PATH falls back to the bundled adb. Use an existing inert
-        # file and a private socket so neither backend can contact a host daemon.
-        adb = Path(tmp, "no-adb")
-        adb.touch()
-        data_dir = Path(tmp, "data")
-        env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT") if key in os.environ}
-        env.update(
-            HOME=tmp, USERPROFILE=tmp, TMP=tmp, TEMP=tmp, PYTHONDONTWRITEBYTECODE="1",
-            SCRCPYGATE_ROOT=str(ROOT), WEB_SCRCPY_DATA_DIR=str(data_dir),
-            WEB_SCRCPY_INTERNAL_BIND=HOST, WEB_SCRCPY_INTERNAL_PORT=port, PUBLIC_BASE_URL=base,
-            ADB_PATH=str(adb), ADB_SERVER_SOCKET=f"localfilesystem:{adb}", ADB_AUTOCONNECT="false",
-            GEO_UPDATE_ENABLED="false", GEO_MODE="off", SESSION_COOKIE_SECURE="false",
-            ALAS_TOKEN_ENCRYPTION_KEY=secrets.token_hex(32), ALAS_ALLOWED_CIDRS=f"{HOST}/32",
-        )
-        if initial_setup:
-            # Allow only the local fixture proxy and keep negative cases below the PoW/lockout thresholds.
-            env.update(TRUST_PROXY="true", TRUSTED_PROXY_IPS=HOST,
-                       LOGIN_CAPTCHA_AFTER_FAILURES="5", LOGIN_RATE_LIMIT_MAX="6")
-        else:
-            env["INITIAL_ADMIN_PASSWORD"] = secrets.token_urlsafe(24)
-        python = sys.executable
-        if not go_binary and os.name == "nt" and sys.prefix != sys.base_prefix:
-            # A Windows venv's python.exe is a launcher. Own the real process so
-            # terminate()/wait() also release the disposable SQLite files.
-            python = sys._base_executable
-            env["__PYVENV_LAUNCHER__"] = sys.executable
-        command = ([str(go_binary.resolve()), "serve"] if go_binary else
-                   [python, "-m", "uvicorn", "app.main:app", "--app-dir", str(ROOT),
-                    "--host", HOST, "--port", port, "--log-level", "warning"])
-        proc = subprocess.Popen(command, cwd=tmp, env=env, stdin=subprocess.DEVNULL)
-        try:
-            headers = {"Origin": base}
-            async with httpx.AsyncClient(base_url=base, headers=headers, trust_env=False, timeout=10) as client:
-                async with asyncio.timeout(20):
-                    while proc.poll() is None:
-                        try:
-                            health = await client.get("/healthz", timeout=1)
-                        except (httpx.ConnectError, httpx.ConnectTimeout):
-                            await asyncio.sleep(0.1)
-                            continue
-                        assert health.raise_for_status().json()["ok"]
-                        break
-                    else:
-                        raise RuntimeError(f"Gate exited before startup: {proc.returncode}")
-                if initial_setup:
-                    yield client, data_dir
-                    return
-                credentials = {"username": "admin", "password": env["INITIAL_ADMIN_PASSWORD"]}
-                login = await client.post("/api/auth/login", json=credentials)
-                client.headers["X-CSRF-Token"] = login.raise_for_status().json()["csrf_token"]
-                yield client
-        finally:
-            if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=5)
-                    raise
 
 
 @asynccontextmanager
@@ -290,7 +216,7 @@ async def check_visibility(admin, viewer, ui, device_id):
 async def check_panel(admin, ui):
     credentials = {"username": "viewer", "password": secrets.token_urlsafe(24)}
     (await admin.put("/api/admin/users", json=credentials)).raise_for_status()
-    # Reserve a non-listening loopback port: both device monitors stop before invoking ADB.
+    # Reserve a non-listening loopback port to stop the device monitor before invoking ADB.
     with socket.socket() as offline:
         offline.bind((HOST, 0))
         device = await admin.put("/api/admin/devices", json={"address": f"{HOST}:{offline.getsockname()[1]}"})
@@ -348,7 +274,7 @@ async def check_credential_change(client, ui, form, device_id):
 async def check(go_binary):
     ui = WebUI()
     server = serve(ui.websocket, HOST, 0, process_request=ui.http, close_timeout=2)
-    async with server as webui, sandbox(go_binary) as client:
+    async with server as webui, sandbox(go_binary) as (client, _):
         endpoint = f"http://{HOST}:{webui.sockets[0].getsockname()[1]}"
         settings = {"mode": "redawn", "base_url": endpoint}
         form = {**settings, "enabled": True, "webui_password": ui.password, "default_config": "alpha"}
@@ -370,13 +296,8 @@ async def check(go_binary):
         assert ui.actions == ["scheduler.start", "scheduler.stop"]
         device_id = await check_panel(client, ui)
         await check_credential_change(client, ui, form, device_id)
-    backend = "Go" if go_binary else "Python"
-    print(f"{backend} ReDawn OK: login, save, health, catalog, start/stop, standalone panel, WS scopes and task rules")
+    print("Go ReDawn OK: login, save, health, catalog, start/stop, standalone panel, WS scopes and task rules")
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    backend = parser.add_mutually_exclusive_group(required=True)
-    backend.add_argument("--python", action="store_true", help="serve app.main:app with the current interpreter")
-    backend.add_argument("--go", type=Path, metavar="BINARY", help="serve a locally built ScrcpyGate executable")
-    asyncio.run(check(parser.parse_args().go))
+    asyncio.run(check(parse_binary(__doc__)))

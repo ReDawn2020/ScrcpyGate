@@ -1,4 +1,4 @@
-name: Go preview checks
+name: Go gateway checks
 
 on:
   pull_request:
@@ -12,7 +12,8 @@ on:
       - 'app/**'
       - 'tools/**'
       - 'Dockerfile'
-      - 'compose.go.yaml'
+      - 'compose*.yaml'
+      - 'requirements*.txt'
       - 'deploy.sh'
       - '.github/workflows/Go-preview.yml'
 
@@ -40,7 +41,7 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - name: Test Go, Python and the existing browser contracts
+      - name: Test the Go server, OnePush worker and browser contracts
         env:
           SG_PYTHON_INTEROP: '1'
           SG_RTC_INTEROP: '1'
@@ -49,7 +50,6 @@ jobs:
           python -m pip install -r requirements-dev.txt
           mkdir -p "$WEB_SCRCPY_DATA_DIR"
           python -m tools.export_panel --check
-          python -m tools.export_runtime --check
           python -m unittest discover -s tools -p 'check_*.py'
           node --test tools/check_*.js
           for module in server rtc; do
@@ -58,10 +58,10 @@ jobs:
             go -C "$module" test -mod=readonly -race -count=1 -cover ./...
             go -C "$module" vet -mod=readonly ./...
           done
-      - name: Exercise native ReDawnUI on both backends
+      - name: Exercise first login, events and native ReDawnUI on Go
         run: |
-          python tools/check_redawn_integration.py --python
           go -C server build -mod=readonly -o "$RUNNER_TEMP/scrcpygate" ./cmd/scrcpygate
+          python tools/check_initial_setup.py --go "$RUNNER_TEMP/scrcpygate"
           python tools/check_redawn_integration.py --go "$RUNNER_TEMP/scrcpygate"
   container:
     runs-on: ${{ matrix.runner }}
@@ -73,7 +73,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Build and exercise the isolated preview
+      - name: Exercise the Go image with isolated Compose profiles
         run: |
           # Scope each disposable deployment to the selected preview profile on the CI runner.
           compose() {
