@@ -71,7 +71,7 @@ func TestRuntimeSchema(t *testing.T) {
 		}
 	}
 	for group := range areas {
-		if fields[group] == "" {
+		if len(fields[group]) == 0 {
 			t.Errorf("missing editor group %q", group)
 		}
 	}

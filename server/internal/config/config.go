@@ -70,7 +70,7 @@ func Load() (*Config, error) {
 			return nil, fmt.Errorf("invalid configuration group %q", group)
 		}
 		for k, v := range m {
-			if !strings.Contains(" "+names+" ", " "+k+" ") {
+			if !names[k] {
 				return nil, fmt.Errorf("invalid setting %q", k)
 			}
 			c.file[k] = v
@@ -78,8 +78,6 @@ func Load() (*Config, error) {
 	}
 	return c, nil
 }
-
-var fields = map[string]string{}
 
 // Only a loopback-published Compose bridge may infer the host as a proxy.
 func (c *Config) bridgeDefaults(readFile func(string) ([]byte, error)) {
@@ -181,8 +179,8 @@ func (c *Config) Encoder(raw string) *Config {
 			values[k] = v
 		}
 	}
-	for _, key := range strings.Fields(fields["encoder"] + " webrtc") {
-		if v, ok := local[key]; ok {
+	for key, v := range local {
+		if key == "webrtc" || fields["encoder"][key] {
 			values[key] = v
 		}
 	}

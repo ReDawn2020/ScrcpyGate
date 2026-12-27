@@ -51,6 +51,24 @@ func TestPrecedence(t *testing.T) {
 	}
 }
 
+func TestExactFieldNames(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	t.Setenv("SCRCPYGATE_CONFIG_FILE", path)
+	for _, key := range []string{"REMEMBER_ENABLED SESSION_IDLE_HOURS", "", " REMEMBER_ENABLED", "SESSION_IDLE_HOURS "} {
+		if err := os.WriteFile(path, []byte("sessions:\n  '"+key+"': 1\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(); err == nil {
+			t.Fatalf("accepted non-schema key %q", key)
+		}
+	}
+	t.Setenv("SESSION_IDLE_HOURS", "12")
+	device := (&Config{}).Encoder(`{"webrtc":false,"max_mbps":3.5,"SESSION_IDLE_HOURS":1}`)
+	if device.Bool("webrtc", true) || device.Rate("max_mbps", 0) != 3500000 || device.Int("SESSION_IDLE_HOURS", 0) != 12 {
+		t.Fatal("device settings crossed the encoder boundary")
+	}
+}
+
 // TestComposeOverrides checks explicit deployment values, resets and the browser's source label.
 func TestComposeOverrides(t *testing.T) {
 	t.Setenv("SG_RTC_TARGET", "stale")
