@@ -1473,27 +1473,17 @@
   }
 
   function adaptAlasOverview(opts) {
-    opts = opts || {};
-    return Promise.all([
-      apiGet('/api/admin/alas/permissions'),
-      apiRequest('/api/admin/alas', { query: opts.refresh ? { refresh: '1' } : {}, force: !!opts.refresh }),
-      apiGet('/api/admin/permissions')
-    ]).then(function (results) {
-      var perm = results[0];
-      var admin = results[1] || {};
-      var devicePermissions = (results[2] && results[2].permissions) || [];
+    var refresh = !!(opts && opts.refresh);
+    var query = refresh ? { overview: '1', refresh: '1' } : { overview: '1' };
+    return apiRequest('/api/admin/alas', { query: query, force: refresh }).then(function (admin) {
       var settings = admin.settings || {};
       var status = admin.status || {};
       // Only a verified native connection may expose controls, including passwordless localhost.
       var verified = settings.mode === 'redawn' && settings.token_set === true;
       var enabled = verified && settings.enabled === true;
-      var assignments = perm.assignments || admin.assignments || [];
-      var users = (perm.users || []).map(function (u) {
-        var deviceIds = u.role === 'admin' ? null : devicePermissions.filter(function (row) {
-          return row.username === u.username && row.can_view;
-        }).map(function (row) {
-          return String(row.public_device_id || row.device_id || '');
-        }).filter(Boolean);
+      var assignments = admin.assignments || [];
+      var users = admin.users.map(function (u) {
+        var deviceIds = u.role === 'admin' ? null : (u.device_ids || []);
         return {
           id: u.username,
           userId: u.username,
@@ -1511,12 +1501,8 @@
           deviceIds: deviceIds
         };
       });
-      var byPublicId = new Map(((results[2] && results[2].devices) || []).map(function (d) {
-        return [String(d.public_id || d.device_id || d.id), d];
-      }));
-      var devices = (perm.devices || []).map(function (d) {
-        var current = byPublicId.get(String(d.device_id)) || d;
-        return { id: d.device_id, deviceId: d.device_id, name: d.name, ...deviceConnection(current) };
+      var devices = admin.devices.map(function (d) {
+        return { id: d.device_id, deviceId: d.device_id, name: d.name, ...deviceConnection(d) };
       });
       var instances = new Set(enabled ? (status.runtime_configs || []).map(String) : []);
       function openUrl(name, deviceId) {

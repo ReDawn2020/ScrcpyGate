@@ -477,11 +477,6 @@ func (s *Server) alasSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	bound, e := s.boundConfigs()
-	if e != nil {
-		fail(w, 503, "ALAS unavailable")
-		return
-	}
 	catalog := v.catalog(r.Context(), r.URL.Query().Get("refresh") == "1")
 	if catalog.ok && r.URL.Query().Get("config") == "" {
 		n = v.preferredInstance(catalog.names)
@@ -504,13 +499,28 @@ func (s *Server) alasSettings(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "accounts unavailable")
 		return
 	}
+	bound := make([]string, 0, len(all))
+	for _, a := range all {
+		bound = append(bound, a.Name)
+	}
+	slices.Sort(bound)
+	bound = slices.Compact(bound)
 	status["config_statuses"] = s.configStatuses(r.Context(), v, catalog, status, bound, catalog.names)
-	status["settings"], status["enabled"], status["token_set"], status["bound_configs"] = v.public(), v.enabled, v.tokenSet(), bound
 	if status["error"] == nil {
 		status["error"] = ""
 	}
 	settings := v.public()
 	settings["token_key"] = s.db.CurrentKeyStatus()
+	if r.Method == "GET" && r.URL.Query().Get("overview") == "1" {
+		devices, err := s.alasEditorChoices(users)
+		if err != nil {
+			fail(w, 503, "permissions unavailable")
+			return
+		}
+		reply(w, 200, M{"ok": true, "settings": settings, "status": status, "assignments": all, "users": users, "devices": devices})
+		return
+	}
+	status["settings"], status["enabled"], status["token_set"], status["bound_configs"] = v.public(), v.enabled, v.tokenSet(), bound
 	reply(w, 200, M{"ok": true, "settings": settings, "status": status, "bound_configs": bound, "assignments": all, "bindings": primaryBindings(users, all)})
 }
 
