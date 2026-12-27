@@ -1,12 +1,19 @@
 # Contributing to ScrcpyGate
 
 For installation and a local development server, follow the
-[deployment guide](docs/deployment/guide.md#development-uvicorn). For security reports, use
+[deployment guide](docs/deployment/guide.md#local-development). For security reports, use
 [SECURITY.md](SECURITY.md) instead of a public issue.
 
 ## Development environment
 
-- Python 3.12 and the dependencies in `requirements-dev.txt`.
+- Go 1.27 for the gateway (`server/`) and WebRTC helpers (`rtc/`).
+- Python 3.12 with `requirements-dev.txt` for checks and OnePush delivery.
+  Running the gateway from source without notifications needs no Python.
+  The image also uses Python for SQLite maintenance and CLI compatibility.
+  Use the Go CLI in containers, for example
+  `docker exec scrcpygate /app/bin/scrcpygate version`.
+  `server/cmd/scrcpygate/cli.py` forwards legacy calls such as
+  `docker exec scrcpygate python -m app.cli <command>` to the same executable.
 - Node.js 24 for JavaScript syntax checks; the shipped frontend needs no bundler.
 - A POSIX shell for deployment scripts. On Windows, use Git Bash or WSL for
   the shell commands below.
@@ -15,6 +22,8 @@ For installation and a local development server, follow the
   variant requires Compose 2.24 or newer.
 
 The application reads process environment variables, not `.env` automatically.
+Run the executable from the repository root or point `SCRCPYGATE_ROOT` there.
+For runtime schema changes, edit `server/internal/config/runtime.json` directly.
 Keep development data in a local ignored directory and use synthetic accounts
 and device examples when preparing a reproduction.
 
@@ -41,19 +50,34 @@ Run from the repository root after installing `requirements-dev.txt`:
 
 ```sh
 python tools/ci.py check-files
-python -m ruff check --no-cache app adb_manager.py scrcpy.py tools
+python -m ruff check --no-cache tools workers rtc/check_lab.py server/cmd/scrcpygate/cli.py
+python -m tools.export_panel --check
+python -m unittest discover -s tools -p 'check_*.py'
+node --test tools/check_*.js
+SG_PYTHON_INTEROP=1 SG_RTC_INTEROP=1 go -C server test ./...
+go -C rtc test ./...
+mkdir -p build
+go -C server build -o "$PWD/build/scrcpygate" ./cmd/scrcpygate
+python tools/check_initial_setup.py --go "$PWD/build/scrcpygate"
+python tools/check_redawn_integration.py --go "$PWD/build/scrcpygate"
 git diff --check
 
 git ls-files -z 'static/*.js' 'static/**/*.js' |
   while IFS= read -r -d '' file; do node --check "$file" || exit; done
-for file in deploy.sh docker-entrypoint.sh tools/*.sh; do
+for file in deploy.sh tools/*.sh rtc/*.sh; do
   sh -n "$file" || exit
 done
 
 docker compose --env-file .env.example config --quiet
+docker compose --env-file .env.example -f compose.build.yaml config --quiet
 docker compose --env-file .env.example -f compose.host.yaml config --quiet
-pip-audit -r requirements.txt --progress-spinner off
+docker compose --env-file .env.example -f compose.ws.yaml config --quiet
+pip-audit -r workers/onepush/requirements.txt --progress-spinner off
 ```
+
+The setup and ReDawn checks use `httpx` and `websockets` from the development
+dependencies and start temporary loopback services. They do not need real
+devices, production data or a live ALAS server.
 
 The JavaScript loop uses Bash. `check-files` inspects tracked files: stage new
 source files explicitly before running it so they are included. For workflow
@@ -91,7 +115,7 @@ merging. A second maintainer's approval is not required for this solo-maintained
 project. Direct pushes, force pushes, and branch deletion are blocked by the
 main ruleset.
 
-PRs do not publish images. After merge, `main` publishes `edge` and a full commit
+PRs and pushes to `ReDawnGate` do not publish images. After merge, `main` publishes `edge` and a full commit
 SHA tag. Maintainers publish stable images by creating a `vMAJOR.MINOR.PATCH` tag;
 only stable version tags update `latest`. Do not add a version tag merely to run
 CI. See the [release guide](docs/deployment/ci-cd.md) for digest deployment,

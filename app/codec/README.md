@@ -15,7 +15,7 @@ tmp=$(mktemp -d)
 platform="$ANDROID_HOME/platforms/android-30/android.jar"
 javac -source 8 -target 8 -classpath "$platform" -d "$tmp" app/codec/CodecProbe.java
 "$ANDROID_HOME/build-tools/34.0.0/d8" --lib "$platform" --min-api 21 --output app/codec/codec-probe.jar "$tmp/CodecProbe.class"
-python -m tools.check_codec
+go -C server test ./internal/device
 ```
 
 真机验收时，在设备页检测连接，确认 H.264 名称、范围和支持模式。选择高于设备上限的有效预设，核对工作台悬停提示和服务日志中的启动目标。用持续运动画面测试横竖屏，检查首帧和重连。多设备并行测试时分别核对设备日志。

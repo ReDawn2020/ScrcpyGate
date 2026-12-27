@@ -9,12 +9,19 @@ disabled until an operator enables it.
 
 | Event | Checks and native image tests | Published tags |
 | --- | --- | --- |
-| Pull request to `main` or `dev` | Yes, amd64 and arm64 | None |
+| Pull request to `main`, `dev` or `dev-WebRTC` | Yes, amd64 and arm64 | None |
 | Push to `main` | Yes | `edge`, `sha-<full-commit>` |
 | Push to `dev` | Yes | `dev`, `sha-<full-commit>` |
+| Push to `dev-WebRTC` | Yes | `dev-WebRTC`, `sha-<full-commit>` |
 | Push tag `v1.2.3` | Yes | `v1.2.3`, `latest`, `sha-<full-commit>` |
 | Push tag `v1.2.3-rc.1` | Yes | `v1.2.3-rc.1`, `sha-<full-commit>` |
 | Manual run | Yes | Same policy for the selected branch or version tag |
+
+Pushing `ReDawnGate` does **not** publish an image. The separate [Go gateway
+checks](../../.github/workflows/Go-preview.yml) workflow tests relevant pushes
+without publishing. Running `Builds` manually on this branch also verifies only.
+Use the [source build](guide.md#quick-start) unless a release explicitly contains
+the commit you want.
 
 The manual run has a **Deploy** checkbox, off by default. When checked, a
 successful publication proceeds to the deployment job. Automatic deployment is
@@ -34,14 +41,17 @@ independently, so branch builds cannot cancel a queued version release.
 
 ## Validation before publication
 
-1. Check tracked-file boundaries, Python/JSON/JavaScript syntax, Ruff, shell
-   syntax, both Compose configurations, runtime dependency advisories,
+1. Run the Go tests in `server` and `rtc`, then check initial setup and ReDawn
+   integration against the Go executable. Check tracked-file boundaries,
+   Python/JSON/JavaScript syntax, Ruff, shell syntax, Compose configurations,
    GitHub Actions syntax, and reachable Git history with redacted Gitleaks.
-2. Build on native `ubuntu-24.04` and `ubuntu-24.04-arm` runners. Each image
-   must pass bridge and host-network startup, `/healthz`, `/login`, Docker
-   health status, non-root execution, and the system ADB version command.
+2. Build the default Go image on native `ubuntu-24.04` and `ubuntu-24.04-arm`
+   runners. Each image must pass bridge and host-network startup, `/healthz`,
+   `/login`, Docker health status, non-root execution, and the system ADB
+   version command.
 3. Scan each local image for fixable critical OS vulnerabilities with Trivy.
-   Python dependency advisories are handled by the separate `pip-audit` gate.
+   The separate `pip-audit` gate checks the Python OnePush worker's runtime
+   dependencies in `workers/onepush/requirements.txt`.
 4. Transfer the tested images and their SPDX SBOMs as checksummed artifacts,
    retained for one day. Publication loads these images without rebuilding.
 5. Publish architecture manifests and a candidate index, create provenance
@@ -180,22 +190,27 @@ publishing; mark release candidates as prereleases.
 
 ## Update an existing bridge deployment
 
-The administrator dashboard checks GHCR tags and confirms the selected manifest
-before offering a host command. Current images and local builds read their
-baked `VERSION`; older images may still report an unversioned marker. Check
-the displayed image reference as well as the product version.
+Check the published tag or digest in GHCR before updating. Current images and
+local builds read their baked `VERSION`. Verify the image reference as well as
+the product version: a version number alone does not identify the Git branch.
 
-From the existing deployment directory, run:
+For a local source deployment, back up the data and configuration, update the
+checkout, and run `sudo sh ./deploy.sh --build-from-source` to rebuild the Go
+image. To switch to a **published image**, set `verified_image` to the full
+image reference from a successful release that includes your changes. Run the
+following from the existing deployment directory:
 
 ```sh
-sudo sh ./deploy.sh --update --image ghcr.io/ange-katrina/scrcpygate:edge
+sudo sh ./deploy.sh --update --image "$verified_image"
 ```
 
-Use a verified version or digest for a stable deployment. Without `--image`, the
-script uses `SCRCPYGATE_UPDATE_IMAGE`, then `latest`; `latest` exists only after a
-stable release. Repeated updates pull floating tags and compare actual image IDs.
-This command requires a running service owned by that directory and Docker Compose
-plugin. Host-network installations must follow their separate manual procedure.
+Use a verified version or digest for a stable deployment. Without `--image`,
+`--update` uses `SCRCPYGATE_UPDATE_IMAGE`, then an existing remote image tag
+from the configuration or running container. It does not assume `latest`.
+For a local build or a digest without a saved update target, specify `--image`
+explicitly to select a published image. Repeated updates pull floating tags and
+compare actual image IDs. This command requires a running service owned by that
+directory and the Docker Compose plugin. See below for host networking.
 
 For an interactive update, run `./deploy.sh --menu` and choose **Update to a
 published image**. The menu queries the selected registry and lists existing
@@ -203,8 +218,10 @@ published image**. The menu queries the selected registry and lists existing
 Choose a number, review the full image reference, and confirm to start the update.
 Discovery uses host Python 3 and requires no GitHub login. If discovery fails,
 the configured default, explicitly unverified common channels, and manual tag/digest
-entry remain available. A custom `SCRCPYGATE_UPDATE_IMAGE` is preserved as the
-default; discovery lists the `ange-katrina/scrcpygate` path at the selected source.
+entry remain available. The menu keeps a configured update target. Discovery
+uses `redawn2020/scrcpygate` unless the saved target explicitly selects the
+upstream `ange-katrina/scrcpygate` repository. An upstream image is not a
+substitute for this branch.
 Tag discovery does not replace the subsequent image
 pull and health checks. Canceling the selector makes no deployment changes.
 
@@ -216,21 +233,14 @@ send Docker credentials or an official GHCR bearer token to a mirror. Sources
 requiring authentication or lacking tag-list support can still be used through
 manual references and the Docker client's existing registry authentication.
 
-Following [Nanjing University's documented replacement](https://doc.nju.edu.cn/books/e1654/page/ghcr):
-
-```sh
-sudo sh ./deploy.sh --update --image ghcr.nju.edu.cn/ange-katrina/scrcpygate:dev
-```
-
 The selected source is part of the saved update reference, including its tag or
-digest. Switching sources preserves an existing ScrcpyGate tag/digest; switching
-from an unrelated custom default starts with ScrcpyGate `latest` and shows the
-new reference before confirmation. Neither Docker daemon settings nor other
+digest. Switching sources preserves a recognized repository and tag or digest.
+For an unrecognized target the menu clears the default instead of guessing a
+channel. Neither Docker daemon settings nor other
 projects are modified. Failures do not silently switch sources. Mirror caches
 may lag; pin a known digest when exact content matters. A mirror does not create
 unpublished tags: `latest` is unavailable until a stable release has published it.
 
-For features published from `dev`, use `--image ghcr.io/ange-katrina/scrcpygate:dev`.
 A running bridge deployment originally built from source can switch to published
 images with the same command; no source archive upload is needed. Wait for the
 selected commit's GHCR publication job to succeed first.
@@ -250,9 +260,9 @@ target persistence and the `dev` menu entry. Updating the application image does
 not replace host deployment scripts or Compose files. Sync those files separately
 only when the release's upgrade notes require it.
 
-The script preserves the actual old image under a local rollback tag, pulls before
-changing configuration, and creates an online SQLite snapshot with its matching
-ALAS key. A protected `.env` copy stays beside the data archive. If an online
+The script pulls the target first. If the container needs replacing, it tags
+the running image ID for rollback and creates an online SQLite snapshot with
+the matching ALAS key. A protected `.env` copy stays beside the data archive. If an online
 snapshot cannot be obtained, the update stops. `--skip-update-backup` skips the
 data snapshot but retains the configuration backup and rollback image.
 

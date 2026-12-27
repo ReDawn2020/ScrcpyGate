@@ -21,21 +21,29 @@ Release 或 GHCR。
 ## 显示与构建
 
 - 源码运行、本地 Docker 和 Compose 构建读取 `VERSION`。
-- 管理后台侧栏、登录页底部和 OpenAPI 版本保持一致。
+- Go 命令行、管理后台侧栏和登录页底部显示同一版本。
 - CI 分支构建附带开发标识，例如 `1.0.0-dev.main.g0123456789ab`；PR 使用
   `dev.pr`，开发分支使用 `dev.dev`。这些标识包含提交缩写，方便追踪具体镜像。
 - 标签构建必须与 `VERSION` 完全匹配；`VERSION=1.0.0` 时仅接受 `v1.0.0`。
   CI 同时写入 OCI 镜像版本标签。
-- `main` 镜像别名仍为 `edge`，`dev` 分支仍为 `dev`。正式版本发布 `latest`，
-  候选版本不会覆盖 `latest`。
-- 旧 `.env` 中的 `SCRCPYGATE_VERSION` 仅作为旧部署兼容回退，不能覆盖当前
-  镜像内的版本，也不会覆盖新的 Compose 源码构建。
+- `main`、`dev` 和 `dev-WebRTC` 的镜像别名分别为 `edge`、`dev` 和 `dev-WebRTC`。
+  `ReDawnGate` 不发布分支镜像。正式版本发布 `latest`，候选版本不会覆盖它。
+- Go 服务运行时读取应用根目录下的 `VERSION`，环境变量 `SCRCPYGATE_VERSION`
+  不能覆盖文件中的版本。
 - 直接使用 `docker build --build-arg SCRCPYGATE_VERSION=...` 时可以指定构建
   版本，必须使用不带 `v` 的有效版本号。分支名、`latest`、digest 和带 `+`
   的构建元数据不能作为该构建参数。
 
-本地查看：`python -m app.version`。
-容器查看：`docker exec scrcpygate python -m app.version`。
+查看源码构建的版本，在仓库根目录执行：
+
+```sh
+mkdir -p build
+go -C server build -o "$PWD/build/scrcpygate" ./cmd/scrcpygate
+./build/scrcpygate version
+```
+
+若在其他目录运行程序，将 `SCRCPYGATE_ROOT` 设为仓库根目录。
+容器查看：`docker exec scrcpygate /app/bin/scrcpygate version`。
 
 ## 发布顺序
 

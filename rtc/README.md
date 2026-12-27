@@ -4,7 +4,7 @@
 
 ## 实现
 
-设备程序读取当前 SCID 的本机 scrcpy H.264 视频，经一个 WebRTC UDP 连接发给网关。每个浏览器拥有独立的连接和一个待发送帧位。控制仍走原鉴权逻辑及 ADB。设备程序部署和少量信令需要 ADB。桥接程序将兼容流交给本机 Python，供 MSE、宫格及重连使用。回环套接字仅供内部使用。
+设备程序读取当前 SCID 的本机 scrcpy H.264 视频，经一个 WebRTC UDP 连接发给网关。每个浏览器拥有独立的连接和一个待发送帧位。控制仍走原鉴权逻辑及 ADB。设备程序部署和少量信令需要 ADB。桥接程序将兼容流交给本机 Go 主服务，供 MSE、宫格及重连使用。回环套接字仅供内部使用。
 
 网关本地创建 offer 与 ADB 推送设备 helper 并行，二者均完成才启动协商。如果前置准备失败，走原有 ADB；如果 ICE 已成功、但设备 helper 未接到 scrcpy 视频 socket，先停掉本次 helper、进程并移除转发，再试一次标准 ADB。不重试已经运行的共享编码器。
 
@@ -22,7 +22,7 @@
 
 ## 使用已发布的 WebRTC 镜像
 
-使用包含共享端口功能的镜像和配套的 `compose.yaml`。老版本只拉镜像不会更新部署目录里的文件。先备份数据和原配置，合并下文的 UDP 映射，保留自己的 HTTP 绑定、数据目录和 WAF 配置。确认镜像已发布后，维护时段在原目录执行 `sh ./deploy.sh --update --image ghcr.io/ange-katrina/scrcpygate:dev-WebRTC`。重建容器会中断观看。镜像自带 /app/bin/sg-bridge 和 /app/bin/sg-android。若使用了自定义助手，需同步更新或切回内置程序。
+使用包含共享端口功能的镜像和配套的 `compose.yaml`。老版本只拉镜像不会更新部署目录里的文件。先备份数据和原配置，合并下文的 UDP 映射，保留自己的 HTTP 绑定、数据目录和 WAF 配置。将 `verified_image` 设为本分支已发布并验证过的完整镜像引用（建议固定 digest），维护时段在原目录执行 `sh ./deploy.sh --update --image "$verified_image"`。如果从本地源码部署，请更新源码并执行 `sh ./deploy.sh --build-from-source`。重建容器会中断观看。镜像自带 /app/bin/sg-bridge 和 /app/bin/sg-android。若使用了自定义助手，需同步更新或切回内置程序。
 
 打开管理后台的「画质与传输 → 运行设置」，在「配置范围」选中测试设备，开启「WebRTC 视频（5.1 · raw）」并保存。使用 raw 模式，等原投屏会话结束后重新打开单设备投屏。若 UDP 连接失败，页面可回退到 MSE。
 
@@ -47,9 +47,9 @@
 
 ## Docker 下已开启却显示 WebSocket
 
-单画面先用 WebSocket 出图，浏览器解码到 WebRTC 首帧后才切换。如果运行日志先出现 `RTC_ICE_RETRY`，接着出现 `RTC_UPSTREAM_FALLBACK stage=upstream_ice reason=TimeoutError`，设备到网关的连接没有建立。此时继续走 ADB 和 WebSocket。新版在状态栏标出「WebSocket · 已回退」，悬停画质可看原因。正常未启用、宫格以及浏览器端回退是不同情况。
+单画面先用 WebSocket 出图，浏览器解码到 WebRTC 首帧后才切换。如果投屏记录的 `rtc_fallback_reason` 是 `upstream_ice_timeout`，说明设备到网关的 ICE 连接超时，改走 ADB 和 WebSocket。状态栏标出「WebSocket · 已回退」时，悬停画质可看原因。正常未启用、宫格以及浏览器端回退是不同情况。
 
-先用 `docker inspect -f '{{.HostConfig.NetworkMode}}' scrcpygate` 确认模式。查看启动采集时是否出现 `RTC_GATEWAY_READY udp_port=5001`。监听成功只说明网关已绑定端口。上行超时优先检查宿主内网地址、容器映射和设备到宿主的 UDP 路径。上行成功但外网浏览器回退时，检查公网地址、外部端口及转发。WAF 的 HTTP 反代只负责网页和 WebSocket。
+先用 `docker inspect -f '{{.HostConfig.NetworkMode}}' scrcpygate` 确认模式。桥接模式下按上文核对 UDP 端口映射。监听成功只说明网关已绑定端口。上行超时优先检查宿主内网地址、容器映射和设备到宿主的 UDP 路径。上行成功但外网浏览器回退时，检查公网地址、外部端口及转发。WAF 的 HTTP 反代只负责网页和 WebSocket。
 
 ### Linux 预构建镜像可选宿主网络
 
@@ -58,17 +58,18 @@
 1. 部署目录使用配套新版 `deploy.sh` 和 `compose.host.yaml`。只拉镜像不会更新这些文件。备份 `.env` 和数据，保留原先的镜像引用与网页监听地址。若 WAF 在本机，优先保持网页监听 `127.0.0.1`。若在其他主机，保留原先能被它访问的内网地址。只信任实际代理来源。
 2. 在该目录 `.env` 设置 `SCRCPYGATE_NETWORK_MODE=host`，设 `SG_RTC_IPS` 为 Linux 上 `ip -4 route get <设备的局域网地址>` 返回的本机 `src` 地址。它筛选本机接口，不能把容器地址转换成宿主地址。仅使用网络 ADB 且希望与宿主 ADB 分离时，设置 `ADB_SERVER_SOCKET=localfilesystem:/tmp/scrcpygate-adb.sock`。若原本有专用 ADB 服务，保留原设置。
 3. 在无人观看的维护时段执行 `sh ./deploy.sh --restart`。这会重建容器、中断现有会话。检查 `docker inspect -f '{{.HostConfig.NetworkMode}}' scrcpygate` 显示 `host`，并检查网页、设备状态与新开的单画面投屏。已存在的旧采集不会在观看中无缝切换协议。
-4. 此后可继续执行 `sh ./deploy.sh --update --image ghcr.io/ange-katrina/scrcpygate:dev-WebRTC`。脚本读取部署目录的 `.env`。需要切回时显式写入 `SCRCPYGATE_NETWORK_MODE=bridge`，恢复原来的 ADB 和 SG_RTC_IPS 配置，再在维护时段执行 `sh ./deploy.sh --restart`。CLI 不接管自定义 Compose 叠加文件或独立试验容器。
+4. 此后可按上文设置 `verified_image`，执行 `sh ./deploy.sh --update --image "$verified_image"`。脚本读取部署目录的 `.env`。需要切回时显式写入 `SCRCPYGATE_NETWORK_MODE=bridge`，恢复原来的 ADB 和 SG_RTC_IPS 配置，再在维护时段执行 `sh ./deploy.sh --restart`。CLI 不接管自定义 Compose 叠加文件或独立试验容器。
 
 ## 构建和测试
 
-使用 Go 1.25 或更高版本。从项目根目录运行：
+使用 Go 1.27。从项目根目录运行：
 
 ~~~sh
 sh rtc/build.sh         # 按本机架构构建 Linux 网关 + 两种 Android helper
 sh rtc/build.sh arm64   # 从其他电脑给 Linux ARM64（如 AM60）交叉编译
-(cd rtc && go test -mod=readonly ./... && go vet -mod=readonly ./...)
-python -m unittest tools.check_rtc tools.check_multiview tools.check_scrcpy_wire tools.check_viewer_policy
+go -C rtc test -mod=readonly ./...
+go -C rtc vet -mod=readonly ./...
+go -C server test -mod=readonly ./...
 node --test tools/check_rtc_viewer.js tools/check_video_startup.js
 ~~~
 
@@ -104,7 +105,7 @@ rtc_lab up -d --build --wait
 
 ## 配置
 
-在隔离的开发服务设置 SCRCPY_STREAM_MODE=raw、SG_RTC_TARGET 为设备完整地址。SG_RTC_BRIDGE 和 SG_RTC_AGENT 分别指向网关和设备二进制。只有目标精确匹配且程序存在才启用。排查启动可看 `RTC_UPSTREAM_FALLBACK stage=…` 和 `MIRROR_TIMING`（阶段与耗时，不记录 SDP）。`agent_push`/`agent_permissions` 指向 ADB 安装；`upstream_ice` 指向设备到网关的 UDP 候选与路由；`video_handshake` 表示 ICE 成功但没有接到 scrcpy 首个 socket。浏览器投屏记录中的 WebRTC 首帧时间和回退原因用于区分下行握手与解码。
+在隔离的开发服务设置 SCRCPY_STREAM_MODE=raw、SG_RTC_TARGET 为设备完整地址。SG_RTC_BRIDGE 和 SG_RTC_AGENT 分别指向网关和设备二进制。只有目标精确匹配且程序存在才启用。排查启动时查看投屏记录的 `rtc_fallback_reason`：`upstream_prepare` 表示上行准备失败，需检查助手程序和 ADB；`upstream_ice` 或 `upstream_ice_timeout` 需检查设备到网关的 UDP 候选与路由；`upstream_video` 需检查设备侧视频连接。浏览器投屏记录中的 WebRTC 首帧时间和回退原因用于区分下行握手与解码。
 
 Rockchip 可按需将 SCRCPY_RK_SHORT_GOP_TARGET 设为同一目标。需探测到 OMX.rk.video_encoder.avc、30 FPS、关键帧间隔 1 秒、raw 模式才请求短关键帧。更频繁的关键帧可能增加带宽或降低相同码率下的细节。启用此项且使用设备端 RTC 时，30 fps 档对采集端使用 31 fps 截止值，给源时间戳波动留出余量。名义编码帧率保持 30，实际输出可能略超 30。严格要求 30 fps 时请不要启用该可选项。
 
@@ -112,7 +113,7 @@ Rockchip 可按需将 SCRCPY_RK_SHORT_GOP_TARGET 设为同一目标。需探测�
 
 自动网络档在启动时就套用单人可用上行预算。升档前检查最近两个测量窗口的输出是否低于有效预算的 85%，首个窗口用量低于一半时可提前恢复。只记录字节计数，不缓存视频。预算是目标，设备硬编码器可能超出请求值。
 
-未配置 ICE 服务器时，设备上行允许通过已验证的对端反射地址立即提名。若直连握手超时，释放原连接并复用已经上传的设备助手重新协商一次。两次 ICE 等待分别为 1.5 秒和 2.5 秒，进程启动及信令处理另计。配置 ICE 服务器时保留原来的单次协商策略。需要重新构建网关和设备端两个程序。
+未配置 ICE 服务器时，设备上行允许通过已验证的对端反射地址立即提名。设备到网关的 ICE 协商超时后，Go 主服务会回退到 ADB 和 WebSocket。更新 WebRTC 助手时，需同步构建网关和设备端程序。
 
 可选 compose.rtc.yaml 配合 compose.build.yaml 使用，按只读方式挂载 build/rtc，不更改网络和端口。需保证容器用户能执行网关程序、读取设备程序。默认 Docker 网络的 ICE 地址可能无法从设备或观看端到达，需在部署网络另行验收。SG_RTC_IPS 和 SG_RTC_INTERFACES 用逗号分隔，筛选网关本地候选，SG_RTC_ICE_JSON 是网关 Pion 使用的 ICE 服务器数组。浏览器当前只收集本地候选。不要将 ADB 端口发布到公网。中途上行断开由原会话重连流程处理。
 
@@ -124,7 +125,7 @@ SG_RTC_TRACE_GAPS=1 可临时记录本地完整帧间隔至少 90 ms、写入至
 
 运行 `cd rtc && go test -mod=readonly -v -run 'TestAdjacentReorder|TestLeadingReorderCannotSplicePictures|TestMissingFragmentStillWaitsForFreshIDR|TestReorderWindowFailClosed|TestMultipleReorderedFragments'`。回归输入固定为 90 帧，每 30 帧一个 IDR，每组颠倒一个 P 帧的相邻 RTP 分片；还单独覆盖有序输入、确实丢包以及过期乱序。只处理上行同一帧内的有限乱序，不会修复编码器空档、跨帧乱序或浏览器下行丢包。
 
-实机对照：用独立测试服务，先用原版，再同步替换对应版本的设备助手、网关、Python 和浏览器代码。在同一设备、同一画质/网络和相同观看人数下重复播放同一段持续运动画面；不要用静止桌面的低帧率判卡顿。确认浏览器实际显示 WebRTC，记录卡住的次数和持续时间。临时打开 `SG_RTC_TRACE_GAPS=1`，按匹配的 RTP 时间戳对照 source 和 hub 的 gap/holes：若空档在 source 已经出现，应另查采集或编码；若只有浏览器卡，检查下行和解码。完成后关闭诊断。不要对公网开放 ADB。
+实机对照：用独立测试服务，先用原版，再同步替换对应版本的设备助手、网关、Go 主服务和浏览器代码。在同一设备、同一画质/网络和相同观看人数下重复播放同一段持续运动画面；不要用静止桌面的低帧率判卡顿。确认浏览器实际显示 WebRTC，记录卡住的次数和持续时间。临时打开 `SG_RTC_TRACE_GAPS=1`，按匹配的 RTP 时间戳对照 source 和 hub 的 gap/holes：若空档在 source 已经出现，应另查采集或编码；若只有浏览器卡，检查下行和解码。完成后关闭诊断。不要对公网开放 ADB。
 
 
 网关有序 24 KiB P 帧分片组装的本地分配基准：`cd rtc && go test -run '^$' -bench BenchmarkGatewayOrderedDelta24KiB -benchmem -cpu=1`。该指标只覆盖组装，不是整机 FPS 或端到端延迟。

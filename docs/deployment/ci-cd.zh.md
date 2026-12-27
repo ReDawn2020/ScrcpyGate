@@ -7,12 +7,17 @@
 
 | 触发事件 | 检查与镜像测试 | 发布标签 |
 | --- | --- | --- |
-| 向 `main` / `dev` 提交 PR | amd64、arm64 都验证 | 不发布 |
+| 向 `main` / `dev` / `dev-WebRTC` 提交 PR | amd64、arm64 都验证 | 不发布 |
 | 推送 `main` | 全部执行 | `edge`、`sha-<完整提交号>` |
 | 推送 `dev` | 全部执行 | `dev`、`sha-<完整提交号>` |
+| 推送 `dev-WebRTC` | 全部执行 | `dev-WebRTC`、`sha-<完整提交号>` |
 | 推送 `v1.2.3` 标签 | 全部执行 | `v1.2.3`、`latest`、`sha-<完整提交号>` |
 | 推送 `v1.2.3-rc.1` 标签 | 全部执行 | 预发布版本、`sha-<完整提交号>` |
 | Actions 页面手动运行 | 全部执行 | 按所选分支或版本标签应用上述规则 |
+
+推送 `ReDawnGate` **不会发布镜像**。独立的 [Go 网关检查](../../.github/workflows/Go-preview.yml)
+会验证涉及相关文件的推送，不发布镜像。在此分支手动运行 `Builds` 也只验证。
+除非确认某个已发布版本包含所需提交，否则请[从源码构建](guide.zh.md#快速开始)。
 
 手动运行时有 **Deploy** 复选框，默认关闭。勾选后，只有镜像发布成功才继续部署。
 自动部署需主动设置仓库变量 `SCRCPYGATE_DEPLOY_BRANCH` 为 `main` 或 `dev`；
@@ -27,12 +32,14 @@
 
 ## 发布门槛
 
-1. 检查跟踪文件边界、Python/JSON/JavaScript 语法、Ruff、Shell 语法、
-   两种 Compose 配置、Python 依赖漏洞、Actions 语法和 Git 历史中的凭据。
-2. 使用原生 amd64 与 arm64 runner 构建；各自验证 bridge 与宿主网络启动、
+1. 运行 `server` 和 `rtc` 的 Go 测试，再用 Go 可执行文件验证首次建号和 ReDawn 接入。
+   检查跟踪文件边界、Python/JSON/JavaScript 语法、Ruff、Shell 语法、
+   Compose 配置、Actions 语法和 Git 历史中的凭据。
+2. 使用原生 amd64 与 arm64 runner 构建默认的 Go 镜像；各自验证 bridge 与宿主网络启动、
    `/healthz`、`/login`、容器健康状态、非 root 运行和系统 ADB 版本命令。
 3. Trivy 阻止包含已有修复版本的 CRITICAL 系统包漏洞的镜像通过。
-   Python 依赖漏洞由独立的 `pip-audit` 检查负责。
+   独立的 `pip-audit` 检查 Python OnePush 投递进程的运行依赖
+   `workers/onepush/requirements.txt`。
 4. 保存已验证镜像和 SPDX SBOM，通过校验和传递给发布任务，临时构建产物保留一天。
 5. 发布任务直接载入这些镜像，不重新构建；生成多架构索引及 provenance/SBOM
    证明后，再更新正式镜像标签。
@@ -141,18 +148,26 @@ git push origin v1.0.0
 当前镜像和本地构建读取内置 `VERSION`；旧镜像可能仍只有非版本号标记。
 请同时核对产品版本与实际镜像引用。
 
-在当前部署目录执行：
+本地源码部署请先备份数据和配置，更新源码后执行
+`sudo sh ./deploy.sh --build-from-source` 重新构建 Go 镜像。
+如需改用或更新**已发布的镜像**，请确认发布版本包含所需提交，将 `verified_image`
+设为发布成功的工作流摘要中的完整镜像引用，核对仓库和 digest 后，在当前部署目录执行：
 
 ```sh
-sudo sh ./deploy.sh --update --image ghcr.io/ange-katrina/scrcpygate:edge
+sudo sh ./deploy.sh --update --image "$verified_image"
 ```
 
-稳定部署使用已验证的版本或 digest。不传 `--image` 时先取 `SCRCPYGATE_UPDATE_IMAGE`，
-再取 `latest`；只有发布正式版后才存在 `latest`。重复更新浮动标签会先拉取，再比较实际
-镜像 ID。此命令要求当前目录拥有正在运行的服务，以及 Docker Compose plugin；host
-网络安装请按其独立手动部署步骤更新。
+稳定部署使用已验证的版本或 digest。不传 `--image` 时，`--update` 优先取
+`SCRCPYGATE_UPDATE_IMAGE`，其次使用配置或运行中容器已有的远程镜像标签，不默认拉取
+`latest`。本地构建或固定 digest 的部署如果没有保存更新目标，需用 `--image` 显式指定
+要切换的已发布镜像。重复更新浮动标签会先拉取，再比较实际镜像 ID。此命令要求当前目录
+拥有正在运行的服务，并已安装 Docker Compose 插件。宿主网络的操作见下文。
 
-脚本先为原容器的实际镜像创建本地回滚标签，再拉取目标。修改配置前取得 SQLite 在线
+`./deploy.sh --menu` 在宿主机使用 Python 3 查询公开标签。默认查询 `redawn2020/scrcpygate`，
+已有更新目标若明确指向上游 `ange-katrina/scrcpygate`，则沿用该仓库。切换镜像源时保留
+已识别的仓库及标签或 digest；无法识别时清空默认选项，不猜测通道。上游镜像不等于本分支。
+
+脚本先拉取目标，如需重建容器，再为原容器的实际镜像创建本地回滚标签。修改配置前取得 SQLite 在线
 快照及配套 ALAS 密钥，并在归档旁保留权限受限的 `.env` 副本。无法取得一致快照就停止
 更新。显式使用 `--skip-update-backup` 只跳过数据快照，仍保留配置副本与回滚镜像。
 
