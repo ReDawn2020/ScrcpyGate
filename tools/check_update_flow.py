@@ -133,12 +133,30 @@ class UpdateFlow(unittest.TestCase):
         self.assertEqual(self.install_actions("--skip-build"), [
             "docker image inspect scrcpygate:local", "run compose.yaml scrcpygate:local",
         ])
-        image = "ghcr.io/ange-katrina/scrcpygate:pinned"
-        for key in ("SCRCPYGATE_IMAGE", "SCRCPYGATE_UPDATE_IMAGE"):
-            with self.subTest(key=key):
-                self.assertEqual(self.install_actions(settings=f"{key}={image}\n"), [
-                    f"pull {image}", f"run compose.yaml {image}",
-                ])
+        for owner in ("redawn2020", "ange-katrina"):
+            image = f"ghcr.io/{owner}/scrcpygate:pinned"
+            for key in ("SCRCPYGATE_IMAGE", "SCRCPYGATE_UPDATE_IMAGE"):
+                with self.subTest(key=key, owner=owner):
+                    self.assertEqual(self.install_actions(settings=f"{key}={image}\n"), [
+                        f"pull {image}", f"run compose.yaml {image}",
+                    ])
+        self.assertEqual(self.install_actions(settings="SCRCPYGATE_IMAGE=ghcr.io/unrelated/scrcpygate:tag\n", code=1), [])
+
+    def test_switch_registry_preserves_repository_and_tag(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        env = self.harness(root, r'''
+published_update_images() { printf '%s/%s:edge\n' "$1" "$2"; }
+prompt_confirm_no() { return 0; }
+select_update_image || exit 1
+echo "selected=$UPDATE_IMAGE"
+''')
+        for owner in ("redawn2020", "ange-katrina"):
+            with self.subTest(owner=owner):
+                target = f"{owner}/scrcpygate:v1.2.3"
+                (root / ".env").write_bytes(f"SCRCPYGATE_UPDATE_IMAGE=ghcr.io/{target}\n".encode())
+                result = subprocess.run([SH, "run.sh"], cwd=root, env=env, input="s\n2\n1\n",
+                                        capture_output=True, check=True, timeout=15, encoding="utf8")
+                self.assertIn(f"selected=ghcr.nju.edu.cn/{target}", result.stdout)
 
     def test_menu_layouts_keep_original_shortcuts(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -1776,10 +1776,11 @@ image_reference_is_digest() {
   esac
 }
 
-image_reference_is_registry() {
+image_repository() {
+  # Keep an explicitly selected upstream channel, never substitute it for a fork build.
   case "$1" in
-    ghcr.io/ange-katrina/scrcpygate:*|ghcr.io/ange-katrina/scrcpygate@sha256:*) return 0 ;;
-    */ange-katrina/scrcpygate:*|*/ange-katrina/scrcpygate@sha256:*) return 0 ;;
+    */redawn2020/scrcpygate:*|*/redawn2020/scrcpygate@sha256:*) printf '%s\n' redawn2020/scrcpygate ;;
+    */ange-katrina/scrcpygate:*|*/ange-katrina/scrcpygate@sha256:*) printf '%s\n' ange-katrina/scrcpygate ;;
     *) return 1 ;;
   esac
 }
@@ -1787,9 +1788,7 @@ image_reference_is_registry() {
 image_reference_is_known() {
   case "$1" in
     scrcpygate:*) return 0 ;;
-    ghcr.io/ange-katrina/scrcpygate:*|ghcr.io/ange-katrina/scrcpygate@sha256:*) return 0 ;;
-    */ange-katrina/scrcpygate:*|*/ange-katrina/scrcpygate@sha256:*) return 0 ;;
-    *) return 1 ;;
+    *) image_repository "$1" >/dev/null ;;
   esac
 }
 
@@ -1857,7 +1856,7 @@ prepare_application_image() {
     die "当前运行镜像只有 digest，未配置 SCRCPYGATE_UPDATE_IMAGE；拒绝猜测更新通道"
   fi
   application_source=$(application_image_source) || die "未获取到有效的应用镜像来源"
-  image_reference_is_registry "$application_source" \
+  image_repository "$application_source" >/dev/null \
     || die "预构建安装要求 GHCR ScrcpyGate 镜像引用: $(safe_display "$application_source")"
   panel_line "应用镜像来源" "$application_source"
   log "正在拉取预构建 ScrcpyGate 镜像；不会执行源码构建"
@@ -3258,7 +3257,7 @@ default_update_image() {
 # successfully published image. Never load Docker credentials for discovery.
 published_update_images() {
   image_python=$(python_command 2>/dev/null) || return 1
-  "$image_python" - "${1:-ghcr.io}" <<'PY'
+  "$image_python" - "$1" "$2" <<'PY'
 import json
 import re
 import sys
@@ -3274,8 +3273,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 opener = urllib.request.build_opener(NoRedirect)
 deadline = time.monotonic() + 20
-repository = "ange-katrina/scrcpygate"
-registry = sys.argv[1] if len(sys.argv) > 1 else "ghcr.io"
+registry, repository = sys.argv[1:]
 
 
 def read_json(url, token=None):
@@ -3386,33 +3384,38 @@ select_update_registry() {
 
 select_update_image() {
   UPDATE_IMAGE=""
-  menu_default_image=$(default_update_image) || return 1
+  menu_default_image=$(default_update_image 2>/dev/null) || menu_default_image=""
   menu_registry=ghcr.io
-  case "$menu_default_image" in
-    */ange-katrina/scrcpygate:*|*/ange-katrina/scrcpygate@sha256:*)
-      menu_registry=${menu_default_image%/ange-katrina/scrcpygate*} ;;
-  esac
+  if menu_repository=$(image_repository "$menu_default_image"); then
+    menu_registry=${menu_default_image%/"$menu_repository"*}
+  else
+    menu_repository=redawn2020/scrcpygate
+  fi
   valid_update_registry "$menu_registry" || menu_registry=ghcr.io
   menu_reload_images=true
   while :; do
     if [ "$menu_reload_images" = true ]; then
       panel_top "选择更新镜像"
-      panel_line "镜像源" "$menu_registry"
-      panel_line "默认目标" "$menu_default_image"
+      panel_line "镜像源" "$menu_registry/$menu_repository"
+      panel_line "默认目标" "${menu_default_image:-未指定，请显式选择已确认兼容的版本}"
       log "正在查询此镜像源已发布版本…"
-      if menu_published_images=$(published_update_images "$menu_registry") && [ -n "$menu_published_images" ]; then
+      if menu_published_images=$(published_update_images "$menu_registry" "$menu_repository") && [ -n "$menu_published_images" ]; then
         menu_unverified_images=false
       else
         warn_msg "无法列出版本（网络、权限、Python 或镜像源不支持列表）；可输入 s 切换镜像源"
         warn_msg "下列为常用通道，尚未验证是否存在；不会自动改用其他源或版本"
         menu_unverified_images=true
-        menu_published_images=$(printf '%s\n' "$menu_registry/ange-katrina/scrcpygate:dev" \
-          "$menu_registry/ange-katrina/scrcpygate:edge")
+        menu_published_images=$(printf '%s\n' "$menu_registry/$menu_repository:dev" \
+          "$menu_registry/$menu_repository:edge")
       fi
       menu_reload_images=false
     fi
     menu_group "更新目标"
-    menu_item 1 "使用默认目标（配置优先，可用性以拉取结果为准）" "$C_CYAN"
+    if [ -n "$menu_default_image" ]; then
+      menu_item 1 "使用默认目标（配置优先，可用性以拉取结果为准）" "$C_CYAN"
+    else
+      menu_item 1 "无默认目标，返回主菜单" "$C_GRAY"
+    fi
     menu_image_index=2
     while IFS= read -r menu_image_ref; do
       [ -n "$menu_image_ref" ] || continue
@@ -3441,21 +3444,21 @@ EOF
     menu_image_choice=$(printf '%s' "$menu_image_choice" | tr -d '\r')
     case "$menu_image_choice" in
       0|q|Q) return 1 ;;
-      ''|1) UPDATE_IMAGE=$menu_default_image ;;
+      ''|1) [ -n "$menu_default_image" ] || return 1; UPDATE_IMAGE=$menu_default_image ;;
       s|S)
         if select_update_registry; then
           menu_registry=$menu_registry_selected
-          case "$menu_default_image" in
-            */ange-katrina/scrcpygate:*|*/ange-katrina/scrcpygate@sha256:*)
-              menu_default_image="$menu_registry/ange-katrina/${menu_default_image##*/}" ;;
-            *) menu_default_image="$menu_registry/ange-katrina/scrcpygate:dev" ;;
-          esac
+          if image_repository "$menu_default_image" >/dev/null; then
+            menu_default_image="$menu_registry/${menu_repository%/*}/${menu_default_image##*/}"
+          else
+            menu_default_image=""
+          fi
           menu_reload_images=true
         fi
         continue
         ;;
       m|M)
-        log "示例：ghcr.io/ange-katrina/scrcpygate:dev；也可使用完整 @sha256:digest 引用"
+        log "示例：ghcr.io/$menu_repository:<已验证标签>；也可使用完整 @sha256:digest 引用"
         printf '%s>%s 完整镜像引用（留空取消）: ' "$C_YELLOW" "$C_RESET"
         IFS= read -r UPDATE_IMAGE || return 1
         UPDATE_IMAGE=$(printf '%s' "$UPDATE_IMAGE" | tr -d '\r')
