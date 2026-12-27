@@ -68,7 +68,7 @@ Gate 只连接填写的地址，不再尝试其他协议或端口。未写端口
 
 - **已采用**：角色可分别隐藏导航键，旧二级导航只迁移一次（`188e074` → `deadd8a`）。重复释放已断开的观看会话、配置字段精确匹配已分别在 `d33b36d`、`75f1093` 适配。保留本分支 Go 网关、ADB 身份、独立 OnePush、原生授权和多窗口控制。
 - **不合入**：不内置、下载或托管 ALAS，不预置模拟器、固定绑定或覆盖部署镜像；不恢复 Gyre 和旧后端，不用上游的面板、任务规则和自动重启逻辑替换 ReDawnUI 权限及只读巡检。保留自主建号、投屏传输选择、显式媒体地址和 100 Mbps 画质上限。
-- **另行评估**：概览精简按独立 WebUI 的实例目录和设备授权适配；不直接替换整套页面加载器或扩展通知渠道。
+- **合并后单独适配**：`700e556` 将 ALAS 管理概览的三个浏览器请求合为一个，按账号返回已授权的设备 ID，不再下载整张设备权限表。`6826605` 为手动检查增加运行时和本机启动器状态。未替换整套页面加载器或扩展通知渠道。
 
 下次同步先更新上游引用，用 `git log --oneline HEAD..origin/master` 和 `git diff --stat HEAD...origin/master` 检查新增提交与依赖。即使新补丁能自动应用，也要对照上述边界逐项复核，特别是部署默认值、登录与授权、投屏和实例启停。仅在完成移植、验证并确认上游提交号后记录新基线，不直接把上游工作树覆盖到本分支。
 
@@ -110,7 +110,9 @@ Gate 只连接填写的地址，不再尝试其他协议或端口。未写端口
 
 ## 开发维护
 
-对照版本：Gate 基线 `alasgate`（`c789a53`），ALAS `ReDawnUI`（`a3bc40254`），启动器 `Alas-Launcher`（`7124838`）。本分支不改后两者。协议变化时先核对 ALAS 的 `module/api/router.py`、`protocol.py` 和 `socket.py`。
+本轮联测版本：Gate `ReDawnGate`（`979da9c`）、ALAS `ReDawnUI`（`890652840`）、启动器 `Alas-Launcher`（`6449c66`）。本分支不改后两者。协议变化时先核对 ALAS 的 `module/api/router.py`、`protocol.py` 和 `socket.py`。
+
+联测在回环地址运行真实 Go 网关、ALAS WebUI 后端和启动器的 Python 桥接服务，关闭任务运行时，使用临时配置和模拟的启动器 v2 客户端。已验证 v1 登录、实例目录、面板配置读取，以及启动器断开后 WebUI 仍显示在线。该测试不覆盖桌面客户端、真实设备或任务执行。
 
 - **上游连接**：[Go 客户端](../../server/internal/alas/redawn.go) 先识别健康端点，再建立 v1 WebSocket；需要认证时由服务端调用 `auth.login`。目录与状态共用短期 `instances.list` 快照，直接使用 `currentTask`。写入后使快照失效。
 - **管理接口**：[Go 路由](../../server/internal/api/alas.go) 验证连接时显式提交 `mode=redawn`、WebUI 地址及所需的 `webui_password`，不要传旧版令牌字段。`POST /api/admin/alas/instances` 接收 `{name, source?}`，只允许管理员显式新建或复制。原生 `PUT /api/admin/alas/config` 仅接受同名配置和读取时的 `revision`，目标须停止或异常；检查返回体 `ok`，版本冲突时 `status_code` 为 `409`。
@@ -119,8 +121,8 @@ Gate 只连接填写的地址，不再尝试其他协议或端口。未写端口
 - **验证**：以下检查使用隔离环境和模拟上游，不要求运行实际 ALAS。Python 脚本是测试客户端，`--go` 后填写本地构建的 Gate 可执行文件路径。
 
 ```sh
-node --test tools/check_redawn_embed.js
+node --test tools/check_redawn_embed.js tools/check_alas_overview.js
 python tools/check_initial_setup.py --go /path/to/scrcpygate
-go -C server test -mod=readonly ./cmd/scrcpygate ./internal/alas ./internal/api -run 'Redawn|InitialAdminPreset'
+go -C server test -mod=readonly ./cmd/scrcpygate ./internal/alas ./internal/api -run 'Redawn|Native|Network|AlasEditorOverview|InitialAdminPreset'
 python tools/check_redawn_integration.py --go /path/to/scrcpygate
 ```
