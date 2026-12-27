@@ -7,20 +7,22 @@
 准备一台安装了 Git、Docker Engine 和 **Docker Compose 插件 2.24.0 或更高版本**的 Linux 主机。主机需要能访问镜像仓库，并能连接 Android 设备或 ADB 服务。
 
 > [!NOTE]
-> 本文对应 `dev` 分支。安装脚本默认拉取已发布的 `ghcr.io/ange-katrina/scrcpygate:dev` 镜像。该标签指向的镜像可能与刚克隆的源码版本不同。如需运行当前源码，请将下方的 `./deploy.sh --install` 换成 `./deploy.sh --build-from-source`。
+> 网页创建管理员和 ReDawn 原生管理需要从 `ReDawnGate` 源码构建。`./deploy.sh --install` 默认拉取已发布的 `ghcr.io/ange-katrina/scrcpygate:dev` 镜像。旧版镜像的首次登录方式见 [Docker Compose](#docker-compose)。
 
 ```sh
-git clone --branch dev --single-branch https://github.com/Ange-Katrina/ScrcpyGate.git
+git clone --branch ReDawnGate --single-branch https://github.com/ReDawn2020/ScrcpyGate.git
 cd ScrcpyGate
 docker compose version
-./deploy.sh --install
+./deploy.sh --build-from-source
 ```
 
-脚本会准备数据目录、初始化管理员账号、启动服务，并等待 `/healthz` 健康检查通过。
+脚本会准备数据目录、启动服务并等待 `/healthz` 健康检查通过。新部署使用空库且未设置 `INITIAL_ADMIN_PASSWORD` 或 `INITIAL_ADMIN_PASSWORD_FILE` 时，脚本不预建账号，由你在登录页创建管理员。
 
-1. 首次安装时，保存终端显示的管理员初始密码。
-2. 在部署主机上打开 [http://127.0.0.1:5000](http://127.0.0.1:5000)。
-3. 使用 `admin` 登录，修改初始密码，然后[连接第一台设备](#连接设备)。
+1. 在部署主机打开[登录页](http://127.0.0.1:5000/login)，自设管理员用户名，输入并确认密码（默认至少 12 个字符）。
+2. 本机通过回环地址直连服务无需设置码。使用 Docker 桥接、远程访问或代理时，如页面提示，请在服务器执行 `sudo cat ./data/admin_setup_code.txt`（默认路径，权限 `0600`），填入一次性设置码。它不是登录密码，请勿外传；创建成功后服务会删除该文件。
+3. 提交后自动登录，然后[连接第一台设备](#连接设备)。
+
+已有账号或迁移后的账号照常登录。新部署若显式配置了初始密码，请用 `admin` 和该密码登录。启动服务不会重置已有账号。
 
 **部署在远程服务器上？** 默认桥接模式只监听服务器本机地址。在自己的电脑上运行以下命令，将 `user@server` 换成实际的 SSH 用户名和服务器地址。保持连接，再用本机浏览器打开上面的网址。
 
@@ -129,15 +131,16 @@ ssh -N -L 5000:127.0.0.1:5000 user@server
 
 ### Docker Compose
 
-手动管理桥接模式时，先为容器用户创建可写的数据目录，再启动镜像并读取初始密码。
+手动管理桥接模式时，先准备数据目录，再从 `ReDawnGate` 源码构建：
 
 ```sh
 sudo install -d -m 700 -o 100 -g 101 ./data
-docker compose up -d --pull always --wait
-sudo cat ./data/initial_admin_password.txt
+docker compose -f compose.build.yaml up -d --build --wait
 ```
 
-首次创建数据库时，默认配置会将自动生成的密码写入上述私有文件。修改或重置密码后，系统会删除该文件。文件保留满 24 小时后，系统也会在下次启动或定期维护时清理它。已有管理员的密码保持不变。
+按[快速开始](#快速开始)在网页创建管理员。后续管理该构建时继续指定 `-f compose.build.yaml`。
+
+**仅限旧版 `dev` 镜像**：`docker compose up -d --pull always --wait` 默认拉取已发布的镜像。空库首次登录时，使用旧安装器显示的初始密码，或执行 `sudo cat ./data/initial_admin_password.txt` 读取密码，以 `admin` 登录并改密。该旧文件会在改密、重置或满 24 小时后的清理中删除。
 
 直接使用 Compose 可以省略 `.env`。自定义参数见[配置说明](configuration.zh.md)。不使用 Compose 时，请参考 [Docker 独立部署指南](docker-run.zh.md)。
 
@@ -150,15 +153,17 @@ sudo cat ./data/initial_admin_password.txt
 在 Linux 上，[compose.host.yaml](../../compose.host.yaml) 可以让容器复用宿主机的 ADB 服务。先在宿主机执行 `adb devices`，确认设备状态为 `device`。按上节第一条命令准备数据目录，**启动前**在 `.env` 中设置以下参数。
 
 ```dotenv
+SCRCPYGATE_IMAGE=scrcpygate:redawngate
 WEB_SCRCPY_BIND=127.0.0.1
 WEB_SCRCPY_PORT=5000
 ADB_SERVER_SOCKET=tcp:127.0.0.1:5037
 ```
 
-然后启动服务。
+然后构建并启动本分支的镜像。
 
 ```sh
-docker compose -f compose.host.yaml up -d --pull always --wait
+docker build -t scrcpygate:redawngate .
+docker compose -f compose.host.yaml up -d --pull never --wait
 ```
 
 > [!WARNING]
@@ -199,7 +204,7 @@ docker compose -f compose.host.yaml up -d --pull always --wait
 | 查看状态或最近 100 行日志 | `./deploy.sh --status` · `./deploy.sh --logs 100` |
 | 启动、停止或重启 | `./deploy.sh --start` · `./deploy.sh --stop` · `./deploy.sh --restart` |
 | 创建或列出备份 | `./deploy.sh --backup` · `./deploy.sh --list-backups` |
-| 重置管理员密码 | `./deploy.sh --reset-admin` |
+| 重置 `admin` 或唯一管理员的密码 | `./deploy.sh --reset-admin` |
 | 卸载服务并保留数据 | `./deploy.sh --uninstall` |
 
 ### 备份与恢复

@@ -9,24 +9,25 @@ The host needs access to the container registry and a network path to your Andro
 device or ADB server.
 
 > [!NOTE]
-> This guide tracks the `dev` branch. The installer pulls the published
-> `ghcr.io/ange-katrina/scrcpygate:dev` image by default. The tag can move independently
-> of your checkout. To run the exact source you cloned, use `./deploy.sh --build-from-source`
-> in place of `./deploy.sh --install`.
+> Build `ReDawnGate` from source for web-based administrator setup and native ReDawn management.
+> `./deploy.sh --install` defaults to the published `ghcr.io/ange-katrina/scrcpygate:dev` image.
+> See [Docker Compose](#docker-compose) for first login on older images.
 
 ```sh
-git clone --branch dev --single-branch https://github.com/Ange-Katrina/ScrcpyGate.git
+git clone --branch ReDawnGate --single-branch https://github.com/ReDawn2020/ScrcpyGate.git
 cd ScrcpyGate
 docker compose version
-./deploy.sh --install
+./deploy.sh --build-from-source
 ```
 
-The installer prepares the data directory, initializes the administrator account,
-starts the service and waits for `/healthz`.
+The installer prepares the data directory, starts the service and waits for `/healthz`.
+On a fresh database with neither `INITIAL_ADMIN_PASSWORD` nor `INITIAL_ADMIN_PASSWORD_FILE` set, it leaves administrator creation to the login page.
 
-1. Save the generated password shown in the terminal on first install.
-2. Open [http://127.0.0.1:5000](http://127.0.0.1:5000) on the Docker host.
-3. Sign in as `admin`, change the initial password and [add your first device](#connect-a-device).
+1. Open the [login page](http://127.0.0.1:5000/login) on the host. Choose an administrator username and enter the password twice (at least 12 characters by default).
+2. Direct loopback access needs no code. With Docker bridge networking, remote access or a proxy, enter the one-time setup code if prompted. Read it on the server with `sudo cat ./data/admin_setup_code.txt` (default path, mode `0600`). It is not a password. Never share it; the service deletes the file after setup.
+3. Submit the form to sign in automatically, then [add your first device](#connect-a-device).
+
+For existing or migrated accounts, sign in as before. If you supplied an initial password on a new installation, sign in as `admin` with it. Startup never resets existing accounts.
 
 **Installing on a remote server?** The default bridge deployment listens on the
 server's loopback interface. Run this on your computer, replacing `user@server`
@@ -148,19 +149,16 @@ checkout and the default `./data` directory.
 
 ### Docker Compose
 
-For a manually managed bridge deployment, prepare a writable data directory for
-the container user and start the published image.
+For a manually managed bridge deployment, prepare the data directory and build `ReDawnGate`:
 
 ```sh
 sudo install -d -m 700 -o 100 -g 101 ./data
-docker compose up -d --pull always --wait
-sudo cat ./data/initial_admin_password.txt
+docker compose -f compose.build.yaml up -d --build --wait
 ```
 
-On a fresh database, the default configuration saves the generated password in
-this private file. Changing or resetting the password removes the file. Startup
-or periodic maintenance also removes it after 24 hours. An existing administrator
-keeps their password.
+Follow [Quick start](#quick-start) to create your administrator. Keep using `-f compose.build.yaml` for this build.
+
+**Older `dev` images only:** `docker compose up -d --pull always --wait` uses the published image by default. On a fresh database, sign in as `admin` with the initial password printed by the old installer or read it with `sudo cat ./data/initial_admin_password.txt` and change it. The old file is removed on password change/reset or during cleanup after 24 hours.
 
 Compose accepts a missing `.env` file. See the [configuration guide](configuration.md)
 for overrides or the [standalone Docker guide](docker-run.md) for
@@ -178,13 +176,15 @@ phone as `device`. Prepare the data directory as above and set these values in `
 **before starting the service**.
 
 ```dotenv
+SCRCPYGATE_IMAGE=scrcpygate:redawngate
 WEB_SCRCPY_BIND=127.0.0.1
 WEB_SCRCPY_PORT=5000
 ADB_SERVER_SOCKET=tcp:127.0.0.1:5037
 ```
 
 ```sh
-docker compose -f compose.host.yaml up -d --pull always --wait
+docker build -t scrcpygate:redawngate .
+docker compose -f compose.host.yaml up -d --pull never --wait
 ```
 
 > [!WARNING]
@@ -247,7 +247,7 @@ installer-managed bridge deployment.
 | Inspect status or recent logs | `./deploy.sh --status` · `./deploy.sh --logs 100` |
 | Start, stop or restart | `./deploy.sh --start` · `./deploy.sh --stop` · `./deploy.sh --restart` |
 | Create or list backups | `./deploy.sh --backup` · `./deploy.sh --list-backups` |
-| Reset the administrator password | `./deploy.sh --reset-admin` |
+| Reset the password for `admin` or the sole administrator | `./deploy.sh --reset-admin` |
 | Remove the service and keep its data | `./deploy.sh --uninstall` |
 
 ### Backups and recovery

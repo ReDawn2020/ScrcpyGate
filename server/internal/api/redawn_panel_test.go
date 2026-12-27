@@ -12,10 +12,19 @@ import (
 )
 
 // Exercise both sides of the text protocol without a device or a live ReDawnUI.
-func TestRedawnPanelRPC(t *testing.T) {
+func redawnRPCFixture(t *testing.T, p *alas.Panel, global, personal map[string]bool) (panelBridge, func(string, string, bool), func(string) string) {
+	t.Helper()
 	s := &Server{root: filepath.Join("..", "..", "..")}
-	p := alas.NewPanel("alas", "tablet", "", false, true, false)
-	b, err := s.redawnBridge(p, runtimeSettings{token: "not-for-browser"})
+	var rules redawnTaskRules
+	if !p.Admin {
+		var err error
+		rules, err = s.loadRedawnRules("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rules.global.Rules, rules.personal.Rules = global, personal
+	}
+	b, err := s.redawnBridge(p, runtimeSettings{token: "not-for-browser"}, rules)
 	if err != nil || !strings.Contains(string(b.session), `"authRequired":false`) {
 		t.Fatal("missing safe session", err)
 	}
@@ -35,8 +44,22 @@ func TestRedawnPanelRPC(t *testing.T) {
 		}
 		return string(raw)
 	}
+	return b, request, response
+}
+
+func TestRedawnPanelRPC(t *testing.T) {
+	p := alas.NewPanel("alas", "tablet", "", false, true, false)
+	b, request, response := redawnRPCFixture(t, p, nil, nil)
 	request("scheduler.start", `{"instance":"alas"}`, false)
 	request("config.get", `{"instance":"other"}`, false)
+	request("config.export", `{"instance":"alas"}`, false)
+	request("instances.delete", `{"instance":"alas","revision":"r"}`, false)
+	request("instances.create", `{"name":"other"}`, false)
+	request("settings.patch", `{"values":{"Theme":"light"}}`, false)
+	request("startup.set", `{"instance":"alas","enabled":true}`, false)
+	if local, ok := b.request([]byte(`{"v":1,"type":"request","id":"x","method":"settings.get"}`)); !ok || !strings.Contains(string(local), `"groups":[]`) {
+		t.Fatal("ordinary settings must stay local", string(local))
+	}
 	request("schema.get", `{"language":"unknown"}`, false)
 	request("search.content", `{"query":"Daily","instance":"alas"}`, false)
 	request("preferences.patch", `{"values":false}`, false)
@@ -62,13 +85,13 @@ func TestRedawnPanelRPC(t *testing.T) {
 	request("schema.get", `{"language":"zh-CN"}`, true)
 	// Object order (not alphabetical order) determines the native section,
 	// group and input order. Include row objects as well as plain task names.
-	const schema = `{"menu":{"Alas":{"tasks":["Alas","General","Restart"]},"Main":{},"Daily":{}},"args":{"General":{"Z":{"z":1,"AccessToken":"private","a":null},"A":[{"name":"n","a":1},{"task":"Hook","note":"private"}]},"Alas":{"private":true},"Daily":{}},"translations":{"Menu":{"Alas":"group"},"Task":{"HookOp":"private"}}}`
-	const projected = `{"menu":{"Alas":{"tasks":["General","Restart"]},"Main":{},"Daily":{}},"args":{"General":{"Z":{"z":1,"a":null},"A":[{"name":"n","a":1}]},"Daily":{}},"translations":{"Menu":{"Alas":"group"},"Task":{}}}`
+	const schema = `{"menu":{"Alas":{"tasks":["Alas","General","Restart"]},"Cheat":{"tasks":["Hook"]},"Daily":{"tasks":["Daily","Future"]}},"args":{"General":{"Z":{"z":1,"AccessToken":"private","a":null},"A":[{"name":"n","a":1}]},"Alas":{"private":true},"Daily":{},"Future":{}},"translations":{"Menu":{"Alas":"group","Cheat":"private"},"Task":{"HookOp":"private","Future":"private"}}}`
+	const projected = `{"menu":{"Alas":{"tasks":["General","Restart"]},"Daily":{"tasks":["Daily"]}},"args":{"General":{"Z":{"z":1,"a":null},"A":[{"name":"n","a":1}]},"Daily":{}},"translations":{"Menu":{"Alas":"group"},"Task":{}}}`
 	if got := response(schema); !strings.Contains(got, `"result":`+projected) {
 		t.Fatal(got)
 	}
 	request("config.get", `{"instance":"alas"}`, true)
-	if got := response(`{"instance":"alas","values":{"hint":"connect [::1]:5555","not-for-browser-key":true,"nested":{"task":"Benchmark"}}}`); !strings.Contains(got, `"connect [device]"`) || !strings.Contains(got, `"task":null`) || strings.Contains(got, "not-for-browser") {
+	if got := response(`{"instance":"alas","values":{"General":{"Info":{"hint":"connect [::1]:5555","not-for-browser-key":true},"Scheduler":{"Command":"Benchmark"}}}}`); !strings.Contains(got, `"connect [device]"`) || !strings.Contains(got, `"Command":null`) || strings.Contains(got, "not-for-browser") {
 		t.Fatal(got)
 	}
 	request("instances.list", `{}`, true)
@@ -78,6 +101,8 @@ func TestRedawnPanelRPC(t *testing.T) {
 	p.Run = true
 	request("scheduler.start", `{"instance":"alas","extra":true}`, false)
 	request("tasks.run", `{"instance":"alas","task":"Benchmark"}`, false)
+	request("tasks.run", `{"instance":"alas","task":"Future"}`, false)
+	request("tasks.run", `{"instance":"alas","task":"daily"}`, false)
 	request("tasks.run", `{"instance":"alas","task":"Daily"}`, true)
 	raw, ok := b.response([]byte(`{"v":1,"type":"response","id":"x","ok":false,"error":{"message":"not-for-browser","details":{"config":"other"},"code":"CONFLICT"}}`))
 	if !ok || !strings.Contains(string(raw), "CONFLICT") || strings.Contains(string(raw), "not-for-browser") || strings.Contains(string(raw), "other") {
@@ -96,18 +121,176 @@ func TestRedawnPanelRPC(t *testing.T) {
 	if !ok || !strings.Contains(string(raw), `"revision":"4"`) || strings.Contains(string(raw), "metadata") {
 		t.Fatal(string(raw))
 	}
-	p.Admin = true
-	request("schema.get", `{}`, true)
-	if got := response(schema); !strings.Contains(got, `"result":`+schema) {
-		t.Fatal(got)
-	}
-	request("scheduler.stop", `{"instance":"other"}`, false)
-	for _, method := range []string{"auth.login", "startup.set", "instances.delete", "update.apply", "settings.remote"} {
-		request(method, `{"instance":"alas"}`, false)
-	}
 	if _, ok := b.request([]byte(`{"v":1,"type":"request","id":"x","method":"scheduler.start","params":{"instance":"other","instance":"alas"}}`)); ok {
 		t.Fatal("duplicate selector")
 	}
+}
+
+func TestRedawnPanelTaskVisibility(t *testing.T) {
+	p := alas.NewPanel("alas", "tablet", "", true, true, false)
+	global := map[string]bool{"Alas": true, "Daily": false, "FleetEquipment": false, "Main": false}
+	b, request, response := redawnRPCFixture(t, p, global, map[string]bool{"Main": true})
+	request("tasks.run", `{"instance":"alas","task":"Daily"}`, false)
+	request("tasks.run", `{"instance":"alas","task":"Main"}`, true)
+	if got := response(`{"instance":"alas","currentTask":"Future","tasks":[{"name":"Daily"},{"name":"Future"},{"name":"Main"}],"resources":[{"name":"Daily"}],"emulator":{"Serial":"private"}}`); !strings.Contains(got, `"currentTask":null`) || !strings.Contains(got, `"tasks":[{"name":"Main"}]`) || !strings.Contains(got, `"resources":[{"name":"Daily"}]`) || strings.Contains(got, "private") {
+		t.Fatal(got)
+	}
+	for _, change := range []string{
+		`{"path":"Daily.Scheduler.Enable","value":true}`,
+		`{"path":"Future.Scheduler.Enable","value":true}`,
+		`{"path":"Alas.Error.OnePushConfig","value":"private"}`,
+		`{"path":"Alas.Emulator.Serial","value":"private"}`,
+		`{"path":"Alas.EmulatorInfo.Path","value":"private"}`,
+		`{"path":"General.Scheduler.Command","value":"Main"}`,
+		`{"path":"General.TaskBalancer.TaskCall","value":"Daily"}`,
+		`{"path":"General.TaskBalancer.TaskCall","value":"Main","expected":"Future"}`,
+		`{"path":"General.PublicEmotion.Tasks","value":"Main, Future"}`,
+		`{"path":"FleetInfo.FleetRotation.State","value":{}}`,
+	} {
+		request("config.patch", `{"instance":"alas","revision":"r","changes":[`+change+`]}`, false)
+	}
+	request("config.patch", `{"instance":"alas","revision":"r","changes":[{"path":"FleetInfo.FleetEquipment.Codes","value":"ok"},{"path":"General.TaskBalancer.TaskCall","value":"Main"}]}`, true)
+	got := response(`{"instance":"alas","values":{"Alas":{"Emulator":{"Serial":"private"},"Error":{"OnePushConfig":"private","Notify":true}},"Daily":{"private":{}},"Future":{"private":{}},"FleetInfo":{"FleetEquipment":{"Codes":"safe"}},"General":{"TaskBalancer":{"TaskCall":"Future"},"PublicEmotion":{"Tasks":"Main, Daily"}}},"options":{"FleetInfo.FleetEquipment.Codes":["safe"],"Future.Scheduler.Enable":["private"],"General.TaskBalancer.TaskCall":["Future","Main","Daily"]}}`)
+	if strings.Contains(got, "private") || strings.Contains(got, "Future") || strings.Contains(got, "Daily") || !strings.Contains(got, `"Notify":true`) || !strings.Contains(got, `"Codes":"safe"`) || !strings.Contains(got, `"TaskCall":null`) || !strings.Contains(got, `"Tasks":null`) || !strings.Contains(got, `"General.TaskBalancer.TaskCall":["Main"]`) {
+		t.Fatal(got)
+	}
+	request("schema.get", `{}`, true)
+	got = response(`{"menu":{"Alas":{"tasks":["Alas","General"]}},"args":{"General":{"TaskBalancer":{"TaskCall":{"value":"Future","option":["Daily","Main"],"option_cn":["Future"]}},"PublicEmotion":{"Tasks":{"value":"Daily"}}},"FleetInfo":{"FleetEquipment":{"Codes":{}}},"Alas":{"Error":{"OnePushConfig":"private"}}},"translations":{"TaskBalancer":{"TaskCall":{"name":"choose","Daily":"private","Main":"ok"}},"PublicEmotion":{"Tasks":{"help":"private"}},"FleetEquipment":{"Codes":"keep"},"Future":{"label":"private"},"Gui":{"label":"ok"}}}`)
+	if strings.Contains(got, "private") || strings.Contains(got, "Future") || strings.Contains(got, "Daily") || !strings.Contains(got, `"Codes":"keep"`) || !strings.Contains(got, `"option":["Main"]`) || !strings.Contains(got, `"Gui"`) {
+		t.Fatal(got)
+	}
+	request("search.content", `{"query":"Main"}`, true)
+	got = response(`{"tasks":[{"task":"Future","key":"Future"},{"task":"Main","key":"Daily"}],"groups":[{"task":"Main","key":"Daily"},{"task":"Alas","key":"Emulator"}],"options":[{"task":"General","key":"General.PublicEmotion.Tasks","values":"private","help":"private"},{"task":"Main","key":"Future.Scheduler.Enable"},{"task":"Alas","key":"Alas.Error.OnePushConfig"},{"task":"FleetInfo","key":"FleetInfo.FleetEquipment.Codes"}]}`)
+	if !strings.Contains(got, `"tasks":[]`) || !strings.Contains(got, `"key":"Daily"`) || !strings.Contains(got, "FleetInfo.FleetEquipment.Codes") || strings.Contains(got, "Future") || strings.Contains(got, "private") || strings.Contains(got, "Emulator") || strings.Contains(got, "OnePushConfig") {
+		t.Fatal(got)
+	}
+	request("statistics.report", `{"instance":"alas","task":"Daily"}`, false)
+	request("statistics.resourceFlows", `{"instance":"alas","task":"Future"}`, false)
+	request("statistics.report", `{"instance":"alas","task":"Main"}`, true)
+	got = response(`{"instance":"alas","filters":{"tasks":["Main","Future"]},"tasks":["Daily","Main"],"records":[{"task":"Future"},{"task":"Main"}],"entries":[{"task":"Daily"}],"flows":[{"task":"Future"}],"series":[{"key":"FleetEquipment","points":[{"source":"Future"},{"source":"Main"}]}]}`)
+	if strings.Contains(got, "Daily") || strings.Contains(got, "Future") || strings.Count(got, `"Main"`) != 4 || !strings.Contains(got, "FleetEquipment") {
+		t.Fatal(got)
+	}
+	raw, ok := b.response([]byte(`{"v":1,"type":"event","seq":3,"topic":"logs","data":{"instance":"alas","entries":[{"text":"task: Main"},{"text":"DAILY private"},{"text":"任务调用: Future"},{"text":"Task to call: Future"},{"text":"Future.Scheduler.Enable"},{"text":"private","task":"Future"},{"text":"OnePushConfig private"}]}}`))
+	if !ok || !strings.Contains(string(raw), "task: Main") || strings.Contains(string(raw), "private") || strings.Contains(string(raw), "Future") {
+		t.Fatal(string(raw))
+	}
+}
+
+func TestRedawnPanelFeatureGates(t *testing.T) {
+	p := alas.NewPanel("alas", "tablet", "", true, true, false)
+	b, request, _ := redawnRPCFixture(t, p, nil, map[string]bool{"FleetInfo": false, "StorageStatistics": false})
+	for _, method := range []string{"dock.report", "dock.patch", "mind.catalog", "mind.recognize", "fleetTech.report", "fleetTech.patch", "fleetTraining.reset", "statistics.scan", "statistics.report", "statistics.resourceFlows"} {
+		request(method, `{"instance":"alas"}`, false)
+	}
+	request("events.subscribe", `{"instance":"alas","topics":["overview","statistics"]}`, false)
+	for _, topic := range []string{"statistics", "subscription.error"} {
+		raw, ok := b.response([]byte(`{"v":1,"type":"event","seq":5,"topic":"` + topic + `","data":{"instance":"alas","topic":"statistics"}}`))
+		if !ok || raw != nil {
+			t.Fatal("statistics push bypass", string(raw))
+		}
+	}
+	raw, ok := b.response([]byte(`{"v":1,"type":"event","seq":6,"topic":"overview","data":{"instance":"alas","tasks":[{"name":"Daily"},{"name":"Future"}],"resources":[{"name":"oil"},{"name":"private","category":"inventory"}]}}`))
+	if !ok || strings.Contains(string(raw), "private") || strings.Contains(string(raw), "Future") || !strings.Contains(string(raw), "oil") || !strings.Contains(string(raw), "Daily") {
+		t.Fatal(string(raw))
+	}
+	_, request, response := redawnRPCFixture(t, p, map[string]bool{"DockScan": false}, nil)
+	request("dock.report", `{"instance":"alas"}`, false)
+	request("mind.catalog", `{"instance":"alas"}`, true)
+	response(`{"ships":[]}`)
+}
+
+func TestRedawnPanelAdminRPC(t *testing.T) {
+	// An empty catalog must not prevent the first create/import. Neither the
+	// bootstrap selector nor ordinary binding flags restrict an admin tab.
+	p := alas.NewPanel("", "", "", false, false, true)
+	b, request, response := redawnRPCFixture(t, p, nil, nil)
+	request("instances.list", `{}`, true)
+	if got := response(`[{"name":"one","currentTask":"Future"},{"name":"two","serial":"127.0.0.1:5555"},{"name":"../bad"}]`); !strings.Contains(got, "Future") || !strings.Contains(got, "5555") || strings.Contains(got, "bad") {
+		t.Fatal(got)
+	}
+	request("instances.create", `{"name":"one","emulator":{"serial":"auto","package_name":"game","server_name":"CN"}}`, true)
+	response(`{"instance":"one","values":{}}`)
+	request("instances.create", `{"name":"two","source":"one"}`, true)
+	response(`{"instance":"two","values":{}}`)
+	request("instances.importable", `{}`, true)
+	if got := response(`[{"name":"copy","modified":123,"path":"private"},{"name":"../bad","modified":12}]`); !strings.Contains(got, "copy") || strings.Contains(got, "private") || strings.Contains(got, "bad") {
+		t.Fatal(got)
+	}
+	request("instances.importConfig", `{"name":"copy","content":"{\"Alas\":{\"Emulator\":{\"Serial\":\"auto\"}}}"}`, true)
+	response(`{"name":"copy"}`)
+	request("config.export", `{"instance":"copy"}`, true)
+	if got := response(`{"Alas":{"Emulator":{"Serial":"auto"},"Error":{"OnePushConfig":"configured"}},"Daily":{"State":{"Counter":9007199254740993}}}`); !strings.Contains(got, "configured") || !strings.Contains(got, "auto") || !strings.Contains(got, "9007199254740993") {
+		t.Fatal(got)
+	}
+	for _, value := range []string{`{"Alas":{"Error":{"Token":"private"}}}`, `{"Alas":{"Error":{"OnePushConfig":"not-for-browser"}}}`, `{"instance":"two","values":{}}`} {
+		request("config.export", `{"instance":"copy"}`, true)
+		raw, ok := b.response([]byte(`{"v":1,"type":"response","id":"x","ok":true,"result":` + value + `}`))
+		if !ok || !strings.Contains(string(raw), "FORBIDDEN") || strings.Contains(string(raw), "private") || strings.Contains(string(raw), "not-for-browser") {
+			t.Fatal("unsafe backup", string(raw))
+		}
+	}
+	request("config.patch", `{"instance":"two","changes":[{"path":"FleetInfo.FleetRotation.State","value":{}},{"path":"Alas.Error.OnePushConfig","value":"configured"},{"path":"Alas.Emulator.Serial","value":"auto"}]}`, true)
+	response(`{"instance":"two","values":{}}`)
+	request("schema.get", `{}`, true)
+	if got := response(`{"args":{"Future":{},"Alas":{"Emulator":{"Serial":"auto"},"Error":{"OnePushConfig":"configured","AccessToken":"private"}}}}`); !strings.Contains(got, "Future") || !strings.Contains(got, "configured") || !strings.Contains(got, "auto") || strings.Contains(got, "private") {
+		t.Fatal(got)
+	}
+	request("scheduler.stop", `{"instance":"two"}`, true)
+	response(`{"instance":"two"}`)
+	request("tasks.run", `{"instance":"one","task":"Hook"}`, true)
+	response(`{"instance":"one"}`)
+	request("startup.set", `{"instance":"two","enabled":true,"remember":true}`, true)
+	response(`{"enabled":true,"remember":true}`)
+	request("instances.delete", `{"instance":"copy","revision":"r"}`, true)
+	response(`{"deleted":"copy"}`)
+	request("config.get", `{"instance":"one"}`, true)
+	if raw, ok := b.response([]byte(`{"v":1,"type":"response","id":"x","ok":true,"result":{"instance":"two","values":{"private":{}}}}`)); !ok || !strings.Contains(string(raw), "INTERNAL_ERROR") || strings.Contains(string(raw), "private") {
+		t.Fatal("wrong in-flight selector", string(raw))
+	}
+	request("events.subscribe", `{"instance":"two","topics":["instances","overview","logs","statistics"]}`, true)
+	response(`{"instance":"two","topics":["instances","overview","logs","statistics"]}`)
+	for _, payload := range []string{
+		`"topic":"instances","data":[{"name":"one"},{"name":"two"}]`,
+		`"topic":"overview","data":{"instance":"two","tasks":[{"name":"Hook"}]}`,
+		`"topic":"logs","data":{"instance":"two","entries":[{"text":"OnePushConfig: private"}]}`,
+		`"topic":"statistics","data":{"instance":"two","revision":"private"}`,
+	} {
+		raw, ok := b.response([]byte(`{"v":1,"type":"event","seq":2,` + payload + `}`))
+		if !ok || !strings.Contains(string(raw), `"two"`) || strings.Contains(string(raw), "private") {
+			t.Fatal(payload, string(raw))
+		}
+	}
+	request("instances.create", `{"name":"two","source":"one","import_file":"copy"}`, false)
+	request("instances.create", `{"name":"two","source":"../bad"}`, false)
+	request("instances.importConfig", `{"name":"two","content":"{\"x\":{\"y\":{\"api_key\":\"private\"}}}"}`, false)
+	request("instances.delete", `{"instance":"two"}`, false)
+	request("config.patch", `{"instance":"two","changes":[{"path":"Alas.Error.AccessToken","value":"private"}]}`, false)
+	request("config.patch", `{"instance":"two","changes":[{"path":"FleetInfo.FleetRotation.State","value":[{"Token":"private"}]}]}`, false)
+	request("events.subscribe", `{"instance":"two","topics":["update"]}`, false)
+	for _, method := range []string{"auth.login", "update.apply", "update.check", "settings.remote", "settings.ocrRestart", "system.restart", "unknown.rpc"} {
+		request(method, `{"instance":"two"}`, false)
+	}
+}
+
+func TestRedawnPanelAdminSettings(t *testing.T) {
+	_, request, response := redawnRPCFixture(t, alas.NewPanel("one", "", "", true, true, true), nil, nil)
+	request("settings.get", `{}`, true)
+	got := response(`{"groups":[{"key":"Webui","fields":[{"key":"Language","value":"zh-CN"},{"key":"WebuiPassword","value":"private"}]},{"key":"Misc","fields":[{"key":"DiscordRichPresence","value":false}]},{"key":"Ocr","fields":[{"key":"OcrDevice","value":"cpu"},{"key":"Theme","value":"private"},{"key":"OcrUnknown","value":"private"}]},{"key":"Remote","fields":[{"key":"SSHServer","value":"private"}]}],"ocr":{"state":"ready","port":1000},"remote":{"state":"private"},"sshServers":["private"]}`)
+	if strings.Contains(got, "private") || strings.Contains(got, "Remote") || !strings.Contains(got, "Language") || !strings.Contains(got, "DiscordRichPresence") || !strings.Contains(got, "OcrDevice") || !strings.Contains(got, "ready") {
+		t.Fatal(got)
+	}
+	request("settings.patch", `{"values":{"Theme":"light","DpiScaling":100,"DiscordRichPresence":true}}`, true)
+	if got := response(`{"updated":["Theme","SSHServer","EnableRemoteAccess"]}`); !strings.Contains(got, `"updated":["Theme"]`) {
+		t.Fatal(got)
+	}
+	request("settings.ocrPatch", `{"values":{"UseOcrServer":true,"OcrClientAddress":"localhost","OcrModelVersionTraditionalChinese":"v1"}}`, true)
+	response(`{"updated":["UseOcrServer"]}`)
+	request("settings.ocrPatch", `{"values":{"Theme":"light"}}`, false)
+	request("settings.patch", `{"values":{"Theme":"light","SSHServer":"private"}}`, false)
+	request("settings.patch", `{"values":{"WebuiPassword":"private"}}`, false)
+	request("settings.patch", `{"values":{"OcrUnknown":true}}`, false)
+	request("settings.patch", `{"values":{"Theme":{"Token":"private"}}}`, false)
 }
 
 func TestRedawnPanelGatewayAssets(t *testing.T) {

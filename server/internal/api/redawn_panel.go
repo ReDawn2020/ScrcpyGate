@@ -93,12 +93,16 @@ func (s *Server) redawnAssetLogin(r *http.Request, u *request) bool {
 
 // redawnHTML preserves every original byte, including relative module URLs.
 // encoding/json escapes HTML delimiters and JavaScript line separators in selectors.
-func (s *Server) redawnHTML(p *alas.Panel, body []byte) ([]byte, error) {
+func (s *Server) redawnHTML(p *alas.Panel, body []byte, rules redawnTaskRules) ([]byte, error) {
 	script, err := os.ReadFile(filepath.Join(s.root, "static", "shared", "redawn-embed.js"))
 	if err != nil || len(bytes.TrimSpace(script)) == 0 {
 		return nil, errors.New("missing ReDawnUI panel script")
 	}
-	config, err := json.Marshal(M{"config": p.Name, "device_id": p.Device, "sg_ctx": p.Context, "admin": p.Admin, "run": p.Run, "edit": p.Edit})
+	scope := M{"config": p.Name, "device_id": p.Device, "sg_ctx": p.Context, "admin": p.Admin, "run": p.Run, "edit": p.Edit}
+	if !p.Admin {
+		scope["visible_tasks"] = rules.VisibleKeys()
+	}
+	config, err := json.Marshal(scope)
 	if err != nil {
 		return nil, err
 	}

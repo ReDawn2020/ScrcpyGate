@@ -25,8 +25,8 @@
     return;
   }
 
-  // The workbench already supplies the window controls. Standalone links
-  // keep their own toolbar and navigation.
+  // The workbench already supplies the window controls. Direct visits to
+  // the shell keep its toolbar; standalone links bypass this document.
   if (window.frameElement?.id === "alas-float-frame") {
     document.body.classList.add("in-workbench");
   }
@@ -150,9 +150,12 @@
   function responseLooksUnavailable(doc) {
     if (!doc) return true;
     const contentType = String(doc.contentType || "").toLowerCase();
+    if (contentType.includes("application/json")) return true;
+    // Real instance names, log output and settings can contain these words.
+    // Injected pages have their own ready/error signal instead.
+    if (doc.querySelector("script[data-scrcpygate-native-config]")) return false;
     const text = String(doc.body && (doc.body.innerText || doc.body.textContent) || "").slice(0, 1200);
-    return contentType.includes("application/json") ||
-      /unreachable|not configured|控制未启用|不可达|未配置|Bad Gateway/i.test(text);
+    return /unreachable|not configured|控制未启用|不可达|未配置|Bad Gateway/i.test(text);
   }
 
   function inspectLoadedFrame() {

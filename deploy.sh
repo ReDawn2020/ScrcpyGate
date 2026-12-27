@@ -2888,49 +2888,16 @@ ensure_data_permissions() {
 }
 
 initialize_admin() {
-  log "正在初始化管理员账号..."
-  if [ -n "$INITIAL_ADMIN_PASSWORD" ]; then
-    export INITIAL_ADMIN_PASSWORD
-    bootstrap_output=$(compose run --rm --no-deps -e INITIAL_ADMIN_PASSWORD -e SCRCPYGATE_SHOW_GENERATED_PASSWORD=true scrcpygate python -m app.cli bootstrap-admin) \
-      || die "管理员初始化失败"
-  else
-    bootstrap_output=$(compose run --rm --no-deps -e SCRCPYGATE_SHOW_GENERATED_PASSWORD=true scrcpygate python -m app.cli bootstrap-admin) \
-      || die "管理员初始化失败"
+  if [ -z "$INITIAL_ADMIN_PASSWORD" ]; then
+    log "ReDawnGate 新站点请在登录页创建管理员，已有账号或已预设密码则直接登录。"
+    log "若网页提示输入初始化码，请在部署主机查看 $DATA_DIR/admin_setup_code.txt。"
+    return 0
   fi
+  log "正在应用预设的管理员密码（已有账号不变）..."
+  export INITIAL_ADMIN_PASSWORD
+  compose run --rm --no-deps -e INITIAL_ADMIN_PASSWORD -e SCRCPYGATE_SHOW_GENERATED_PASSWORD=true scrcpygate python -m app.cli bootstrap-admin >/dev/null \
+    || die "管理员初始化失败"
   unset INITIAL_ADMIN_PASSWORD
-  if ! password=$(parse_single_output_line "$bootstrap_output"); then
-    die "管理员初始化返回了无法识别的多行输出"
-  fi
-  bootstrap_output=""
-  if [ -n "$password" ]; then
-    panel_top "初始管理员账号（请立即保存）"
-    panel_line "用户名" "admin"
-    panel_line "密码" "$password"
-    print_rule
-    password=""
-  else
-    panel_top "检测到现有管理员账号"
-    panel_line "用户名" "admin"
-    panel_line "密码" "保持原密码（安全原因不会重复显示）"
-    panel_line "后续重置" "“配置与账号 → 重置管理员密码”，或 ./deploy.sh --reset-admin"
-    print_rule
-    if is_interactive && prompt_confirm_no "是否立即生成并显示新的 admin 密码？"; then
-      reset_output=$(compose run --rm --no-deps -e SCRCPYGATE_SHOW_GENERATED_PASSWORD=true scrcpygate python -m app.cli reset-admin) \
-        || die "管理员密码重置失败"
-      if ! password=$(parse_single_output_line "$reset_output"); then
-        die "管理员密码重置返回了无法识别的多行输出"
-      fi
-      reset_output=""
-      [ -n "$password" ] || die "管理员密码已重置，但未能读取新密码"
-      panel_top "管理员密码已重置（请立即保存）"
-      panel_line "用户名" "admin"
-      panel_line "新密码" "$password"
-      print_rule
-      password=""
-    else
-      success_msg "已保留现有管理员密码"
-    fi
-  fi
 }
 
 health_url_for_settings() {
@@ -3928,7 +3895,7 @@ reset_admin() {
   reset_output=""
   [ -n "$password" ] || die "管理员密码已重置，但未能读取新密码"
   panel_top "管理员密码已重置"
-  panel_line "用户名" "admin"
+  panel_line "用户名" "原管理员账号（优先 admin，否则为唯一管理员）"
   panel_line "新密码" "$password"
   print_rule
   password=""
@@ -5141,7 +5108,7 @@ show_menu() {
       9) (show_logs) || true; pause_menu ;;
       10) run_menu_action configure_only_flow || true; pause_menu ;;
       11)
-        if prompt_confirm_no "确认重置 admin 密码？"; then run_menu_action reset_admin || true; fi
+        if prompt_confirm_no "确认重置管理员密码？"; then run_menu_action reset_admin || true; fi
         pause_menu
         ;;
       12)

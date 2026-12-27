@@ -35,6 +35,7 @@ backups/
 *.db-*
 webscrcpy.db
 initial_admin_password.txt
+admin_setup_code.txt
 *.log
 
 venv/

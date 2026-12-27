@@ -5582,6 +5582,14 @@ document.addEventListener('DOMContentLoaded',function(){
       dockMenuRender();
       function apDevice(){ return selectedDevice && selectedDevice.id || ''; }
       function apSelectedConfig(){ return apConfig; }
+      function apAdminEmpty(){
+        var cached=apCache[apDevice()];
+        // Only a successful, empty native catalog enables first-time setup.
+        return apNative&&mirrorIsAdmin()&&cached?.configs?.length===0;
+      }
+      function apConfigLabel(cfg){
+        return cfg.name+(apNative&&cfg.admin_fallback?' · '+tr('未绑定到本设备'):'');
+      }
       function apSetStatus(text,state){
         apStatus.classList.remove('busy','error');
         if(state) apStatus.classList.add(state);
@@ -5619,7 +5627,7 @@ document.addEventListener('DOMContentLoaded',function(){
         // 异常状态用红色标出来：以前这里只有「运行中」有颜色，error/unreachable 落到默认灰。
         apBottomToggle.classList.toggle('is-error',failed);
         var label=apToggleText();
-        var target=tr(label)+(apNative&&apConfig?' · '+apConfig.name:'');
+        var target=tr(label)+(apNative&&apConfig?' · '+apConfigLabel(apConfig):'');
         apBottomToggle.title=target+' · '+tr(apNative&&state==='running'?'停止时 ALAS 会执行收尾操作，可能关闭模拟器。':apStateText(state));
         apBottomToggle.setAttribute('aria-label',target);
         if(apBottomLabel) apBottomLabel.textContent='ALAS';
@@ -5632,11 +5640,11 @@ document.addEventListener('DOMContentLoaded',function(){
         var multiple=!!(choices&&choices.length>1);
         apConfigSelect.hidden=!multiple;
         apConfigName.hidden=multiple;
-        apConfigHint.textContent=tr(multiple?'选择配置':'当前配置');
+        apConfigHint.textContent=tr(apNative&&c?.admin_fallback?'未绑定到本设备':(multiple?'选择配置':'当前配置'));
         apConfigSelect.replaceChildren();
         if(multiple){
           choices.forEach(function(item){
-            var option=new Option(item.name,item.id);
+            var option=new Option(apConfigLabel(item),item.id);
             option.setAttribute('data-i18n-skip','');
             apConfigSelect.add(option);
           });
@@ -5645,6 +5653,9 @@ document.addEventListener('DOMContentLoaded',function(){
         apConfigSingle.hidden=!c;
         apEmpty.hidden=!!c;
         if(!c){
+          var setup=apAdminEmpty();
+          apEmpty.querySelector('span').textContent=tr(setup?'暂无 ALAS 配置':'该设备未绑定 ALAS 配置');
+          apEmpty.querySelector('small').textContent=tr(setup?'打开 ALAS 面板以新建或导入配置。':'联系管理员在后台"ALAS 管理"中绑定配置');
           apConfigName.textContent='—';
           apConfigTask.textContent='—';
           apConfigChip.textContent='未绑定';
@@ -5687,19 +5698,25 @@ document.addEventListener('DOMContentLoaded',function(){
           apConfigChip.textContent=tr(apStateText(s.state));
           apConfigChip.className='ap-config-state '+alasStateClass(s.state);
         }
-        apOpenLink.classList.toggle('disabled',!cfg);
-        if(cfg && apDevice()) {
-          apOpenLink.href='/alas/embed/?config='+encodeURIComponent(cfg.name)+'&device_id='+encodeURIComponent(apDevice());
-          apOpenLink.setAttribute('aria-disabled','false');
+        var canOpen=!!(apDevice()&&(cfg||apAdminEmpty()));
+        apOpenLink.classList.toggle('disabled',!canOpen);
+        apOpenLink.setAttribute('aria-disabled',String(!canOpen));
+        if(canOpen) {
+          // Native browser actions (Ctrl/Cmd, middle click, context menu)
+          // should open a standalone page. Only a plain click uses the shell.
+          var link=new URL('/alas/embed/',window.location.origin);
+          if(cfg) link.searchParams.set('config',cfg.name);
+          link.searchParams.set('device_id',apDevice());
+          link.searchParams.set('standalone','1');
+          apOpenLink.href=link.href;
         } else {
-          apOpenLink.href='#';
-          apOpenLink.setAttribute('aria-disabled','true');
+          apOpenLink.removeAttribute('href');
         }
         apSyncBottomToggle();
         renderAlasPill(cfg&&cfg.name,s.state);
         if(cfg&&cfg.admin_fallback){
           var block=document.getElementById('mirror-alas-status-block');
-          if(block) block.title='ALAS · '+cfg.name+tr('（运行时默认配置，未单独绑定该设备）');
+          if(block) block.title='ALAS · '+(apNative?apConfigLabel(cfg):cfg.name+tr('（运行时默认配置，未单独绑定该设备）'));
         }
         apRenderDevice();
       }
@@ -5727,11 +5744,11 @@ document.addEventListener('DOMContentLoaded',function(){
         if(apPageHidden||document.hidden||workbenchAlasVisible===false||!apDevice()) return;
         apPollTimer=window.setTimeout(apRefreshStatus,alasStateIsTransient(apStateData.state)?2000:AP_POLL_MS);
       }
-      function apRefreshStatus(){
+      function apRefreshStatus(refreshCatalog){
         apStopPolling();
         if(apPageHidden||document.hidden||workbenchAlasVisible===false||!apDevice()) return Promise.resolve(null);
         if(apBusy){ apSchedulePolling(); return Promise.resolve(null); }
-        return apLoadConfigs(false);
+        return apLoadConfigs(refreshCatalog===true);
       }
       function apLoadConfigs(force){
         var deviceId=apDevice();
@@ -5745,7 +5762,7 @@ document.addEventListener('DOMContentLoaded',function(){
         if(!force&&cached&&cached.promise&&cached.seq===apSyncSeq) return cached.promise;
         if(!force&&cached&&!cached.promise&&Date.now()-cached.at<AP_CACHE_TTL){
           // Cache configuration discovery, never a runtime status snapshot.
-          if(apConfig!==cached.config){
+          if(apConfig!==cached.config||!apConfig){
             apConfig=cached.config;
             apRenderConfig();
           }
@@ -5781,7 +5798,9 @@ document.addEventListener('DOMContentLoaded',function(){
           var chosen=apNative&&cached&&configs.find(function(item){ return item.id===cached.selected; });
           apConfig=chosen||configs.find(function(item){ return defaultName&&item.name===defaultName; })||
             configs.find(function(item){ return item.is_default; })||configs[0]||null;
-          if(alasFloatWindow.open&&cached&&cached.config&&cached.config.id!==apConfig?.id) alasFloatClose();
+          // Native administrators can delete the entry instance and keep
+          // working in another one without losing the open native page.
+          if(alasFloatWindow.open&&cached?.config&&cached.config.id!==apConfig?.id&&!(apNative&&mirrorIsAdmin())) alasFloatClose();
           apCache[deviceId]={ at:Date.now(), config:apConfig, configs:configs, selected:chosen&&chosen.id };
           apRenderConfig();
           apRenderState();
@@ -5820,9 +5839,11 @@ document.addEventListener('DOMContentLoaded',function(){
         var seq=apSyncSeq;
         var cfg=apSelectedConfig();
         if(!cfg){
-          apStateData={ state:'unbound', detail:'该设备未绑定 ALAS 配置,请联系管理员在后台绑定', stopReason:null };
+          var setup=apAdminEmpty();
+          apStateData=setup?{ state:'unconfigured', detail:tr('暂无 ALAS 配置') }:
+            { state:'unbound', detail:'该设备未绑定 ALAS 配置,请联系管理员在后台绑定', stopReason:null };
           apRenderState();
-          apSetStatus('该设备未绑定 ALAS 配置');
+          apSetStatus(tr(setup?'暂无 ALAS 配置':'该设备未绑定 ALAS 配置'));
           apSchedulePolling();
           return Promise.resolve(null);
         }
@@ -5879,6 +5900,7 @@ document.addEventListener('DOMContentLoaded',function(){
       function apToggleRun(){
         if(!apCanToggle()) return;
         var cfg=apSelectedConfig();
+        if(apNative&&cfg.admin_fallback&&!window.confirm(tr(apToggleText())+' · '+apConfigLabel(cfg)+'\n'+tr('仍要继续吗？'))) return;
         var deviceId=apDevice();
         var operation=++apOperationSeq;
         var action=apStateData.state==='running'?'stop':(apStateData.state==='error'&&!apNative?'restart':'start');
@@ -6028,14 +6050,22 @@ document.addEventListener('DOMContentLoaded',function(){
         if(!window.matchMedia) return window.innerWidth<=640;
         return window.matchMedia('(max-width: 640px)').matches || window.matchMedia('(pointer: coarse)').matches;
       }
-      function alasFloatSafeUrl(raw){
+      function alasFloatSafeUrl(raw,standalone){
         var value=String(raw||'').trim();
         if(!value||value==='#') return '';
         try{
           var target=new URL(value,window.location.href);
           var path=target.pathname.replace(/\/+$/,'');
           if(target.origin!==window.location.origin || path!='/alas/embed') return '';
-          return target.href;
+          // Copy public selectors only. Never copy a ticket, a gateway tab
+          // context or a standalone flag into the workbench frame.
+          var link=new URL('/alas/embed/',window.location.origin);
+          for(var key of ['config','device_id']){
+            var selector=target.searchParams.get(key);
+            if(selector) link.searchParams.set(key,selector);
+          }
+          if(standalone) link.searchParams.set('standalone','1');
+          return link.href;
         }catch(e){ return ''; }
       }
       function alasFloatClamp(){
@@ -6102,7 +6132,7 @@ document.addEventListener('DOMContentLoaded',function(){
         if(alasFloatFrame) alasFloatFrame.removeAttribute('src');
         if(alasFloatPopout) alasFloatPopout.removeAttribute('href');
         alasFloatDrag=null;
-        apRefreshStatus();
+        apRefreshStatus(apNative&&mirrorIsAdmin());
         var target=alasFloatReturnFocus;
         alasFloatReturnFocus=null;
         if(target&&target.isConnected&&!target.closest('[inert]')&&target.getAttribute('aria-hidden')!=='true'){
@@ -6142,9 +6172,9 @@ document.addEventListener('DOMContentLoaded',function(){
         apClose();
         upClose();
         var subtitle=document.getElementById('alas-float-subtitle');
-        subtitle.textContent=[selectedDevice?.name,apConfig?.name].filter(Boolean).join(' · ');
+        subtitle.textContent=[selectedDevice?.name,apConfig&&apConfigLabel(apConfig)].filter(Boolean).join(' · ');
         subtitle.title=subtitle.textContent;
-        alasFloatPopout.href=url;
+        alasFloatPopout.href=alasFloatSafeUrl(url,true);
         if(alasFloatFrame.src!==url) alasFloatFrame.src=url;
         alasFloatWindow.removeAttribute('inert');
         alasFloatWindow.setAttribute('aria-hidden','false');
@@ -6190,7 +6220,7 @@ document.addEventListener('DOMContentLoaded',function(){
         });
       }
       if(alasFloatRefresh) alasFloatRefresh.addEventListener('click',function(){
-        var url=alasFloatSafeUrl(alasFloatPopout.getAttribute('href'));
+        var url=alasFloatSafeUrl(alasFloatFrame.getAttribute('src'));
         if(url && alasFloatWindow.open) alasFloatFrame.src=url;
       });
       if(alasFloatCloseButton) alasFloatCloseButton.addEventListener('click',alasFloatClose);

@@ -5,15 +5,16 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import sqlite3
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 
-from .. import alas, alas_gateway, alas_visibility, i18n, runtime_setup, security, storage
+from .. import alas, alas_gateway, alas_visibility, i18n, redawn_visibility, runtime_setup, security, storage
 from ..account_access import account_connections
 from ..booleans import InvalidBooleanValue, parse_bool_strict
-from ..http_helpers import parse_body, public_error_detail
+from ..http_helpers import _read_request_body_limited, parse_body, public_error_detail
 from ..runtime import runtime_for
 from ..services.alas_service import (
     admin_alas_payload,
@@ -594,6 +595,37 @@ async def admin_save_alas_visibility(request: Request):
         status_code=409,
         detail=i18n.translate("server.error.alas_hidden_config_fixed"),
     )
+
+
+async def _redawn_visibility(request: Request, **params) -> dict:
+    session_hash = storage.session_token_hash(request.cookies.get(security.session_cookie_name()))
+    try:
+        return await asyncio.to_thread(redawn_visibility.admin_visibility, session_hash, **params)
+    except (sqlite3.Error, OSError, ValueError, RecursionError):
+        raise HTTPException(503, "任务可见性设置不可用") from None
+
+
+@router.get("/api/admin/alas/redawn-visibility")
+async def admin_redawn_visibility(request: Request):
+    security.require_admin(request)
+    if len(request.query_params.getlist("username")) > 1:
+        raise HTTPException(400, i18n.translate("server.error.invalid_username"))
+    return await _redawn_visibility(request, username=request.query_params.get("username", ""))
+
+
+@router.put("/api/admin/alas/redawn-visibility")
+async def admin_save_redawn_visibility(request: Request):
+    security.verify_csrf(request)
+    admin = security.require_admin(request)
+    payload = redawn_visibility.parse_update(await _read_request_body_limited(request))
+    result = await _redawn_visibility(request, **payload)
+    audit_request(
+        request, admin, "alas_redawn_visibility_update",
+        target_type="account" if result["username"] else "system_settings",
+        target_id=result["username"] or "redawn",
+        metadata={"revision": result["revision"], "count": len(payload["rules"])},
+    )
+    return result
 
 
 __all__ = [name for name in globals() if name.startswith("admin_")] + ["router"]

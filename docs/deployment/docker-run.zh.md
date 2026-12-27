@@ -25,10 +25,10 @@ docker pull "$IMAGE"
 `latest` 只在正式版本发布时创建，目前可能尚不存在。私有 fork 的镜像包则需要
 使用有拉取权限的账号登录镜像仓库。
 
-也可以从源码构建：
+如需在网页创建管理员，请改用 `ReDawnGate` 分支源码构建，不要拉取已发布的镜像：
 
 ```sh
-git clone https://github.com/Ange-Katrina/ScrcpyGate.git
+git clone --branch ReDawnGate --single-branch https://github.com/ReDawn2020/ScrcpyGate.git
 cd ScrcpyGate
 IMAGE=scrcpygate:local
 docker build -t "$IMAGE" .                       # 网络慢时加 --build-arg PIP_INDEX_URL=<镜像源>
@@ -45,17 +45,19 @@ docker build -t "$IMAGE" .                       # 网络慢时加 --build-arg P
 mkdir -p ./data && sudo chown -R 100:101 ./data
 ```
 
+按下方**任一**网络模式启动后，打开[登录页](http://127.0.0.1:5000/login)。`ReDawnGate` 空库首次使用时，自设管理员用户名，输入并确认密码（默认至少 12 个字符），提交后自动登录。已有或迁移的账号照常登录。
+
+本机回环直连无需设置码。桥接、远程或代理访问时，如页面提示，请在宿主机执行 `sudo cat ./data/admin_setup_code.txt` 读取一次性设置码（权限 `0600`）。它不是登录密码，请勿外传；创建成功后服务会删除该文件。
+
+如需预建 `admin`，可挂载密钥文件并将 `INITIAL_ADMIN_PASSWORD_FILE` 设为容器内路径，或在 Bash 中执行 `read -rs INITIAL_ADMIN_PASSWORD && export INITIAL_ADMIN_PASSWORD`，再给 `docker run` 加上 `-e INITIAL_ADMIN_PASSWORD`。两种方式只选一种。
+
 ## 3. bridge 网络 + 端口映射
 
-这就是 [`compose.yaml`](../../compose.yaml) 的做法。首启管理员密码用不回显的方式读入（长度至少
-`MIN_PASSWORD_LENGTH`＝12），并**按变量名**传给容器，这样密码不会出现在命令行或 shell 历史里：
+对应 [`compose.yaml`](../../compose.yaml)：
 
 ```sh
-read -rs INITIAL_ADMIN_PASSWORD && export INITIAL_ADMIN_PASSWORD
-
 docker run -d --name scrcpygate --restart unless-stopped \
   -p 127.0.0.1:5000:5000 \
-  -e INITIAL_ADMIN_PASSWORD \
   -e PUBLIC_BASE_URL=http://127.0.0.1:5000 \
   -e ALLOWED_HOSTS=127.0.0.1,localhost \
   --cap-drop ALL --security-opt no-new-privileges \
@@ -73,11 +75,8 @@ WAF 终止 TLS 之前，绑定地址请保持在 `127.0.0.1`。
 `WEB_SCRCPY_BIND` / `WEB_SCRCPY_PORT` 自己绑宿主端口，此时容器里的 `127.0.0.1` **就是宿主**：
 
 ```sh
-read -rs INITIAL_ADMIN_PASSWORD && export INITIAL_ADMIN_PASSWORD
-
 docker run -d --name scrcpygate --restart unless-stopped --net=host \
-  -e WEB_SCRCPY_BIND=0.0.0.0 -e WEB_SCRCPY_PORT=5000 \
-  -e INITIAL_ADMIN_PASSWORD \
+  -e WEB_SCRCPY_BIND=127.0.0.1 -e WEB_SCRCPY_PORT=5000 \
   -e PUBLIC_BASE_URL=http://127.0.0.1:5000 \
   -e ALLOWED_HOSTS=127.0.0.1,localhost \
   -e ADB_SERVER_SOCKET=tcp:127.0.0.1:5037 \
@@ -126,19 +125,19 @@ docker stop scrcpygate && docker rm scrcpygate   # 移除容器（数据仍在 .
 容器内的 CLI 与 Compose 说明里的是同一套，只是命令前缀不同：
 
 ```sh
-docker exec scrcpygate python -m app.cli reset-admin
 docker exec scrcpygate python -m app.cli generate-alas-key
 docker exec scrcpygate python -m app.cli alas-token-status
 ```
 
-需要打印密码时必须逐次显式授权，例如：
+重置 `admin` 或唯一管理员的密码时，需逐次显式授权输出密码：
 
 ```sh
 docker exec -e SCRCPYGATE_SHOW_GENERATED_PASSWORD=true scrcpygate python -m app.cli reset-admin
 ```
 
-健康检查：`GET /healthz`。如果创建管理员账号时没有传 `INITIAL_ADMIN_PASSWORD`，生成的密码会被写进
-`data/initial_admin_password.txt`（权限 `0600`），重启保留，改密或重置后删除，满 24 小时后在启动或定期维护时清理；如果它也没了，就用上面这条命令找回。
+**仅限旧版发布镜像**：未预设密码时，使用 `admin` 和 `./data/initial_admin_password.txt`（权限 `0600`）里的初始密码登录并改密。该文件会在改密、重置或满 24 小时后的清理中删除。
+
+健康检查：`GET /healthz`。
 
 ## 与 Compose 的对应关系
 

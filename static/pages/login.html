@@ -49,21 +49,21 @@
         <!-- 登录面板（毛玻璃） -->
         <section aria-labelledby="login-title" class="login-card mx-auto w-full max-w-[400px] rounded-[var(--radius)] border border-[var(--c-border)] p-10 shadow-[var(--shadow-xl)]">
             <div class="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl" style="background: var(--brand-blue); box-shadow: 0 6px 16px var(--brand-glow-soft);"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="lucide lucide-monitor h-6 w-6 text-white" style="stroke-width:1.7"><rect width="20" height="14" x="2" y="3" rx="2"></rect><line x1="8" x2="16" y1="21" y2="21"></line><line x1="12" x2="12" y1="17" y2="21"></line></svg></div>
-            <h1 id="login-title" class="text-center text-4xl font-semibold tracking-normal text-foreground">ScrcpyGate</h1>
-            <p class="mt-2 text-center text-sm text-muted-foreground">远程投屏控制台</p>
+            <h1 id="login-title" aria-live="polite" class="text-center text-4xl font-semibold tracking-normal text-foreground">ScrcpyGate</h1>
+            <p id="login-subtitle" class="mt-2 text-center text-sm text-muted-foreground">远程投屏控制台</p>
 
-            <form id="login-form" data-dom-id="login-form" class="mt-8 space-y-4">
+            <form id="login-form" data-dom-id="login-form" method="post" class="mt-8 space-y-4">
                 <div class="login-field-group">
                     <label class="login-field-label" for="username">用户名</label>
-                    <div class="login-field flex h-11 items-center gap-2 rounded-[var(--radius)] border border-[var(--c-border)] px-3 shadow-[var(--shadow-xs)] focus-within:border-ring focus-within:shadow-[0_0_0_1px_var(--apple-ring)]" style="background: var(--glass-field); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); transition: border-color var(--motion-base) var(--ease-fade), box-shadow var(--motion-base) var(--ease-fade)">
+                    <div class="login-field flex h-11 items-center gap-2 px-3 shadow-[var(--shadow-xs)]">
                         <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="lucide lucide-user h-4 w-4 shrink-0 text-muted-foreground"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
                         <input id="username" name="username" type="text" autocapitalize="none" spellcheck="false" autocomplete="username" placeholder="请输入用户名" class="h-full min-w-0 flex-1 border-0 bg-transparent text-[15px] text-foreground outline-none placeholder:text-muted-foreground" />
                     </div>
                 </div>
 
                 <div class="login-field-group">
-                    <label class="login-field-label" for="password">密码</label>
-                    <div class="login-field flex h-11 items-center gap-2 rounded-[var(--radius)] border border-[var(--c-border)] px-3 shadow-[var(--shadow-xs)] focus-within:border-ring focus-within:shadow-[0_0_0_1px_var(--apple-ring)]" style="background: var(--glass-field); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); transition: border-color var(--motion-base) var(--ease-fade), box-shadow var(--motion-base) var(--ease-fade)">
+                    <label id="password-label" class="login-field-label" for="password">密码</label>
+                    <div class="login-field flex h-11 items-center gap-2 px-3 shadow-[var(--shadow-xs)]">
                         <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="lucide lucide-lock h-4 w-4 shrink-0 text-muted-foreground"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
                         <input id="password" name="password" type="password" autocomplete="current-password" placeholder="请输入密码" class="h-full min-w-0 flex-1 border-0 bg-transparent text-[15px] text-foreground outline-none placeholder:text-muted-foreground" />
                         <button type="button" id="pwd-toggle" aria-label="显示密码" aria-pressed="false" class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:text-foreground active:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" style="transition: color var(--motion-base) var(--ease-fade)">
@@ -71,6 +71,24 @@
                             <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="lucide lucide-eye-off hidden h-4 w-4"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"></path><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"></path><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"></path><path d="m2 2 20 20"></path></svg>
                         </button>
                     </div>
+                    <p id="setup-password-hint" class="login-setup-hint" hidden></p>
+                </div>
+
+                <div id="setup-confirm-group" class="login-field-group" hidden>
+                    <label class="login-field-label" for="confirm-password">确认新密码</label>
+                    <div class="login-field flex h-11 items-center gap-2 px-3 shadow-[var(--shadow-xs)]">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="h-4 w-4 shrink-0 text-muted-foreground"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4m-8 5 2 2 4-4"/></svg>
+                        <input id="confirm-password" name="confirm_password" type="password" autocomplete="new-password" placeholder="确认新密码" disabled class="h-full min-w-0 flex-1 border-0 bg-transparent text-[15px] text-foreground outline-none placeholder:text-muted-foreground" />
+                    </div>
+                </div>
+
+                <div id="setup-code-group" class="login-field-group" hidden>
+                    <label id="setup-code-label" class="login-field-label" for="setup-code">一次性初始化码</label>
+                    <div class="login-field flex h-11 items-center gap-2 px-3 shadow-[var(--shadow-xs)]">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="h-4 w-4 shrink-0 text-muted-foreground"><circle cx="16" cy="8" r="6"/><path d="m12 12-9 9m2-2 3 3m0-6 2 2"/></svg>
+                        <input id="setup-code" name="setup_code" type="text" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="setup-code-hint" disabled class="h-full min-w-0 flex-1 border-0 bg-transparent text-[15px] text-foreground outline-none" />
+                    </div>
+                    <p id="setup-code-hint" class="login-setup-hint"></p>
                 </div>
 
                 <p id="login-context-warning" class="text-sm text-destructive" role="status" hidden></p>
@@ -95,7 +113,7 @@
                     <input type="checkbox" id="login-remember" autocomplete="off" />
                     <span>保持登录</span>
                 </label>
-                <button id="login-submit" type="submit" class="inline-flex h-14 w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-primary text-base font-semibold text-primary-foreground shadow-[var(--shadow-sm)] hover:brightness-[0.96] active:brightness-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-40" style="transition: background-color var(--motion-base) var(--ease-fade), color var(--motion-base) var(--ease-fade), opacity var(--motion-base) var(--ease-fade), filter var(--motion-base) var(--ease-fade)">登录</button>
+                <button id="login-submit" type="submit" disabled aria-busy="true" class="inline-flex h-14 w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-primary text-base font-semibold text-primary-foreground shadow-[var(--shadow-sm)] hover:brightness-[0.96] active:brightness-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-40" style="transition: background-color var(--motion-base) var(--ease-fade), color var(--motion-base) var(--ease-fade), opacity var(--motion-base) var(--ease-fade), filter var(--motion-base) var(--ease-fade)">正在检查…</button>
             </form>
 
             <div class="mt-8 flex flex-col items-center gap-2">

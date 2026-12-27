@@ -444,6 +444,14 @@
       "path": "/api/admin/alas/visibility",
       "method": "PUT"
     },
+    "alas.redawnVisibility": {
+      "path": "/api/admin/alas/redawn-visibility",
+      "method": "GET"
+    },
+    "alas.redawnVisibility.update": {
+      "path": "/api/admin/alas/redawn-visibility",
+      "method": "PUT"
+    },
     "alas.config.status": {
       "path": "/api/admin/alas",
       "method": "GET"

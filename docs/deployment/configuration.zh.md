@@ -28,6 +28,12 @@ Compose 通过可选的 `env_file` 加载该文件，文件不存在时继续使
 | 日志 | `LOG_LEVEL` | `INFO` | 应用日志级别 |
 | 文档 | `ENABLE_API_DOCS` | `false` | 是否启用 API 文档入口 |
 
+## 首个管理员
+
+从 `ReDawnGate` 源码全新部署时，不设置 `INITIAL_ADMIN_PASSWORD` 和 `INITIAL_ADMIN_PASSWORD_FILE` 即可[在登录页创建管理员](guide.zh.md#快速开始)。`MIN_PASSWORD_LENGTH` 默认为 12。如页面提示，请使用数据目录下 `admin_setup_code.txt`（权限 `0600`）中的一次性设置码。它不是登录密码，请勿外传；创建成功后服务会删除该文件。
+
+无人值守部署时，两项**只设一项**：初始密码或[挂载的密钥文件](#密钥文件)在容器内的可读路径。仅空库会据此创建 `admin`，不会重置已有或迁移的账号。旧开关 `SCRCPYGATE_ADMIN_PASSWORD_FILE` 控制旧版镜像是否保存自动生成的密码，不控制设置码。
+
 ## 运行参数
 
 默认无需 YAML。管理员可在后台按用途调整运行参数。各页面独立保存，点击「继承」后再保存即可撤销该字段的覆盖。
@@ -186,7 +192,7 @@ secrets:
     file: ./secrets/geo_license
 ```
 
-仅在首次创建管理员时使用初始密码，已有账户不会重置。`SCRCPYGATE_ADMIN_PASSWORD_FILE` 是控制自动生成密码是否写入数据目录的旧开关。使用 Geo 密钥时还需配置 `GEO_ACCOUNT_ID`。不使用 Geo 时可删除对应条目。
+如需在网页创建管理员，请省略示例中的 `INITIAL_ADMIN_PASSWORD_FILE` 和对应的密钥。使用 Geo 密钥时还需配置 `GEO_ACCOUNT_ID`。不使用 Geo 时可删除对应条目。
 
 ## 反向代理最小配置
 

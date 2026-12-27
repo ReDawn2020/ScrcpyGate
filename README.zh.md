@@ -29,18 +29,18 @@ ScrcpyGate 是基于 [scrcpy](https://github.com/Genymobile/scrcpy) 的自托管
 准备好 Git、Docker Engine 和 Docker Compose 插件 2.24.0 或更高版本。在能连接 Android 设备的 Linux 主机上运行以下命令。
 
 ```sh
-git clone --branch dev --single-branch https://github.com/Ange-Katrina/ScrcpyGate.git
+git clone --branch ReDawnGate --single-branch https://github.com/ReDawn2020/ScrcpyGate.git
 cd ScrcpyGate
 docker compose version
-./deploy.sh --install
+./deploy.sh --build-from-source
 ```
 
-1. **登录工作台**。保存终端显示的初始密码，在部署主机打开 [127.0.0.1:5000](http://127.0.0.1:5000)，使用 `admin` 登录并修改密码。远程部署可通过 [SSH 隧道](docs/deployment/guide.zh.md#快速开始)访问。
+1. **创建管理员账号**。在部署主机打开[登录页](http://127.0.0.1:5000/login)。新安装时自设用户名和密码（默认至少 12 个字符），确认密码并提交后自动登录。如提示需要一次性设置码，请从 `./data/admin_setup_code.txt` 读取，勿外传。详见[首次登录与远程访问](docs/deployment/guide.zh.md#快速开始)。
 2. **接入设备**。在「后台管理 → 设备管理 → 新建设备」中填写已启用调试的设备地址，例如 `192.0.2.10:5555`。请换成实际连接端口，并在设备上确认授权。使用 USB 时请先配置 [Host 网络](docs/deployment/guide.zh.md#host-网络与-usb)。
 3. **开始投屏**。回到工作台，选择设备并开始观看。需要发送触控或键盘操作时，点击「获取控制」。
 
 > [!NOTE]
-> 默认安装使用已发布的 `dev` 镜像。要运行刚克隆的源码，请将最后一条命令换成 `./deploy.sh --build-from-source`。对外开放前请配置 [HTTPS 和 WebSocket 代理](docs/deployment/guide.zh.md#安全与反向代理)，并将 ADB 限制在可信网络内。
+> 网页建号请按上方命令从 `ReDawnGate` 源码构建。`./deploy.sh --install` 默认拉取已发布的 `dev` 镜像；[旧版镜像](docs/deployment/guide.zh.md#docker-compose)使用 `admin` 和初始密码登录。对外开放前请配置 [HTTPS 和 WebSocket 代理](docs/deployment/guide.zh.md#安全与反向代理)，并将 ADB 限制在可信网络内。
 
 ## 界面预览
 
@@ -57,11 +57,11 @@ docker compose version
 
 ## 连接 ALAS
 
-**ALAS++ / ReDawnUI（新站点默认）**：先用原启动器或容器启动 ALAS++。在「ALAS 管理」选择「ReDawn · ALAS++ 原生 WebUI」，填写 Gate 可访问的 WebUI 地址（同机示例 `http://127.0.0.1:22267`）和访问密码，点击「验证并连接」。无需配套包。只有回环连接可使用未设密码的 WebUI。试用本分支须从 `ReDawnGate` 源码构建，不能直接使用上方的 `dev` 镜像。详见[接入、迁移与回退](docs/deployment/redawngate.zh.md)。
+**ALAS++ / ReDawnUI（新站点默认）**：先用原启动器或容器启动 ALAS++。在「ALAS 管理」选择「ReDawn · ALAS++ 原生 WebUI」，填写 Gate 可访问的 WebUI 地址（同机示例 `http://127.0.0.1:22267`）和访问密码，点击「验证并连接」。无需配套包。只有回环连接可使用未设密码的 WebUI。详见[接入、迁移与回退](docs/deployment/redawngate.zh.md)。
 
 **Gyre · 旧版 Runtime API**：已有站点沿用原地址、令牌和绑定。仅此模式需要配套包或已有 Runtime，在向导中选择「手动填写」提交地址和令牌。详见[配套包安装与升级](docs/deployment/guide.zh.md#连接-alas)。
 
-工作台的「打开 ALAS 面板」会在浮窗内打开 ALAS 原生界面。普通用户按设备和配置绑定访问，启停与编辑权限分别授权。原生界面不依赖 Runtime 的参数接口。
+工作台的「打开 ALAS 面板」会在浮窗内打开 ALAS 原生界面。ReDawn 模式下，管理员可跨实例管理，普通用户只能访问当前选中且已绑定到自己和设备的单个实例。原生界面不依赖 Runtime 的参数接口。
 
 [查看地址示例、配置关联和故障排查 →](docs/deployment/guide.zh.md#连接-alas)
 

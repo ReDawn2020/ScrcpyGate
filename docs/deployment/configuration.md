@@ -28,6 +28,12 @@ Both Compose entrypoints load `.env` through an optional `env_file`. A missing f
 | Logging | `LOG_LEVEL` | `INFO` | Application log level. |
 | Documentation | `ENABLE_API_DOCS` | `false` | Enables the API documentation endpoints. |
 
+## First administrator
+
+On a fresh `ReDawnGate` source build, leave `INITIAL_ADMIN_PASSWORD` and `INITIAL_ADMIN_PASSWORD_FILE` unset to [create the administrator on the login page](guide.md#quick-start). The default `MIN_PASSWORD_LENGTH` is 12. If prompted, use the private one-time code in the data directory's `admin_setup_code.txt` (`0600`). It is not a password; the service removes it after setup.
+
+For unattended setup, set **one** of those variables: the initial password or the path to a readable, mounted secret inside the container. This creates `admin` only on a fresh database. Existing and migrated accounts are not reset. The legacy `SCRCPYGATE_ADMIN_PASSWORD_FILE` switch controls generated password files on older images, not setup codes.
+
 ## Runtime settings in the admin console
 
 Each page saves its own overrides. Choose **Inherit** and save to remove an override.

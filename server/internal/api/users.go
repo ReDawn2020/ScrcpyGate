@@ -71,6 +71,11 @@ func (a *account) patch(m M) bool {
 	return true
 }
 
+func validAccountName(name string) bool {
+	return name != "" && name != "." && name != ".." && len([]rune(name)) <= 64 && !strings.ContainsAny(name, "/\\") &&
+		strings.IndexFunc(name, func(c rune) bool { return unicode.IsControl(c) || unicode.IsSpace(c) }) < 0
+}
+
 // users handles account changes separately from the public profile and device grants.
 func (s *Server) users(w http.ResponseWriter, r *http.Request) {
 	u := current(r)
@@ -104,7 +109,7 @@ func (s *Server) users(w http.ResponseWriter, r *http.Request) {
 			name, _ = m["username"].(string)
 			name = strings.TrimSpace(name)
 		}
-		if name == "" || name == "." || name == ".." || len([]rune(name)) > 64 || strings.ContainsAny(name, "/\\") || strings.IndexFunc(name, func(c rune) bool { return unicode.IsControl(c) || unicode.IsSpace(c) }) >= 0 {
+		if !validAccountName(name) {
 			fail(w, 400, "invalid username")
 			return
 		}
@@ -220,6 +225,9 @@ func (s *Server) updateAccount(name string, m M, hash string, exists, remove boo
 			return before, after, 404
 		}
 		_, e = tx.Exec("DELETE FROM users WHERE username=?", name)
+		if e == nil {
+			_, e = tx.Exec("DELETE FROM settings WHERE key=?", "redawn_task_rules:"+name)
+		}
 	} else {
 		if !after.patch(m) || !exists && hash == "" {
 			return before, after, 400

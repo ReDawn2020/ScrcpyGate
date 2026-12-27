@@ -9,7 +9,7 @@ import time
 
 from fastapi import HTTPException
 
-from .. import alas, i18n, storage
+from .. import alas, i18n, redawn_visibility, storage
 from ..http_helpers import (
     alas_embed_route_class,
     public_error_detail,
@@ -152,6 +152,7 @@ __all__ = [
     "public_config_matches",
     "public_user_alas_bindings",
     "require_alas_binding",
+    "workbench_alas_configs",
 ]
 
 
@@ -317,6 +318,33 @@ def public_user_alas_bindings(user: dict, device_id: str | None = None) -> list[
         for binding in bindings
         if binding and binding.get("config_name") and _alas_binding_accessible(user, binding)
     ]
+
+
+def workbench_alas_configs(user: dict, device_id: str | None) -> dict:
+    """Append native admin choices without creating grants or displacing a device default."""
+    mode = alas.current_mode()
+    configs = public_user_alas_bindings(user, device_id)
+    default_config = next((item["config_name"] for item in configs if item["is_default"]), "")
+    if not default_config and len(configs) == 1:
+        default_config = configs[0]["config_name"]
+    if user.get("role") == "admin" and (mode == "redawn" or (device_id is not None and not configs)):
+        names = admin_runtime_alas_config_names(prefer_default=not configs)
+        if not names and mode == "gyre":
+            names = [alas.legacy_config_name()]
+        seen = {item["config_name"].lower() for item in configs}
+        public_id = storage.public_device_id(device_id) if device_id else ""
+        for name in names:
+            key = name.lower()
+            if mode == "redawn" and key in seen:
+                continue
+            seen.add(key)
+            if not configs:
+                default_config = name
+            configs.append({
+                "config_name": name, "device_id": public_id, "device_name": "",
+                "can_run": True, "can_edit": True, "is_default": not configs, "admin_fallback": True,
+            })
+    return {"configs": configs, "default_config": default_config, "mode": mode}
 
 
 def public_admin_alas_bindings(bindings: list[dict]) -> list[dict]:
@@ -543,7 +571,7 @@ def auto_bind_admin_configs(username: str, runtime: RuntimeState | None = None) 
     }
 
 
-def public_alas_status(result: dict, binding: dict) -> dict:
+async def public_alas_status(result: dict, binding: dict, *, user: dict) -> dict:
     # Allowlist the per-binding view: internal catalog rows contain other
     # instances' names, device addresses and tasks; settings contain both URLs.
     keys = ("ok", "mode", "checked_at", "configured", "status", "task", "config", "error")
@@ -553,6 +581,15 @@ def public_alas_status(result: dict, binding: dict) -> dict:
     cleaned["can_edit"] = bool(binding.get("can_edit"))
     if cleaned.get("error"):
         cleaned["error"] = public_error_detail(cleaned["error"])
+    if user.get("role") != "admin" and cleaned.get("mode") == "redawn" and cleaned.get("task"):
+        try:
+            rules = await asyncio.to_thread(redawn_visibility.load_rules, user["username"])
+            visible = rules.visible(cleaned["task"])
+        except Exception as exc:
+            log.warning("REDAWN_TASK_VISIBILITY_FAILED error_type=%s", type(exc).__name__)
+            visible = False
+        if not visible:
+            cleaned["task"] = ""
     return cleaned
 
 
@@ -607,8 +644,7 @@ async def cached_public_alas_status(
             "config": config_name,
             "error": _alas_internal_error(exc),
         }
-    payload = public_alas_status(result, {**binding, "config_name": config_name})
-    payload.setdefault("mode", mode)
+    payload = await public_alas_status({"mode": mode, **result}, {**binding, "config_name": config_name}, user=user)
     payload["checked_at"] = int(time.time())
     if payload["mode"] == "redawn":
         return payload
@@ -643,8 +679,8 @@ def bound_alas_config_names(bindings: list[dict] | None = None) -> list[str]:
     return names
 
 
-def admin_runtime_alas_config_names() -> list[str]:
-    """Return the actual catalog, putting a valid native default first."""
+def admin_runtime_alas_config_names(*, prefer_default: bool = True) -> list[str]:
+    """Keep catalog order when bindings already supply the initial selection."""
     settings = alas.public_settings()
     if not settings.get("enabled") or not settings.get("token_set"):
         return []
@@ -654,7 +690,7 @@ def admin_runtime_alas_config_names() -> list[str]:
         log.warning("ALAS_ADMIN_CATALOG_FAILED error_type=%s", type(exc).__name__)
         return []
     names = _runtime_config_names(result)
-    if names and settings.get("mode") == "redawn":
+    if prefer_default and names and settings.get("mode") == "redawn":
         preferred = alas.legacy_config_name()
         if preferred in names:
             names.remove(preferred)

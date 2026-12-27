@@ -4,6 +4,8 @@
 
 ## 首次接入
 
+首次启动全新 Gate 且未预设管理员时，在 `/login` 自行设置管理员用户名并输入两次密码。直接从本机回环地址访问时无需初始化码；跨主机、反向代理或容器桥接时，按页面提示从 Gate 数据目录的 `admin_setup_code.txt` 读取一次性码。建号后自动登录，初始化入口关闭。已有用户和预设管理员继续正常登录，升级不会要求重新建号。
+
 1. 用原启动器或容器启动 ALAS++，确认浏览器能打开 ReDawnUI。记下 **WebUI 地址和访问密码**，不要使用 Gate 管理员密码、启动器的内部登录信息或 Gyre Token。
 2. 管理员在 Gate 打开 **ALAS 管理**（`/alas`）。新站点向导默认选择 **ReDawn · ALAS++ 原生 WebUI**。填入下表对应的地址和密码，点击 **验证并连接**。旧站点或已跳过向导的站点，从 **连接设置** 进入，选择 ReDawn，打开「启用 ALAS 服务」和所需的工作台开关，检查后保存。
 3. 在 **配置目录** 核对实例名、状态和当前任务。已连接但目录为空时，用 **新建实例**；从已有配置派生时，选中源实例再点 **复制实例**。复制后在原生面板核对模拟器、游戏包及推送目标，再决定是否启动。连接和刷新不会自动创建实例。
@@ -36,7 +38,16 @@ SCRCPYGATE_IMAGE=scrcpygate:redawngate docker compose -f compose.yaml up -d --no
 
 默认 Gate 登录地址是 `http://127.0.0.1:5000/login`。首次登录方式见 [Docker Compose](guide.zh.md#docker-compose)。后续重建也要指定本地镜像名，或在站点的 `.env` 中固定 `SCRCPYGATE_IMAGE=scrcpygate:redawngate`。使用桥接网络时，确认两个服务在同一网络或 WebUI 另有可达地址。
 
+## 管理员与任务可见性
+
+- 工作台把本设备关联的配置放在前面，再补齐上游其余实例。管理员可在浮窗或独立窗口切换实例、新建、复制、导入、导出、删除配置，以及修改自动启动和运行记忆。切换原生标签不改变投屏设备或工作台当前选项。删除实例前核对 Gate 中的同名绑定，避免日后同名配置继承旧授权。
+- 进入 **ALAS 管理 → 任务可见性**，选择全局默认或普通用户。可按分组、中文名、任务 ID 搜索；筛选时组操作仅修改匹配项。全局「默认」使用内置基线，用户「跟随」使用全局值，单独选择「显示」或「隐藏」优先。恢复默认只重置当前范围的草稿，需点保存。发生版本冲突时先记下草稿，再刷新合并。
+- 打开管理页的任务目录或点击「刷新目录」时，Gate 从 `schema.get` 读取菜单、参数中的任务和中文名称。规则按任务 ID 保存，改显示名、移动分组无需重设；新增或改 ID 的未知任务会列出，默认不向普通用户开放。暂时移除的任务保留历史覆盖。若上游增加新的专用接口或改变协议，仍需适配代理；目录刷新不会自动授予新接口权限。
+- 可见性不授予设备、编辑、运行权限，也不会停止后台任务。普通用户的菜单、搜索、配置、执行、状态与事件由服务端过滤。已有面板在权限变化后需重新鉴权。Gyre 保留原有固定策略。
+
 ## 升级、切换和回退
+
+本地固定标签的镜像不会随 Git 推送自动更新。先备份，再用新提交构建目标架构镜像，同时更新程序和静态资源；在生效的 Compose 项目中仅替换 Gate 的镜像并重建该服务，保留原卷、密钥、网络和端口。核对健康检查、原账号、设备、任务目录及原生面板后再清理旧镜像。回退时保留新数据快照，不要直接覆盖升级后产生的数据。
 
 - **已有 Gyre 站点**：旧库未写入 `alas_mode` 时按 Gyre 读取；已有令牌、非默认连接、绑定或跳过记录不会被首次向导自动覆盖。两种模式各自保存地址与凭据，一个站点同一时刻只启用一个上游。切换模式不复制 ALAS 实例或迁移其文件。
 - **切换前先核对绑定**：Gate 继续按配置名使用原有授权。两个上游的同名实例若不是同一账号，先暂停相关用户访问、解除或调整旧关联，再切换并复核设备、共享权限、退出守护和 OnePush 模板。切换后关闭旧浮窗并重新打开。找不到的实例不会由状态查询补建。
@@ -49,7 +60,7 @@ SCRCPYGATE_IMAGE=scrcpygate:redawngate docker compose -f compose.yaml up -d --no
 | 操作 | ReDawn 模式的行为 |
 | --- | --- |
 | 绑定设备 | 按原生 `serial`（来自 `Alas.Emulator.Serial`）与 Gate 已有设备的网络 `host:port` 唯一匹配。只补管理员缺失的关联，不覆盖手动绑定。`auto`、回环、USB、本地模拟器或多个候选请手动选择。普通用户始终需要授权。 |
-| 浮窗 | 每个浮窗固定一个实例，管理员也不能在该浮窗跨实例操作。概览、任务、日志、统计和舰队功能按权限提供。普通用户看不到真实设备字段及受限任务。全局设置、更新、远程访问、删除实例等请回原 WebUI 处理。 |
+| 浮窗与独立窗口 | 普通用户每个面板只访问选定的授权实例。新窗口经 `standalone=1` 鉴权后直接进入代理页，无外层工具栏。管理员可操作全部实例及允许的界面、OCR 等设置；更新、服务重启、远程访问和凭据仍在原 WebUI 管理。 |
 | 运行与停止 | 手动停止调用 `scheduler.stop`，会执行 ALAS 自己设置的收尾动作，**可能关闭游戏或模拟器**。运行中不做强制重启；更新中或断开时等待状态恢复。 |
 | 自动行为 | 健康巡检只报告，不拉起手动停止或异常的实例；账号到期或停用撤销访问，不代替用户停止任务。Gyre 的到期停止策略不变。 |
 | 退出后按需启动 | 按用户选择，默认关闭。开启后，最后一个页面离开约 60 秒，仍有运行权限且状态为 `stopped` / `error` 的关联实例才会尝试启动。若希望手动停止后一直保持停止，请关闭此项，并核对共享用户和 ALAS 本身的恢复设置。 |
@@ -68,10 +79,14 @@ SCRCPYGATE_IMAGE=scrcpygate:redawngate docker compose -f compose.yaml up -d --no
 - **上游连接**：[Python 客户端](../../app/redawn.py) / [Go 客户端](../../server/internal/alas/redawn.go)。先识别健康端点，再建立 v1 WebSocket；需要认证时由服务端调用 `auth.login`。目录与状态共用短期 `instances.list` 快照，直接使用 `currentTask`。写入后使快照失效。
 - **管理接口**：[Python 路由](../../app/routers/admin_alas.py) / [Go 路由](../../server/internal/api/alas.go)。`POST /api/admin/alas/instances` 接收 `{name, source?}`，只允许管理员显式新建或复制。原生 `PUT /api/admin/alas/config` 仅接受同名配置和读取时的 `revision`，目标须停止或异常；检查返回体 `ok`，版本冲突时 `status_code` 为 `409`。
 - **浮窗**：[共享权限表](../../static/shared/redawn-policy.json) 和 [页面适配脚本](../../static/shared/redawn-embed.js) 必须随包发布。权限由 [Python 面板](../../app/redawn_panel.py) 和 [Go 面板](../../server/internal/api/redawn_panel_rpc.go) 执行，不能只隐藏按钮。增加 RPC 时同时核对请求实例、响应结构、事件过滤及读写权限；`schema.get` 须保留原任务顺序。
+- **可见性**：`GET/PUT /api/admin/alas/redawn-visibility` 使用全局和用户两层版本；数据库 `settings` 的 `redawn_task_rules:` 前缀键保存显式覆盖。维护 [Python 规则](../../app/redawn_visibility.py) 和 [Go 规则](../../server/internal/api/redawn_visibility.go) 时同步验证两端。不要把继承值写成用户覆盖。
 - **验证**：以下检查使用隔离环境和模拟上游，不要求运行实际 ALAS。按改动范围选用，Go 集成命令的最后一个参数为本地构建的 Gate 可执行文件路径。
 
 ```sh
 python -m unittest tools.check_redawn_client tools.check_redawn_panel tools.check_runtime_setup
+python -m unittest tools.check_redawn_visibility tools.check_redawn_workbench
+python tools/check_initial_setup.py --python
+python tools/check_initial_setup.py --go /path/to/scrcpygate
 go -C server test -mod=readonly ./internal/alas ./internal/api -run Redawn
 python tools/check_redawn_integration.py --python
 python tools/check_redawn_integration.py --go /path/to/scrcpygate

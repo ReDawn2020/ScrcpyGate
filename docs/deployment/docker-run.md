@@ -28,10 +28,10 @@ For a repeatable deployment, set `IMAGE` to the immutable
 and pull it. `latest` is created only by a stable version release, so it may not
 exist yet. A private fork's package requires a registry login with pull access.
 
-Alternatively, build from source:
+For web-based administrator setup, build the `ReDawnGate` branch instead of pulling a published image:
 
 ```sh
-git clone https://github.com/Ange-Katrina/ScrcpyGate.git
+git clone --branch ReDawnGate --single-branch https://github.com/ReDawn2020/ScrcpyGate.git
 cd ScrcpyGate
 IMAGE=scrcpygate:local
 docker build -t "$IMAGE" .                       # slow network: add --build-arg PIP_INDEX_URL=<mirror>
@@ -49,18 +49,19 @@ by that user, otherwise the app exits at startup with a `PermissionError` on
 mkdir -p ./data && sudo chown -R 100:101 ./data
 ```
 
+After starting **either** network mode below, open the [login page](http://127.0.0.1:5000/login). On a fresh `ReDawnGate` database, choose an administrator username and confirm your password (at least 12 characters by default) to sign in. Existing and migrated accounts keep their credentials.
+
+Direct loopback access needs no code. For bridge, remote or proxied access, run `sudo cat ./data/admin_setup_code.txt` on the host if prompted. This private one-time code (`0600`) is not a password. Never share it; the service deletes the file after setup.
+
+To preconfigure `admin` instead, mount a secret and set `INITIAL_ADMIN_PASSWORD_FILE` to its container path, or use `read -rs INITIAL_ADMIN_PASSWORD && export INITIAL_ADMIN_PASSWORD` in Bash and add `-e INITIAL_ADMIN_PASSWORD` to `docker run`. Do not set both.
+
 ## 3. Bridge networking with a published port
 
-This is what [`compose.yaml`](../../compose.yaml) does. Read the first-run admin password without
-echoing it — at least `MIN_PASSWORD_LENGTH` (12) characters — and pass the variable **by name**
-so the password never appears on the command line or in your shell history:
+This mirrors [`compose.yaml`](../../compose.yaml):
 
 ```sh
-read -rs INITIAL_ADMIN_PASSWORD && export INITIAL_ADMIN_PASSWORD
-
 docker run -d --name scrcpygate --restart unless-stopped \
   -p 127.0.0.1:5000:5000 \
-  -e INITIAL_ADMIN_PASSWORD \
   -e PUBLIC_BASE_URL=http://127.0.0.1:5000 \
   -e ALLOWED_HOSTS=127.0.0.1,localhost \
   --cap-drop ALL --security-opt no-new-privileges \
@@ -80,11 +81,8 @@ container binds the host port itself through `WEB_SCRCPY_BIND` / `WEB_SCRCPY_POR
 `127.0.0.1` inside the container **is the host**:
 
 ```sh
-read -rs INITIAL_ADMIN_PASSWORD && export INITIAL_ADMIN_PASSWORD
-
 docker run -d --name scrcpygate --restart unless-stopped --net=host \
-  -e WEB_SCRCPY_BIND=0.0.0.0 -e WEB_SCRCPY_PORT=5000 \
-  -e INITIAL_ADMIN_PASSWORD \
+  -e WEB_SCRCPY_BIND=127.0.0.1 -e WEB_SCRCPY_PORT=5000 \
   -e PUBLIC_BASE_URL=http://127.0.0.1:5000 \
   -e ALLOWED_HOSTS=127.0.0.1,localhost \
   -e ADB_SERVER_SOCKET=tcp:127.0.0.1:5037 \
@@ -141,21 +139,19 @@ The in-container CLI is the same one the Compose instructions use; only the comm
 differs:
 
 ```sh
-docker exec scrcpygate python -m app.cli reset-admin
 docker exec scrcpygate python -m app.cli generate-alas-key
 docker exec scrcpygate python -m app.cli alas-token-status
 ```
 
-Password output requires an explicit opt-in per invocation, for example:
+To reset the password for `admin` or the sole administrator, explicitly authorize password output for that invocation:
 
 ```sh
 docker exec -e SCRCPYGATE_SHOW_GENERATED_PASSWORD=true scrcpygate python -m app.cli reset-admin
 ```
 
-Health endpoint: `GET /healthz`. If you omitted `INITIAL_ADMIN_PASSWORD` when the admin account
-was first created, the generated password was written to `data/initial_admin_password.txt`
-(mode `0600`) and removed after password change/reset or cleanup after 24 hours; if that file is gone too, the command above is the way
-back in.
+**Older published images only:** Without a preset password, sign in as `admin` with the generated password in `./data/initial_admin_password.txt` (`0600`). Change it on first login. The file is removed on password change/reset or during cleanup after 24 hours.
+
+Health endpoint: `GET /healthz`.
 
 ## Mapping back to Compose
 

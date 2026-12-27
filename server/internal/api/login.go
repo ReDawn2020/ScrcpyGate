@@ -18,11 +18,26 @@ func (s *Server) challenge(w http.ResponseWriter, r *http.Request) {
 	u := current(r)
 	st := s.guard.Status(u.ip, "")
 	w.Header().Set("Pragma", "no-cache")
+	if r.URL.Query().Get("status") == "1" {
+		pending, err := s.db.AdminSetupPending()
+		if err != nil {
+			fail(w, 503, "setup status unavailable")
+			return
+		}
+		m := M{"challenge": nil, "captcha_enabled": st.Enabled && st.Captcha, "captcha_required": st.Required,
+			"setup_required": pending, "setup_code_required": pending && setupCodeRequired(r),
+			"min_password_length": s.cfg.Int("MIN_PASSWORD_LENGTH", 12)}
+		if st.Retry > 0 {
+			m["locked"] = M{"retry_after_ms": st.Retry * 1000, "failures": st.Failures}
+		}
+		reply(w, 200, m)
+		return
+	}
 	if st.Retry > 0 {
 		reply(w, 200, M{"challenge": nil, "locked": M{"retry_after_ms": st.Retry * 1000, "failures": st.Failures}})
 		return
 	}
-	if !st.Enabled || !st.Captcha || r.URL.Query().Get("status") == "1" {
+	if !st.Enabled || !st.Captcha {
 		reply(w, 200, M{"challenge": nil, "captcha_enabled": st.Enabled && st.Captcha, "captcha_required": st.Required})
 		return
 	}
@@ -56,17 +71,25 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	u := current(r)
 	u.action = "login_failed"
 	var data struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
-		Proof    string `json:"proof"`
-		Remember bool   `json:"remember"`
+		Username        string `json:"username"`
+		Password        string `json:"password"`
+		Proof           string `json:"proof"`
+		Remember        bool   `json:"remember"`
+		Setup           bool   `json:"setup"`
+		ConfirmPassword string `json:"confirm_password"`
+		SetupCode       string `json:"setup_code"`
 	}
 	if !body(w, r, &data) {
 		return
 	}
 	name := strings.TrimSpace(data.Username)
 	u.Name = clip(name, 64)
-	if name == "" || len([]rune(name)) > 64 || data.Password == "" {
+	if data.Setup {
+		if !validAccountName(name) || data.Password != data.ConfirmPassword || !auth.ValidPassword(name, data.Password, s.cfg.Int("MIN_PASSWORD_LENGTH", 12)) {
+			reply(w, 400, M{"code": "SETUP_INVALID", "message": "请检查用户名、密码和确认密码"})
+			return
+		}
+	} else if name == "" || len([]rune(name)) > 64 || data.Password == "" {
 		reply(w, 400, M{"code": "AUTH_INPUT_INVALID", "message": "请输入用户名和密码"})
 		return
 	}
@@ -97,6 +120,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	if reserved.Required && !st.Required {
 		reply(w, 400, M{"code": "CAPTCHA_REQUIRED", "failures": reserved.Failures})
+		return
+	}
+	if data.Setup && !s.setupAdmin(w, r, name, data.Password, data.SetupCode) {
 		return
 	}
 	sid, age, e := s.guard.Login(s.cfg, name, data.Password, u.ip, clip(r.UserAgent(), 256), clip(r.Header.Get("X-Device-ID"), 64), u.sid, data.Remember)

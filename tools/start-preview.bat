@@ -19,7 +19,7 @@ set "PUBLIC_BASE_URL="
 set "ALAS_EMBED_ORIGIN="
 set "SCRCPYGATE_CONFIG_FILE="
 echo Open http://127.0.0.1:15000/login
-echo First login: admin  -  see preview-data\initial_admin_password.txt
+echo First visit: choose your administrator username and password on the login page.
 echo Press Ctrl+C to stop.
 "%CD%\scrcpygate.exe" serve
 if errorlevel 1 pause

@@ -9,7 +9,7 @@ from dataclasses import replace
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, HTTPException, Request, Response, WebSocket
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 
 from .. import alas, alas_gateway, i18n, redawn_panel, security, storage
 from .. import alas_embed_content as embed_content
@@ -55,23 +55,30 @@ def _static_cache_device_context(decision, binding: dict | None) -> str:
     return storage.public_device_id(bound_device) if bound_device else ""
 
 
+def _panel_binding(user: dict, device_id, requested, native: bool):
+    # An administrator can enter the native setup wizard before a first instance
+    # exists. Never create an assignment or grant this fallback to task controls.
+    admin = user.get("role") == "admin"
+    if native and admin and not requested:
+        return {"config_name": "", "device_id": device_id, "can_run": True, "can_edit": True}
+    return alas_binding_for_user(user, allow_admin_global=admin, config_name=requested, device_id=device_id)
+
+
 @router.get("/alas/embed")
 @router.get("/alas/embed/", response_class=HTMLResponse)
 async def alas_embed_page(request: Request):
-    """返回 ALAS 原页面 iframe 外壳入口。"""
+    """Open a frame or hand the same authorized target to a standalone tab."""
     redirect = redirect_to_login(request)
     if redirect:
         return redirect
     user = security.require_active_user(request)
-    requested = str(request.query_params.get("config") or "").strip()
+    native = await asyncio.to_thread(alas.current_mode) == "redawn"
+    selectors = [value.strip() for key, value in request.query_params.multi_items() if key.lower() in CONFIG_QUERY_KEYS]
+    if (len(selectors) > 1 or selectors == [""] or len(request.query_params.getlist("device_id")) > 1):
+        raise HTTPException(status_code=400, detail=i18n.translate("server.error.invalid_alas_config"))
+    requested = selectors[0] if selectors else None
     device_id = await asyncio.to_thread(alas_device_for_user, user, request.query_params.get("device_id"))
-    binding = await asyncio.to_thread(
-        alas_binding_for_user,
-        user,
-        allow_admin_global=user.get("role") == "admin",
-        config_name=requested or None,
-        device_id=device_id,
-    )
+    binding = await asyncio.to_thread(_panel_binding, user, device_id, requested, native)
     if user.get("role") != "admin" and binding and device_id is None and binding.get("device_id"):
         bound_device_id = str(binding.get("device_id") or "").strip()
         if await asyncio.to_thread(storage.user_can, user["username"], bound_device_id, "view"):
@@ -96,13 +103,15 @@ async def alas_embed_page(request: Request):
             status_code=400 if requested else 403,
             detail=i18n.translate("server.error.invalid_alas_config"),
         )
-    legacy_admin = user.get("role") == "admin" and await asyncio.to_thread(alas.current_mode) == "gyre"
-    config_name = alas.sanitize_config_name(binding.get("config_name"))
-    proxy_params = {"config": config_name}
+    legacy_admin = user.get("role") == "admin" and not native
+    config_name = alas.sanitize_config_name(binding["config_name"]) if binding.get("config_name") else ""
+    proxy_params = {"config": config_name} if config_name else {}
     if device_id:
         proxy_params["device_id"] = storage.public_device_id(device_id)
     pin = not legacy_admin or bool(requested or device_id)
-    fallback_src = f"/alas/embed/proxy/?{urlencode(proxy_params)}" if pin else "/alas/embed/proxy/"
+    if not pin:
+        proxy_params.clear()
+    fallback_src = "/alas/embed/proxy/" + ("?" + urlencode(proxy_params) if proxy_params else "")
     iframe_src = _gateway_iframe_src(
         request,
         user,
@@ -117,13 +126,19 @@ async def alas_embed_page(request: Request):
         target_type="alas_config" if requested or not legacy_admin else "alas_shell",
         target_id=config_name if requested or not legacy_admin else "admin",
     )
-    if legacy_admin:
+    if request.query_params.get("standalone") == "1":
+        return RedirectResponse(iframe_src, status_code=303, headers={
+            "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+        })
+    if user.get("role") == "admin":
         title = i18n.translate("alas.shell.admin_title")
         message = i18n.translate("alas.shell.admin_message")
     else:
         title = i18n.translate("alas.shell.user_title", config=config_name)
         message = i18n.translate("alas.shell.bound_message", config=config_name)
-    return HTMLResponse(embed_content.embed_shell_html(title, iframe_src, message))
+    # Clicking the shell's button must issue a new single-use gateway ticket.
+    standalone = "/alas/embed/?" + urlencode({**proxy_params, "standalone": "1"})
+    return HTMLResponse(embed_content.embed_shell_html(title, iframe_src, message, standalone))
 
 
 def _denied_proxy_response(request: Request, user: dict, binding: dict | None, decision, path: str):
@@ -355,13 +370,7 @@ async def alas_embed_proxy(request: Request, path: str = ""):
             raise HTTPException(status_code=403, detail=i18n.translate("server.security.forbidden"))
         query_params.setdefault("config", [gateway_record.config_name])
         requested_config = gateway_record.config_name
-    binding = await asyncio.to_thread(
-        alas_binding_for_user,
-        user,
-        allow_admin_global=user.get("role") == "admin",
-        config_name=requested_config,
-        device_id=device_id,
-    )
+    binding = await asyncio.to_thread(_panel_binding, user, device_id, requested_config, native)
     if native:
         if context_free and not gateway_record and not binding:
             binding = await asyncio.to_thread(_asset_binding, user)
@@ -371,7 +380,7 @@ async def alas_embed_proxy(request: Request, path: str = ""):
         if not decision.allowed:
             return _denied_proxy_response(request, user, binding, decision, path)
         _require_alas_proxy_enabled(request, user, binding, path, settings)
-        return await redawn_panel.proxy_http(request, settings["base_url"], path, decision)
+        return await redawn_panel.proxy_http(request, settings["base_url"], path, decision, username=user["username"])
     readonly_static_request = embed_policy.is_readonly_static_request(request.method, path)
     missing_device_context = bool(
         user.get("role") != "admin"
@@ -528,13 +537,7 @@ async def alas_embed_websocket(websocket: WebSocket, path: str = ""):
             return
         query_params.setdefault("config", [gateway_record.config_name])
         requested_config = gateway_record.config_name
-    binding = await asyncio.to_thread(
-        alas_binding_for_user,
-        user,
-        allow_admin_global=user.get("role") == "admin",
-        config_name=requested_config,
-        device_id=device_id,
-    )
+    binding = await asyncio.to_thread(_panel_binding, user, device_id, requested_config, native)
     missing_device_context = bool(
         user.get("role") != "admin"
         and binding

@@ -14,7 +14,7 @@ import urllib.request
 from release_manifest import _release_files
 
 
-def authenticate(base, password, replacement=None, *, rejected=False, remember=False, forced=None):
+def authenticate(base, password, replacement=None, *, rejected=False, remember=False, forced=None, setup_code=None):
     jar = http.cookiejar.CookieJar()
     client = urllib.request.build_opener(
         urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(jar)
@@ -31,7 +31,10 @@ def authenticate(base, password, replacement=None, *, rejected=False, remember=F
             return json.load(response)
 
     try:
-        session = request("/api/auth/login", {"username": "admin", "password": password, "remember": remember})
+        data = {"username": "admin", "password": password, "remember": remember}
+        if setup_code is not None:
+            data.update(setup=True, setup_code=setup_code, confirm_password=password)
+        session = request("/api/auth/login", data)
     except urllib.error.HTTPError as exc:
         if rejected and exc.code == 401 and json.load(exc).get("code") == "AUTH_INVALID":
             return
@@ -86,7 +89,7 @@ def check(root, image, mode, port):
         subprocess.run(["docker", "run", "--rm", "--user", "0", "-v", f"{data}:/data",
                         image, "chown", "-R", user, "/data"], check=True)
 
-    probe = "from pathlib import Path; p=Path('/app/data/initial_admin_password.txt'); "
+    probe = "from pathlib import Path; p=Path('/app/data/admin_setup_code.txt'); "
     print(f"Checking {file}: fresh data", flush=True)
     try:
         if mode == "bridge":
@@ -100,33 +103,33 @@ def check(root, image, mode, port):
             compose("build")
         owner("app:app")
         start()
+        password = configured or secrets.token_urlsafe(24)
         if configured:
             inside(probe + "assert not p.exists()")
-            password = configured
         else:
-            password = inside(probe + "assert p.stat().st_mode & 0o777 == 0o600; print(p.read_text())")
-            if not password:
-                raise RuntimeError("Empty recovery file")
+            code = inside(probe + "assert p.stat().st_mode & 0o777 == 0o600; print(p.read_text())")
+            if not code:
+                raise RuntimeError("Empty setup code")
             inside("from app import storage; assert not storage.init_db()")
         print(f"Checking {file}: recreate before login", flush=True)
-        env["INITIAL_ADMIN_PASSWORD"] = secrets.token_urlsafe(24)
         start()
-        if not configured and password != inside(probe + "print(p.read_text())"):
-            raise RuntimeError("Recovery file changed across recreation")
+        if not configured:
+            if code != inside(probe + "print(p.read_text())"):
+                raise RuntimeError("Setup code changed across recreation")
+            authenticate(base, password, setup_code=code, forced=False)
+            inside(probe + "assert not p.exists()")
         if mode == "host":
-            authenticate(base, password)
-            inside(probe + "import os; os.utime(p, (1, 1)); from app import storage; "
-                   "storage.run_storage_maintenance(); assert not p.exists()")
             authenticate(base, password)
             password = compose("exec", "-T", "-e", "SCRCPYGATE_SHOW_GENERATED_PASSWORD=true",
                                "scrcpygate", "python", "-m", "app.cli", "reset-admin",
                                capture=True).strip()
             inside(probe + "assert not p.exists()")
         replacement = secrets.token_urlsafe(24)
-        authenticate(base, password, replacement, forced=not configured)
+        authenticate(base, password, replacement, forced=mode == "host")
         inside(probe + "assert not p.exists()")
         remembered = authenticate(base, replacement, remember=True, forced=False)
         print(f"Checking {file}: recreate after password change", flush=True)
+        env["INITIAL_ADMIN_PASSWORD"] = secrets.token_urlsafe(24)
         start()
         inside(probe + "assert not p.exists()")
         with remembered.open(base + "/api/me", timeout=15) as response:

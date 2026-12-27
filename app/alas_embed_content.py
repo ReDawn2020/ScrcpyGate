@@ -23,10 +23,14 @@ from .static_assets import asset_url
 
 log = logging.getLogger("webscrcpy.alas_embed")
 
-def embed_shell_html(title: str, iframe_src: str, message: str = "") -> str:
+def embed_shell_html(
+    title: str, iframe_src: str, message: str = "", standalone_url: str = "/alas/embed/?standalone=1",
+) -> str:
     """生成 ScrcpyGate ALAS iframe 外壳页面。"""
     safe_title = escape(title)
     safe_src = escape(iframe_src, quote=True)
+    # Only the frame can consume iframe_src's one-time gateway ticket.
+    safe_standalone = escape(standalone_url, quote=True)
     safe_message = escape(message)
     safe_toolbar_label = escape(i18n.translate("alas.shell.toolbar_label"), quote=True)
     safe_connecting = escape(i18n.translate("alas.shell.connecting"))
@@ -93,7 +97,7 @@ def embed_shell_html(title: str, iframe_src: str, message: str = "") -> str:
         </select>
       </div>
       <button id="refreshFrame" class="alas-shell-button" type="button">{safe_refresh}</button>
-      <a class="alas-shell-button" href="" target="_blank" rel="noopener noreferrer">{safe_open_new_window}</a>
+      <a class="alas-shell-button" href="{safe_standalone}" target="_blank" rel="noopener noreferrer">{safe_open_new_window}</a>
       <a class="alas-shell-button" href="/">{safe_back}</a>
     </div>
   </header>
@@ -130,7 +134,7 @@ def embed_shell_html(title: str, iframe_src: str, message: str = "") -> str:
           <h1>{safe_noscript_title}</h1>
           <p>{safe_noscript_detail}</p>
           <div class="alas-shell-state-actions">
-            <a class="alas-shell-button primary" href="{safe_src}" target="_blank" rel="noopener noreferrer">{safe_open_new_window}</a>
+            <a class="alas-shell-button primary" href="{safe_standalone}" target="_blank" rel="noopener noreferrer">{safe_open_new_window}</a>
             <a class="alas-shell-button" href="/">{safe_return_scrcpygate}</a>
           </div>
         </div>

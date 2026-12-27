@@ -29,18 +29,18 @@ ScrcpyGate is a self-hosted [scrcpy](https://github.com/Genymobile/scrcpy) gatew
 Use a Linux host that can reach your Android devices. Install Git, Docker Engine and Docker Compose plugin 2.24.0 or later, then run the installer.
 
 ```sh
-git clone --branch dev --single-branch https://github.com/Ange-Katrina/ScrcpyGate.git
+git clone --branch ReDawnGate --single-branch https://github.com/ReDawn2020/ScrcpyGate.git
 cd ScrcpyGate
 docker compose version
-./deploy.sh --install
+./deploy.sh --build-from-source
 ```
 
-1. **Sign in.** Save the password printed by the installer. Open [127.0.0.1:5000](http://127.0.0.1:5000) on the host, sign in as `admin` and change the password. For a remote server, use an [SSH tunnel](docs/deployment/guide.md#quick-start).
+1. **Create the administrator account.** Open the [login page](http://127.0.0.1:5000/login) on the host. On a fresh install, choose a username, enter a password (at least 12 characters by default) and confirm it to sign in. If prompted, enter the one-time code from `./data/admin_setup_code.txt`. Keep it private. See [first login and remote access](docs/deployment/guide.md#quick-start).
 2. **Connect a device.** Enable debugging and open **Admin → Devices → Add device**. Enter the ADB address, for example `192.0.2.10:5555`, using the actual connection port. Approve the device prompt if shown. For USB, configure [host networking](docs/deployment/guide.md#host-network-and-usb) first.
 3. **Start viewing.** Select the device in the workbench and start the stream. Choose **Acquire control** to send touch or keyboard input.
 
 > [!NOTE]
-> The installer pulls the published `dev` image. To build the checkout instead, replace the last command with `./deploy.sh --build-from-source`. Before sharing access, configure an [HTTPS proxy with WebSocket support](docs/deployment/guide.md#security-model) and keep ADB on a private network.
+> Web setup requires the `ReDawnGate` source build above. `./deploy.sh --install` defaults to the published `dev` image; [older images](docs/deployment/guide.md#docker-compose) use `admin` and an initial password. Before sharing access, configure an [HTTPS proxy with WebSocket support](docs/deployment/guide.md#security-model) and keep ADB on a private network.
 
 ## Screenshots
 
@@ -61,7 +61,7 @@ docker compose version
 
 **Gyre / legacy Runtime:** Existing addresses, tokens and bindings remain usable. Only this mode needs the offline companion or an existing Runtime. Select **Gyre → Enter manually** and verify the address and token. See [installation, upgrades and rollback](docs/deployment/guide.md#connect-alas).
 
-The workbench opens the native ALAS interface in a floating window. ScrcpyGate checks the device and configuration binding for regular users. The optional Runtime field API is independent of this interface.
+The workbench opens the native ALAS interface in a floating window. In ReDawn, administrators can manage multiple instances; regular users can access only the selected instance bound to their device and account. The optional Runtime field API is independent of this interface.
 
 [See network examples, user bindings and troubleshooting →](docs/deployment/guide.md#connect-alas)
 

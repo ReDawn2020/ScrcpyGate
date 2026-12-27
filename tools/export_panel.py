@@ -16,7 +16,7 @@ def assets():
             ui = json.loads(full)
             ui["messages"] = {k: ui["messages"][k] for k in ("meta", "common", "alas")}
             small = json.dumps(ui, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
-            shell = alas_embed_content.embed_shell_html("SG_TITLE", "SG_URL", "SG_MESSAGE")
+            shell = alas_embed_content.embed_shell_html("SG_TITLE", "SG_URL", "SG_MESSAGE", "SG_STANDALONE")
             yield f"shell-{locale}.html", shell.replace(full, small)
         finally:
             i18n.reset_current_locale(token)

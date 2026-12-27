@@ -77,7 +77,8 @@ func (s *Server) chooseBinding(u *request, device, name string) (assignment, boo
 	return s.chooseRuntimeBinding(context.Background(), u, runtimeSettings{}, device, name)
 }
 
-// Only an unbound administrator may fall back to the actual runtime catalog.
+// Bindings take priority for implicit selection. An administrator may also
+// select another native instance without creating a device assignment.
 func (s *Server) chooseRuntimeBinding(ctx context.Context, u *request, v runtimeSettings, device, name string) (assignment, bool) {
 	rows, e := s.assignments(u, device)
 	if e != nil {
@@ -98,6 +99,70 @@ func (s *Server) chooseRuntimeBinding(ctx context.Context, u *request, v runtime
 		return assignment{Name: name, Device: s.db.PublicID(device), Run: true, Edit: true, Default: true}, name != ""
 	}
 	return assignment{}, false
+}
+
+// workbenchConfigs preserves the stored order and default before appending
+// admin-only choices. A failed native catalog read never invents a name.
+func (s *Server) workbenchConfigs(ctx context.Context, u *request, v runtimeSettings, device string) (M, error) {
+	rows, err := s.assignments(u, device)
+	if err != nil {
+		return nil, err
+	}
+	def := ""
+	for _, a := range rows {
+		if a.Default || len(rows) == 1 {
+			def = a.Name
+			break
+		}
+	}
+	native := v.client.IsRedawn()
+	if u.Role == "admin" && (native || len(rows) == 0) {
+		var names []string
+		if device != "" || native {
+			names, _ = v.activeClient().Catalog(ctx)
+		}
+		if len(names) == 0 && !native {
+			names = []string{v.name}
+		}
+		preferred := ""
+		if len(rows) == 0 {
+			preferred = v.preferredInstance(names)
+			def = preferred
+		}
+		seen := make(map[string]bool, len(rows))
+		for _, a := range rows {
+			seen[strings.ToLower(a.Name)] = true
+		}
+		publicID := s.db.PublicID(device)
+		for _, n := range names {
+			key := strings.ToLower(n)
+			if native {
+				if seen[key] || n != preferred && strings.EqualFold(n, preferred) {
+					continue
+				}
+				seen[key] = true
+			}
+			rows = append(rows, assignment{
+				Name: n, Device: publicID, Run: true, Edit: true,
+				Default: n == preferred, Fallback: native,
+			})
+		}
+	}
+	return M{"mode": v.mode, "configs": rows, "default_config": def}, nil
+}
+
+// Only edit the per-request projection, not the shared native instance cache.
+func (s *Server) workbenchStatus(ctx context.Context, u *request, v runtimeSettings, a assignment) M {
+	status := v.runtimeStatus(ctx, a.Name)
+	status["can_run"] = a.Run
+	status["can_edit"] = a.Edit
+	if task, _ := status["task"].(string); task != "" && v.client.IsRedawn() && u.Role != "admin" {
+		rules, err := s.loadRedawnRules(u.Name)
+		if err != nil || !rules.Visible(task) {
+			status["task"] = ""
+		}
+	}
+	return status
 }
 
 // workbenchAlas implements workbench status, configuration selection and explicit task actions.
@@ -165,32 +230,12 @@ func (s *Server) workbenchAlas(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasSuffix(r.URL.Path, "/configs") {
-		rows, e := s.assignments(u, device)
+		configs, e := s.workbenchConfigs(r.Context(), u, v, device)
 		if e != nil {
 			fail(w, 503, "permissions unavailable")
 			return
 		}
-		if u.Role == "admin" && len(rows) == 0 {
-			var names []string
-			if device != "" || v.client.IsRedawn() {
-				names, _ = v.activeClient().Catalog(r.Context())
-			}
-			if len(names) == 0 && !v.client.IsRedawn() {
-				names = []string{v.name}
-			}
-			preferred := v.preferredInstance(names)
-			for _, n := range names {
-				rows = append(rows, assignment{Name: n, Device: s.db.PublicID(device), Run: true, Edit: true, Default: n == preferred})
-			}
-		}
-		def := ""
-		for _, a := range rows {
-			if a.Default || len(rows) == 1 {
-				def = a.Name
-				break
-			}
-		}
-		reply(w, 200, M{"mode": v.mode, "configs": rows, "default_config": def})
+		reply(w, 200, configs)
 		return
 	}
 	a, ok := s.chooseRuntimeBinding(r.Context(), u, v, device, name)
@@ -203,10 +248,7 @@ func (s *Server) workbenchAlas(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if action == "" {
-		status := v.runtimeStatus(r.Context(), a.Name)
-		status["can_run"] = a.Run
-		status["can_edit"] = a.Edit
-		reply(w, 200, status)
+		reply(w, 200, s.workbenchStatus(r.Context(), u, v, a))
 		return
 	}
 	if !a.Run {
@@ -228,10 +270,7 @@ func (s *Server) workbenchAlas(w http.ResponseWriter, r *http.Request) {
 	}
 	result := v.control(r.Context(), action, a.Name, allowed)
 	if result["ok"] == true {
-		status := v.runtimeStatus(r.Context(), a.Name)
-		status["can_run"] = a.Run
-		status["can_edit"] = a.Edit
-		result["alas"] = status
+		result["alas"] = s.workbenchStatus(r.Context(), u, v, a)
 	} else {
 		u.reason = "runtime_operation_failed"
 	}

@@ -1512,6 +1512,7 @@
       function openUrl(name, deviceId) {
         var query = ['config=' + encodeURIComponent(name)];
         if (deviceId) query.push('device_id=' + encodeURIComponent(deviceId));
+        if (settings.mode === 'redawn') query.push('standalone=1');
         return '/alas/embed/?' + query.join('&');
       }
       // 逐配置状态:每行显示各自状态,而不是共享同一个总体状态。
@@ -1617,6 +1618,7 @@
            true
          ),
          mode: settings.mode || (settings.base_url || settings.token_set || settings.enabled ? 'gyre' : 'redawn'),
+         openUrl: settings.mode === 'redawn' && settings.enabled && settings.token_set ? '/alas/embed/?standalone=1' : '',
          runtimeUrl: settings.base_url || '',
          redawnUrl: settings.redawn_url || '',
          gyreUrl: settings.gyre_url || '',
@@ -7359,12 +7361,18 @@
 
   function handlerAuthLogin(opts) {
     var body = (opts && opts.body) || {};
-    return apiPost('/api/auth/login', {
+    var request = {
       username: body.username,
       password: body.password,
       remember: body.remember === true,
       proof: body.proof || undefined
-    }).then(function (payload) {
+    };
+    if (body.setup === true) {
+      request.setup = true;
+      request.confirm_password = body.confirm_password;
+      request.setup_code = body.setup_code || '';
+    }
+    return apiPost('/api/auth/login', request).then(function (payload) {
       updateCsrfMeta(payload && payload.csrf_token);
       return payload;
     });
@@ -7940,6 +7948,12 @@
         force: true, cache: false, coalesce: false, timeout: opts.body && ['install', 'start'].indexOf(opts.body.action) >= 0 ? 110000 : 25000 });
     },
     'alas.overview': handlerAlasOverview,
+    'alas.redawnVisibility': function (opts) {
+      return apiRequest('/api/admin/alas/redawn-visibility', { query: opts.query, force: true, cache: false });
+    },
+    'alas.redawnVisibility.update': function (opts) {
+      return apiPut('/api/admin/alas/redawn-visibility', opts.body);
+    },
     'alas.settings.update': handlerAlasSettingsUpdate,
     'alas.instances.create': function (opts) {
       var req = { name: opts.body.name };

@@ -163,7 +163,10 @@ func (s *Server) gatewayExchange(w http.ResponseWriter, r *http.Request) {
 		same = http.SameSiteNoneMode
 	}
 	http.SetCookie(w, &http.Cookie{Name: "scrcpygate_alas_sid_" + record.context, Value: value, MaxAge: 43200, Path: "/", Secure: secure, HttpOnly: true, SameSite: same})
-	q := url.Values{"config": {a.Name}, "sg_ctx": {record.context}}
+	q := url.Values{"sg_ctx": {record.context}}
+	if a.Name != "" {
+		q.Set("config", a.Name)
+	}
 	if a.Device != "" {
 		q.Set("device_id", a.Device)
 	}

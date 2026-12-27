@@ -206,6 +206,8 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 		r.Post("/api/admin/alas/setup", s.alasSetup)
 		r.Post("/api/admin/alas/check", s.alasCheck)
 		r.Post("/api/admin/alas/instances", s.alasInstances)
+		r.Get("/api/admin/alas/redawn-visibility", s.redawnVisibility)
+		r.Put("/api/admin/alas/redawn-visibility", s.redawnVisibility)
 		r.Get("/api/admin/alas/configs", s.alasCatalog)
 		r.Get("/api/admin/alas/config", s.alasConfig)
 		r.Put("/api/admin/alas/config", s.alasConfig)

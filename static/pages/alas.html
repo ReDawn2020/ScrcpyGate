@@ -93,7 +93,7 @@
             <div class="alas-head-actions">
               <button class="btn-ghost" type="button" id="alasDownloadBtn" data-alas-download hidden><i data-lucide="download"></i><span>下载配套包</span></button>
               <button class="btn-ghost" id="alasRefreshAllBtn" type="button" title="刷新" aria-label="刷新"><i data-lucide="refresh-cw"></i><span>刷新</span></button>
-              <a class="btn-ghost" id="alasOpenPageBtn" href="#" target="_blank" rel="noopener" aria-disabled="true"><i data-lucide="external-link"></i><span>打开 ALAS</span></a>
+              <a class="btn-ghost" id="alasOpenPageBtn" href="#" target="_blank" rel="noopener" aria-disabled="true" hidden><i data-lucide="external-link"></i><span>打开 ALAS</span></a>
               <button class="btn-ghost" id="alasConnBtn" type="button"><i data-lucide="settings"></i><span>连接设置</span></button>
             </div>
           </div>
@@ -109,7 +109,7 @@
           <div class="alas-tabs" role="tablist" aria-label="ALAS 管理视图">
             <button class="alas-tab active" type="button" role="tab" aria-selected="true" data-view="users" id="alasViewTabUsers">用户与归属<span class="alas-tab-count" id="alasTabUsersBadge">0</span></button>
             <button class="alas-tab" type="button" role="tab" aria-selected="false" data-view="configs" id="alasViewTabConfigs">配置目录<span class="alas-tab-count" id="alasTabConfigsBadge">0</span></button>
-            <button class="alas-tab" type="button" role="tab" aria-selected="false" data-view="features" id="alasViewTabFeatures">隐藏范围<span class="alas-tab-count" id="alasTabFeaturesBadge">0</span></button>
+            <button class="alas-tab" type="button" role="tab" aria-selected="false" data-view="features" id="alasViewTabFeatures"><span id="alasFeaturesTitle">任务可见性</span><span class="alas-tab-count" id="alasTabFeaturesBadge" hidden>0</span></button>
           </div>
 
           <!-- ============ 用户与归属视图 ============ -->
@@ -137,7 +137,10 @@
                   <span class="alas-avatar" id="alasUserDetailAvatar">A</span>
                   <div><h2 id="alasUserDetailName" data-i18n-skip>—</h2><p id="alasUserDetailMeta">—</p></div>
                 </div>
-                <button class="btn-primary alas-btn-sm" id="alasAddRelBtn" type="button"><i data-lucide="plus"></i>新增关联</button>
+                <div class="alas-user-actions">
+                  <button class="btn-ghost alas-btn-ghost-sm" id="alasUserRulesBtn" type="button" hidden><i data-lucide="eye"></i><span>任务可见性</span></button>
+                  <button class="btn-primary alas-btn-sm" id="alasAddRelBtn" type="button"><i data-lucide="plus"></i>新增关联</button>
+                </div>
               </div>
               <div class="alas-alert" id="alasUserAlert" hidden>
                 <span class="alas-alert-copy"><i data-lucide="triangle-alert"></i><span id="alasUserAlertText">存在历史归属冲突</span></span>
@@ -196,17 +199,39 @@
             </section>
           </section>
 
-          <!-- ============ 隐藏范围（只读）视图 ============ -->
+          <!-- ============ 隐藏范围：ReDawn 可编辑，Gyre 只读 ============ -->
           <section class="alas-workspace alas-workspace-single" id="alasViewFeatures" hidden>
             <section class="alas-detail alas-features" id="alasNativeFeatures" hidden>
               <div class="alas-detail-head">
                 <div class="alas-detail-title">
                   <span class="alas-avatar"><i data-lucide="shield-user"></i></span>
-                  <div><h2>隐藏范围 · 只读</h2><p>原生模式按实例加载 ALAS++ 菜单。</p></div>
+                  <div><h2>任务可见性</h2><p>仅影响普通用户，管理员始终可见。新增任务默认隐藏，显示任务不授予运行或编辑权限。</p></div>
+                </div>
+                <button type="button" class="btn-ghost" id="alasRulesRefresh" disabled><i data-lucide="refresh-cw"></i><span>刷新目录</span></button>
+              </div>
+              <div class="alas-rules-tools">
+                <label for="alasRulesScope">适用范围</label>
+                <select class="alas-input alas-select" id="alasRulesScope" aria-describedby="alasRulesHint" data-i18n-skip disabled></select>
+                <div class="alas-search"><i data-lucide="search"></i><input class="alas-input" id="alasRulesSearch" type="search" placeholder="搜索分组、任务名称或 ID" aria-label="搜索分组、任务名称或 ID" disabled></div>
+                <div class="alas-rules-actions">
+                  <button class="text-link" type="button" id="alasRulesExpand" disabled>全部展开</button>
+                  <button class="text-link" type="button" id="alasRulesCollapse" disabled>全部收起</button>
                 </div>
               </div>
-              <p class="alas-features-hint">普通用户不能管理实例或全局设置，也不能访问以下任务：</p>
-              <div class="alas-chips" data-i18n-skip><span class="chip">Alas</span><span class="chip">Benchmark</span><span class="chip">GameManager</span><span class="chip">Hook</span><span class="chip">HookOp</span><span class="chip">PowerLimit</span></div>
+              <p id="alasRulesHint" class="alas-rules-hint"></p>
+              <div id="alasRulesList" class="alas-feature-groups" data-i18n-skip></div>
+              <p class="alas-list-empty" id="alasRulesEmpty" role="status">正在加载…</p>
+              <div class="alas-features-foot alas-rules-foot">
+                <div class="alas-rules-summary" role="status" aria-live="polite">
+                  <b id="alasRulesCount" data-i18n-skip></b>
+                  <span id="alasRulesStatus"></span>
+                </div>
+                <div class="alas-rules-actions">
+                  <button type="button" class="text-link" id="alasRulesReset" disabled>恢复默认</button>
+                  <button type="button" class="btn-ghost" id="alasRulesCancel" disabled>取消</button>
+                  <button type="button" class="btn-primary" id="alasRulesSave" disabled><i data-lucide="save"></i><span>保存更改</span></button>
+                </div>
+              </div>
             </section>
             <section class="alas-detail alas-features" id="alasGyreFeatures" hidden>
               <div class="alas-detail-head">

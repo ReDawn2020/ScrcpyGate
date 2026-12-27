@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -87,7 +88,12 @@ func run(args []string) error {
 		if e != nil {
 			return e
 		}
-		created, e := s.InitAdmin(pass, c.Bool("SCRCPYGATE_ADMIN_PASSWORD_FILE", true))
+		var created string
+		if cmd == "serve" && pass == "" {
+			e = s.PrepareAdminSetup()
+		} else {
+			created, e = s.InitAdmin(pass, c.Bool("SCRCPYGATE_ADMIN_PASSWORD_FILE", true))
+		}
 		if e != nil {
 			return e
 		}
@@ -115,14 +121,23 @@ func run(args []string) error {
 			return e
 		}
 		defer tx.Rollback()
-		res, e := tx.Exec("UPDATE users SET password_hash=?,must_change_password=1 WHERE username='admin' AND role='admin'", storage.HashPassword(password))
+		var name string
+		e = tx.QueryRow(`SELECT username FROM users WHERE role='admin'
+			AND (username='admin' OR (SELECT count(*) FROM users WHERE role='admin')=1)`).Scan(&name)
+		if errors.Is(e, sql.ErrNoRows) {
+			return errors.New("administrator not found or ambiguous")
+		}
+		if e != nil {
+			return e
+		}
+		res, e := tx.Exec("UPDATE users SET password_hash=?,must_change_password=1 WHERE username=? AND role='admin'", storage.HashPassword(password), name)
 		if e != nil {
 			return e
 		}
 		if n, _ := res.RowsAffected(); n != 1 {
 			return errors.New("administrator not found")
 		}
-		if _, e = tx.Exec("DELETE FROM sessions WHERE username='admin'"); e != nil {
+		if _, e = tx.Exec("DELETE FROM sessions WHERE username=?", name); e != nil {
 			return e
 		}
 		if e = tx.Commit(); e != nil {

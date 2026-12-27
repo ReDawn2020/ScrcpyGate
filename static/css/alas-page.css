@@ -871,9 +871,8 @@ html, body { margin:0; height:100%; }
     /* ===== 主从工作区 ===== */
     .alas-workspace { min-height:520px; display:grid; grid-template-columns:350px minmax(0,1fr); overflow:hidden; background:var(--admin-surface); border:1px solid var(--admin-border); border-radius:18px; }
     /* 配置开关是单栏视图，不套主从两列。 */
-    .alas-workspace-single { grid-template-columns:minmax(0,1fr); }
+    .page-alas .alas-workspace.alas-workspace-single { grid-template-columns:minmax(0,1fr); }
     .alas-features { display:flex; flex-direction:column; }
-    #alasNativeFeatures .alas-chips { margin:16px 20px; }
     .alas-features-hint { margin:0; padding:14px 20px; color:var(--admin-muted); font-size:12px; line-height:1.6; border-bottom:1px solid var(--admin-border); background:var(--admin-field); }
     .alas-features-hint b { color:var(--admin-text); font-weight:600; }
     /* 分组目录：分组用原生 <details> 折叠，组内条目缩进排列。
@@ -907,6 +906,52 @@ html, body { margin:0; height:100%; }
     .alas-empty-hint { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; min-height:180px; color:var(--admin-faint); font-size:12.5px; }
     .alas-empty-hint [data-lucide] { width:22px; height:22px; }
     .alas-features-foot { min-height:56px; display:flex; align-items:center; flex-wrap:wrap; gap:10px; padding:0 20px; border-top:1px solid var(--admin-border); color:var(--admin-muted); font-size:12px; }
+    /* ===== ReDawn 任务可见性 ===== */
+    .alas-user-actions, .alas-rules-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; }
+    .alas-user-actions { justify-content:flex-end; gap:8px; }
+    #alasUserDetail .alas-detail-head, #alasNativeFeatures .alas-detail-head { flex-wrap:wrap; gap:10px; padding-block:14px; }
+    #alasNativeFeatures .alas-detail-title { flex:1 1 360px; }
+    #alasNativeFeatures .alas-detail-title p { line-height:1.6; }
+    .alas-rules-tools { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; color:var(--admin-muted); font-size:13px; }
+    #alasRulesScope { flex:1 1 156px; width:0; min-width:0; text-overflow:ellipsis; }
+    .alas-rules-tools .alas-search { flex:2 1 240px; min-width:0; padding:0; }
+    .alas-rules-tools .alas-search > [data-lucide="search"] { top:50%; left:13px; transform:translateY(-50%); }
+    #alasNativeFeatures .text-link { min-height:34px; font-weight:600; }
+    #alasNativeFeatures :is(.text-link,.btn-primary):disabled { opacity:.5; cursor:not-allowed; }
+    #alasNativeFeatures .text-link:hover:not(:disabled) { text-decoration:underline; }
+    .alas-rules-hint { margin:10px 0 0; color:var(--admin-muted); font-size:12px; line-height:1.6; }
+    #alasRulesList { flex:1 1 auto; max-height:60vh; padding:12px 2px; scrollbar-gutter:stable; }
+    #alasRulesList:empty, #alasRulesList:has(+ #alasRulesEmpty:not([hidden])) { display:none; }
+    #alasRulesList .alas-feature-group-label { white-space:normal; overflow-wrap:anywhere; }
+    #alasRulesList .alas-feature-items { padding:4px 16px 10px; }
+    #alasRulesList .alas-feature-item { cursor:default; padding-block:6px; }
+    #alasRulesList .alas-feature-item.is-changed { background:var(--admin-brand-soft); }
+    #alasRulesList .alas-feature-label { flex-direction:column; align-items:flex-start; gap:1px; overflow-wrap:anywhere; cursor:pointer; }
+    #alasRulesList .alas-feature-label small, .alas-rules-bulk span { font-size:12px; color:var(--admin-muted); }
+    #alasRulesList .alas-select { width:105px; height:34px; font-size:12px; }
+    .alas-rules-bulk { border-bottom:1px solid var(--admin-line); padding-bottom:4px; }
+    .alas-rules-bulk span { margin-right:auto; }
+    .alas-rules-foot { padding:12px 0 0; justify-content:space-between; }
+    .alas-rules-summary { flex:1 1 200px; display:grid; gap:2px; overflow-wrap:anywhere; }
+    .alas-rules-summary b { color:var(--admin-text); font-size:13px; font-variant-numeric:tabular-nums; }
+    #alasRulesStatus.is-warning { color:var(--trend-warn); }
+    #alasRulesEmpty { margin:auto; overflow-wrap:anywhere; }
+    @media (max-width:640px) {
+      .page-alas #alasNativeFeatures { padding-inline:12px; }
+      #alasNativeFeatures .alas-detail-head { align-items:flex-start; }
+      .alas-user-actions { justify-content:flex-start; }
+      .alas-rules-tools .alas-search { flex-basis:100%; order:2; }
+      .alas-rules-tools .alas-rules-actions { order:3; }
+      #alasRulesList { scrollbar-gutter:auto; max-height:55dvh; }
+      #alasRulesList .alas-feature-item { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:5px 10px; }
+      #alasRulesList .alas-feature-label { grid-row:span 2; }
+      #alasRulesList .alas-feature-state { justify-self:center; }
+      #alasRulesList .alas-select { min-height:40px; }
+      .alas-rules-actions { gap:4px 12px; }
+      .alas-rules-bulk span { flex-basis:100%; padding-top:6px; }
+      .alas-rules-foot .alas-rules-actions { width:100%; justify-content:flex-end; }
+      .alas-rules-foot .alas-rules-actions .text-link { margin-right:auto; }
+    }
     /* ===== 管理员工具与后台页（写死的隐藏清单，只读展示） ===== */
     .alas-visibility { border-top:1px solid var(--admin-border); }
     .alas-visibility-body[hidden] { display:none; }

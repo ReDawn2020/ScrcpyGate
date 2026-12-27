@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// panelCatalog exposes the same fixed hidden feature lists used for proxy filtering.
+// panelCatalog is the legacy PyWebIO catalog. ReDawn uses redawnVisibility.
 func (s *Server) panelCatalog(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "PUT" {
 		fail(w, 409, "ALAS hidden entries are fixed")
@@ -32,6 +32,11 @@ func (s *Server) panelAccount(u *request, id string) bool {
 func (s *Server) panelAccess(u *request, id, name string) (assignment, bool) {
 	if !s.panelAccount(u, id) {
 		return assignment{}, false
+	}
+	// Empty selection is the ReDawnUI administrator landing page, including
+	// first-time setup. Do not invent an instance in the workbench or database.
+	if u.Role == "admin" && name == "" && s.db.Setting("alas_mode", "") == "redawn" {
+		return assignment{Device: s.db.PublicID(id), Run: true, Edit: true}, true
 	}
 	a, ok := s.chooseBinding(u, id, name)
 	return a, ok && a.Name != "" && (u.Role == "admin" || a.Device != "")
@@ -86,20 +91,7 @@ func (s *Server) panelSelection(w http.ResponseWriter, r *http.Request, shell, s
 		fail(w, 403, "missing device")
 		return nil, ""
 	}
-	var a assignment
-	var ok bool
-	if u.Role == "admin" && name == "" && !static {
-		// Resolve the same native default as the workbench only on initial
-		// selection. Rechecks, gateway tabs and module imports stay local.
-		if s.panelAccount(u, id) {
-			v, err := s.runtimeSettings()
-			if err == nil {
-				a, ok = s.chooseRuntimeBinding(r.Context(), u, v, id, name)
-			}
-		}
-	} else {
-		a, ok = s.panelAccess(u, id, name)
-	}
+	a, ok := s.panelAccess(u, id, name)
 	if !ok {
 		fail(w, 403, "configuration denied")
 		return nil, ""
@@ -122,7 +114,7 @@ func (s *Server) panelPage(w http.ResponseWriter, r *http.Request) {
 	}
 	u := current(r)
 	u.action = "alas_embed_open"
-	source := "/alas/embed/proxy/?" + p.Query().Encode()
+	source := "/alas/embed/proxy/"
 	if s.gateway.origin != "" {
 		ticket := s.gateway.exchange(handoff{hash: u.Hash, user: u.Name, role: u.Role, device: id, name: p.Name}, true)
 		if ticket == "" {
@@ -130,13 +122,20 @@ func (s *Server) panelPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		source = s.gateway.origin + "/alas/gateway?ticket=" + ticket
+	} else if query := p.Query().Encode(); query != "" {
+		source += "?" + query
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	if r.URL.Query().Get("standalone") == "1" {
+		http.Redirect(w, r, source, http.StatusSeeOther)
+		return
 	}
 	lang := r.Header.Get("Accept-Language")
 	if c, e := r.Cookie("scrcpygate_locale"); e == nil {
 		lang = c.Value
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Referrer-Policy", "no-referrer")
 	io.WriteString(w, p.Shell(source, lang))
 }
 
@@ -265,7 +264,7 @@ func (s *Server) panelProxy(w http.ResponseWriter, r *http.Request) {
 	if p == nil {
 		return
 	}
-	if redawn && !static && !alas.RedawnName(p.Name) {
+	if redawn && !static && !(p.Admin && p.Name == "") && !alas.RedawnName(p.Name) {
 		fail(w, 403, "invalid ReDawnUI instance")
 		return
 	}
@@ -281,6 +280,16 @@ func (s *Server) panelProxy(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "ALAS not configured")
 		return
 	}
+	var rules redawnTaskRules
+	filtered := redawn && !static && !p.Admin
+	if filtered {
+		var err error
+		rules, err = s.loadRedawnRules(u.Name)
+		if err != nil {
+			fail(w, 503, "panel policy unavailable")
+			return
+		}
+	}
 	valid := func() bool {
 		if !s.sessionValid(u) || u.panel != nil && time.Now().After(u.panel.expires) {
 			return false
@@ -289,11 +298,14 @@ func (s *Server) panelProxy(w http.ResponseWriter, r *http.Request) {
 		if !ok || a.Name != p.Name || a.Device != p.Device || a.Run != p.Run || a.Edit != p.Edit {
 			return false
 		}
+		if filtered && !s.redawnRulesCurrent(u.Name, rules.Revision) {
+			return false
+		}
 		now, e := s.runtimeSettings()
 		return e == nil && now.enabled && !now.keyFailed && now.mode == v.mode && now.base == v.base && now.token == v.token && (!redawn || now.configured())
 	}
 	if redawn && socket {
-		bridge, e := s.redawnBridge(p, v)
+		bridge, e := s.redawnBridge(p, v, rules)
 		if e != nil {
 			fail(w, 503, "panel policy unavailable")
 			return
@@ -404,7 +416,7 @@ func (s *Server) panelProxy(w http.ResponseWriter, r *http.Request) {
 		}
 		if r.Method != "HEAD" {
 			if redawn {
-				body, e = s.redawnHTML(p, body)
+				body, e = s.redawnHTML(p, body, rules)
 			} else {
 				body, e = p.HTML(body)
 			}

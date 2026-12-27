@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -30,6 +31,7 @@ type Store struct {
 	*sql.DB
 	Dir        string
 	deviceSalt string
+	adminSetup atomic.Bool
 }
 
 // openSQLite shares the file permissions and per-connection pragmas between both databases.
@@ -107,8 +109,19 @@ func (s *Store) setup() error {
 		return e
 	}
 	defer tx.Rollback()
+	// Only the transaction creating a fresh database can open first-run setup.
+	// An existing v3 database with no remaining users is not a new deployment.
+	var fresh bool
+	if e = tx.QueryRow("SELECT NOT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table')").Scan(&fresh); e != nil {
+		return e
+	}
 	if _, e = tx.Exec(schema); e != nil {
 		return e
+	}
+	if fresh && version == 0 {
+		if _, e = tx.Exec("INSERT INTO settings(key,value) VALUES('_admin_setup_pending','1')"); e != nil {
+			return e
+		}
 	}
 	if _, e = tx.Exec("INSERT INTO settings(key,value) VALUES('device_public_salt',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE settings.value=''", Token(32)); e != nil {
 		return e
@@ -264,9 +277,12 @@ func (s *Store) InitAdmin(password string, writeFile bool) (string, error) {
 	}
 	defer tx.Rollback()
 	s.PruneInitialPassword(time.Now())
-	var count int
-	if e = tx.QueryRow("SELECT count(*) FROM users WHERE role='admin'").Scan(&count); e != nil || count > 0 {
+	var exists bool
+	if e = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM users)").Scan(&exists); e != nil {
 		return "", e
+	}
+	if exists {
+		return "", s.closeAdminSetup(tx)
 	}
 	generated := password == ""
 	if generated {
@@ -278,7 +294,7 @@ func (s *Store) InitAdmin(password string, writeFile bool) (string, error) {
 		return "", e
 	}
 	if !generated {
-		return "", tx.Commit()
+		return "", s.closeAdminSetup(tx)
 	}
 	path := filepath.Join(s.Dir, "initial_admin_password.txt")
 	if writeFile {
@@ -292,7 +308,7 @@ func (s *Store) InitAdmin(password string, writeFile bool) (string, error) {
 		}
 	}
 	if e == nil {
-		e = tx.Commit()
+		e = s.closeAdminSetup(tx)
 	}
 	if e != nil {
 		if writeFile {

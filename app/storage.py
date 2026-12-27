@@ -35,6 +35,7 @@ from .alas_secrets import (
 )
 from . import (
     access_log,
+    admin_setup,
     storage_access,
     storage_alas,
     storage_audit,
@@ -638,13 +639,14 @@ def _migrate_audit_log(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_request_id ON audit_log(request_id, id DESC)")
 
 
-def init_db(*, generated_admin: bool = False) -> bool:
+def init_db(*, generated_admin: bool = False, provision_admin: bool = True) -> bool:
+    """Initialize storage; maintenance commands defer provisioning to the server."""
     storage_core.DATA_DIR.mkdir(parents=True, exist_ok=True)
     # The web process and every `app.cli` command call init_db(); the lock keeps
     # two migration sequences from interleaving (SQLite only serialises single
     # statements).  Timeout/stale handling lives in storage_core.StartupLock.
     with storage_core.StartupLock():
-        return _init_db_locked(generated_admin=generated_admin)
+        return _init_db_locked(generated_admin=generated_admin, provision_admin=provision_admin)
 
 
 def _migrate_viewer_delays(conn: sqlite3.Connection) -> None:
@@ -663,9 +665,15 @@ def _migrate_viewer_delays(conn: sqlite3.Connection) -> None:
             conn.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", (key, str(value)))
 
 
-def _init_db_locked(*, generated_admin: bool = False) -> bool:
+def _init_db_locked(*, generated_admin: bool = False, provision_admin: bool = True) -> bool:
     with db_connect() as conn:
+        fresh = not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='users'").fetchone()
         storage_schema.create_base_schema(conn)
+        if fresh:
+            # An old database with no users must never re-open web setup. A
+            # maintenance CLI may create the schema before the first server run.
+            conn.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?, '1')", (admin_setup.PENDING_KEY,))
+            conn.commit()
         _migrate_user_alas_configs(conn)
         _migrate_audit_log(conn)
         storage_schema.ensure_compatibility_schema(conn, logger=AUDIT_LOGGER)
@@ -686,7 +694,7 @@ def _init_db_locked(*, generated_admin: bool = False) -> bool:
     # Close those rows before accepting new connections so the admin history
     # never reports a permanently active session.
     finalize_open_viewer_watch_sessions()
-    admin_created = migrate_legacy_data(generated_admin=generated_admin)
+    admin_created = migrate_legacy_data(generated_admin=generated_admin, provision_admin=provision_admin)
     migrate_alas_token_storage()
     with db_connect() as conn:
         _migrate_video_quality_presets(conn)
@@ -1400,9 +1408,8 @@ def _write_initial_password_file(password: str) -> bool:
     return True
 
 
-def _generate_initial_password() -> str:
+def _generate_initial_password(configured: str) -> str:
     _remove_initial_password_file()
-    configured = secret_value("INITIAL_ADMIN_PASSWORD")
     if configured:
         error = validate_password(configured, "admin")
         if error:
@@ -1436,20 +1443,26 @@ def get_initial_admin_password_for_display(admin_created: bool = False) -> str:
     return password
 
 
-def migrate_legacy_data(*, generated_admin: bool = False) -> bool:
+def migrate_legacy_data(*, generated_admin: bool = False, provision_admin: bool = True) -> bool:
     admin_created = False
     try:
         env = storage_core.parse_env_file(storage_core.LEGACY_ENV_FILE)
     except OSError as exc:
         raise RuntimeError("legacy ALAS environment file cannot be read safely") from exc
     with db_connect() as conn:
-        user_count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-        if user_count == 0:
+        # Serialize startup/import with a setup POST from an already-running server.
+        conn.execute("BEGIN IMMEDIATE")
+        if not conn.execute("SELECT 1 FROM users LIMIT 1").fetchone():
+            if storage_core.LEGACY_USERS_FILE.is_symlink():
+                raise RuntimeError("legacy user file must not be a symlink")
             if storage_core.LEGACY_USERS_FILE.exists():
                 try:
                     users = json.loads(storage_core.LEGACY_USERS_FILE.read_text(encoding="utf-8"))
-                except Exception:
-                    users = {}
+                    if not isinstance(users, dict) or not all(isinstance(info, dict) for info in users.values()):
+                        raise ValueError
+                except (OSError, ValueError) as exc:
+                    # Never mistake a failed migration for an unclaimed install.
+                    raise RuntimeError("legacy user file cannot be read safely") from exc
                 for username, info in users.items():
                     role = info.get("role") or ("admin" if info.get("is_admin") else "user")
                     if role not in ("admin", "user"):
@@ -1468,22 +1481,22 @@ def migrate_legacy_data(*, generated_admin: bool = False) -> bool:
                             1 if info.get("must_change_password") else 0,
                         ),
                     )
-        if conn.execute("SELECT COUNT(*) FROM users WHERE role='admin'").fetchone()[0] == 0:
-            must_change = generated_admin or not secret_value("INITIAL_ADMIN_PASSWORD")
-            password = _generate_initial_password()
-            existing_admin = conn.execute("SELECT username FROM users WHERE username='admin'").fetchone()
-            if existing_admin:
-                conn.execute(
-                    "UPDATE users SET password_hash=?, role='admin', must_change_password=? WHERE username='admin'",
-                    (hash_password(password), int(must_change)),
-                )
-                conn.execute("DELETE FROM sessions WHERE username='admin'")
-            else:
+        has_users = bool(conn.execute("SELECT 1 FROM users LIMIT 1").fetchone())
+        if not has_users and provision_admin:
+            configured = secret_value("INITIAL_ADMIN_PASSWORD")
+            if configured or generated_admin:
+                password = _generate_initial_password(configured)
+                if generated_admin and configured:
+                    _write_initial_password_file(password)
                 conn.execute(
                     "INSERT INTO users(username,password_hash,role,created_at,must_change_password) VALUES(?,?,?,?,?)",
-                    ("admin", hash_password(password), "admin", time.strftime("%Y-%m-%d %H:%M:%S"), int(must_change)),
+                    ("admin", hash_password(password), "admin", time.strftime("%Y-%m-%d %H:%M:%S"), int(generated_admin)),
                 )
-            admin_created = True
+                admin_created = True
+            elif admin_setup.pending(conn):
+                admin_setup.ensure_code()
+        if has_users or admin_created:
+            conn.execute("DELETE FROM settings WHERE key=?", (admin_setup.PENDING_KEY,))
         if env:
             marker = conn.execute(
                 "SELECT value FROM settings WHERE key=?",
@@ -1586,6 +1599,8 @@ def migrate_legacy_data(*, generated_admin: bool = False) -> bool:
                             (username, device_id),
                         )
         conn.commit()
+    if has_users or admin_created:
+        admin_setup.remove_code()
     return admin_created
 
 
@@ -2396,7 +2411,7 @@ def load_login_guard_state() -> tuple[dict[str, list[tuple[str, float]]], dict[s
 def update_settings(mutator) -> dict[str, str]:
     with db_connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        rows = conn.execute("SELECT key,value FROM settings").fetchall()
+        rows = conn.execute("SELECT key,value FROM settings WHERE key NOT GLOB 'redawn_task_rules:*'").fetchall()
         settings = dict(DEFAULT_SETTINGS)
         settings.update({row["key"]: row["value"] for row in rows})
         values = mutator(dict(settings)) or {}
@@ -2490,7 +2505,7 @@ def get_settings(keys: list[str] | None = None) -> dict:
         if keys:
             rows = conn.execute("SELECT key,value FROM settings WHERE key IN (%s)" % ",".join("?" for _ in keys), keys).fetchall()
         else:
-            rows = conn.execute("SELECT key,value FROM settings").fetchall()
+            rows = conn.execute("SELECT key,value FROM settings WHERE key NOT GLOB 'redawn_task_rules:*'").fetchall()
     data = dict(DEFAULT_SETTINGS)
     for key in ("geo_mode", "geo_allowed_countries", "geo_unknown_action", "geo_allow_cidrs"):
         data[key] = os.environ.get(key.upper(), DEFAULT_SETTINGS[key])
@@ -2809,6 +2824,63 @@ def _revoke_user_access(conn: sqlite3.Connection, username: str) -> tuple[int, i
     return int(sessions or 0), int(locks or 0)
 
 
+def admin_setup_pending() -> bool:
+    with db_connect() as conn:
+        return admin_setup.pending(conn)
+
+
+def complete_admin_setup(username: str, password: str, confirmation: object, code: object, require_code: bool) -> str | None:
+    with db_connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if not admin_setup.pending(conn):
+            return "SETUP_CLOSED"
+        try:
+            _validate_account_name(username)
+            if confirmation != password or validate_password(password, username):
+                return "SETUP_INVALID"
+            expected = admin_setup.read_code()
+            if require_code and (not isinstance(code, str) or not hmac.compare_digest(expected, code.strip().encode())):
+                return "SETUP_CODE_INVALID"
+            conn.execute(
+                "INSERT INTO users(username,password_hash,role,created_at,must_change_password) VALUES(?,?,'admin',?,0)",
+                (username, hash_password(password), time.strftime("%Y-%m-%d %H:%M:%S")),
+            )
+        except ValueError:
+            return "SETUP_INVALID"
+        except OSError:
+            return "SETUP_CLOSED"
+        conn.execute("DELETE FROM settings WHERE key=?", (admin_setup.PENDING_KEY,))
+        conn.commit()
+    admin_setup.remove_code()
+    return None
+
+
+def reset_admin_password(password: str) -> bool:
+    with db_connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT username FROM users WHERE role='admin' "
+            "AND (username='admin' OR (SELECT COUNT(*) FROM users WHERE role='admin')=1)"
+        ).fetchone()
+        if not row:
+            return False
+        conn.execute(
+            "UPDATE users SET password_hash=?, must_change_password=1, password_reminder_pending=1 WHERE username=? AND role='admin'",
+            (hash_password(password), row[0]),
+        )
+        conn.execute("DELETE FROM sessions WHERE username=?", (row[0],))
+        conn.commit()
+    _remove_initial_password_file()
+    return True
+
+
+def _validate_account_name(username: str) -> None:
+    if (not username or len(username) > 64 or any(ch.isspace() for ch in username)
+            or any(ch in username for ch in ("/", "\\"))
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in username)):
+        raise ValueError("invalid_username")
+
+
 def upsert_user(
     username: str,
     password: str | None,
@@ -2822,16 +2894,7 @@ def upsert_user(
 ) -> None:
     _ = video_mode  # 兼容旧调用；统一画质不再按用户保存模式。
     username = (username or "").strip()
-    if (
-        not username
-        or len(username) > 64
-        or any(ch.isspace() for ch in username)
-        or any(ch in username for ch in ("/", "\\"))
-        or any(ord(ch) < 32 or ord(ch) == 127 for ch in username)
-    ):
-        # 控制字符与路径分隔符会让账号无法通过 /api/admin/users/{username}
-        # 管理（也能污染审计与日志），因此在存储层统一拒绝。
-        raise ValueError("invalid_username")
+    _validate_account_name(username)
     if role not in ("admin", "user"):
         raise ValueError("invalid_role")
     if qq is not None:
@@ -3031,6 +3094,8 @@ def delete_user(username: str) -> None:
         if user and user["role"] == "admin" and user["expires_at"] is None and bool(user["enabled"]) and available_permanent_admin_count(conn) <= 1:
             raise ValueError("last_permanent_admin_required")
         conn.execute("DELETE FROM users WHERE username=?", (username,))
+        if user:
+            conn.execute("DELETE FROM settings WHERE key=?", ("redawn_task_rules:" + username,))
         conn.execute("DELETE FROM sessions WHERE username=?", (username,))
         conn.execute("DELETE FROM control_locks WHERE username=?", (username,))
         conn.commit()

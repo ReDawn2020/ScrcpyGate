@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
+import re
 import secrets
 import time
 
@@ -75,6 +77,31 @@ async def healthz():
     return {"ok": True}
 
 
+def _setup_code_required(request: Request) -> bool:
+    # Never infer a direct connection from a proxy-resolved client address.
+    if any(key in security.PROXY_HEADERS or key.startswith("x-forwarded-")
+           or key in {"via", "cf-connecting-ip", "true-client-ip", "x-client-ip"} for key in request.headers):
+        return True
+    hosts = request.headers.getlist("host")
+    if not request.client or len(hosts) != 1:
+        return True
+    match = re.fullmatch(r"(localhost|[0-9.]+|\[[a-f0-9:.]+\])(?::([0-9]{1,5}))?", hosts[0].lower())
+    if not match or (match[2] and int(match[2]) > 65535):
+        return True
+    def loopback(value: str) -> bool:
+        address = ipaddress.ip_address(value)
+        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+            address = address.ipv4_mapped
+        return address.is_loopback
+
+    try:
+        if not loopback(request.client.host):
+            return True
+        return match[1] != "localhost" and not loopback(match[1].strip("[]"))
+    except ValueError:
+        return True
+
+
 @router.get("/api/auth/challenge")
 async def api_auth_challenge(request: Request):
     """Issue a signed proof-of-work challenge (public).
@@ -84,10 +111,16 @@ async def api_auth_challenge(request: Request):
     login first.
     """
     status = security.login_rate_limit_status(request, "")
+    setup = {}
+    if request.query_params.get("status") == "1":
+        pending = await asyncio.to_thread(storage.admin_setup_pending)
+        setup = {"setup_required": pending, "setup_code_required": pending and _setup_code_required(request),
+                 "min_password_length": storage.MIN_PASSWORD_LENGTH}
     if status["limited"]:
         return JSONResponse(
             status_code=200,
             content={
+                **setup,
                 "locked": {
                     "retry_after_ms": status["retry_after"] * 1000,
                     "failures": status["failures"],
@@ -99,12 +132,12 @@ async def api_auth_challenge(request: Request):
     if not security.login_captcha_enabled():
         return JSONResponse(
             status_code=200,
-            content={"challenge": None, "captcha_required": False, "captcha_enabled": False},
+            content={**setup, "challenge": None, "captcha_required": False, "captcha_enabled": False},
             headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
         )
     if request.query_params.get("status") == "1":
         return JSONResponse(
-            content={"challenge": None, "captcha_required": status["captcha_required"], "captcha_enabled": True},
+            content={**setup, "challenge": None, "captcha_required": status["captcha_required"], "captcha_enabled": True},
             headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
         )
     username = (request.query_params.get("user") or "").strip()[:64]
@@ -135,14 +168,16 @@ async def api_auth_challenge(request: Request):
 @router.post("/api/auth/login")
 async def api_auth_login(request: Request):
     data = await parse_body(request)
+    setup = data.get("setup") is True
     username = data.get("username")
     password = data.get("password")
     if (not isinstance(username, str) or not username.strip()
             or not isinstance(password, str) or not password
+            or not isinstance(data.get("setup", False), bool)
             or not isinstance(data.get("remember", False), bool)):
         return JSONResponse(
             status_code=400,
-            content={"code": "AUTH_INPUT_INVALID", "message": i18n.translate("login.error.invalid_credentials")},
+            content={"code": "SETUP_INVALID" if setup else "AUTH_INPUT_INVALID", "message": i18n.translate("login.error.invalid_credentials")},
             headers={"Cache-Control": "no-store"},
         )
     username = username.strip()
@@ -229,6 +264,18 @@ async def api_auth_login(request: Request):
             content={"code": "RATE_LIMITED", "message": i18n.translate("login.error.rate_limited")},
             headers={"Retry-After": str(reservation["retry_after"]), "Cache-Control": "no-store", "Pragma": "no-cache"},
         )
+    if setup:
+        error = await asyncio.to_thread(
+            storage.complete_admin_setup, username, password, data.get("confirm_password"),
+            data.get("setup_code"), _setup_code_required(request),
+        )
+        if error:
+            security.login_failure_from_reservation(request, username, reservation)
+            return JSONResponse(
+                status_code={"SETUP_CLOSED": 409, "SETUP_INVALID": 400, "SETUP_CODE_INVALID": 403}[error],
+                content={"code": error, "captcha_required": security.login_rate_limit_status(request, username)["captcha_required"]},
+                headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+            )
     # PBKDF2 属 CPU 密集同步调用：移入线程池避免阻塞事件循环；失败额度已由预占记账。
     user = await asyncio.to_thread(storage.authenticate, username, password)
     if not user:
@@ -455,7 +502,7 @@ async def workbench_snapshot(request: Request):
     devices_result = await api_devices(request)
     quality_result = await api_video_preferences(request)
     device_ref = str(request.query_params.get("device_id") or "").strip()
-    selected_device_id = alas_device_for_user(user, device_ref) if device_ref else None
+    selected_device_id = await asyncio.to_thread(alas_device_for_user, user, device_ref) if device_ref else None
     alas_mode = await asyncio.to_thread(alas.current_mode)
     alas_result = {
         "ok": False,

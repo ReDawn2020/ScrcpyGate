@@ -13,7 +13,7 @@
   <script type="application/json" id="scrcpygate-i18n">{"locale":"en-US","supported_locales":["zh-CN","en-US"],"storage_key":"scrcpygate:locale","cookie_name":"scrcpygate_locale","messages":{"meta":{"language_name":"English"},"common":{"theme":{"label":"Theme","dark":"Dark","light":"Light","system":"Use system setting","current":"Theme: {theme}"},"language":{"label":"Language","current":"Language: {language}","zh_cn":"Simplified Chinese","en_us":"English","switching":"Switching language…"},"actions":{"refresh":"Refresh","retry":"Retry","back":"Back","cancel":"Cancel","open_new_window":"Open in new window","return_scrcpygate":"Return to ScrcpyGate","close_notification":"Dismiss notification"},"feedback":{"completed":"Operation completed","failed":"Operation failed","processing":"Processing","loading":"Loading","data_load_failed":"Failed to load data","unknown_error":"Unknown error"},"status":{"unknown":"Unknown","online":"Online","offline":"Offline","running":"Running","stopped":"Stopped","idle":"Idle","starting":"Starting","healthy":"Healthy","error":"Error","disabled":"Disabled","disconnected":"Disconnected","unbound":"No configuration assigned"},"units":{"unlimited":"Unlimited","fps":"fps","mbps":"Mbps","just_now":"Just now","seconds_ago":"{value} seconds ago","minutes_ago":"{value} minutes ago","hours_ago":"{value} hours ago"},"roles":{"admin":"Administrator","user":"User"}},"alas":{"shell":{"toolbar_label":"ALAS page actions","connecting":"Connecting","connected":"Connected","connection_failed":"Connection failed","load_timeout_status":"Load timed out","loading_title":"Loading ALAS","loading_detail":"Connecting to ALAS Runtime. Please wait.","timeout_title":"ALAS load timed out","timeout_detail":"Runtime has not responded. Retry or check the ALAS service and network connection.","unreachable_title":"ALAS Runtime unreachable","unreachable_load_detail":"Unable to load the upstream page. Confirm that Runtime is running and the address is correct, then try again.","unreachable_read_detail":"Unable to read the upstream page. Confirm that Runtime is running and the address is correct, then try again.","unreachable_browser_detail":"The browser could not load the upstream page. Check the service status and try again.","noscript_title":"Loading status unavailable","noscript_detail":"Enable JavaScript or open the ALAS page in a new window.","admin_title":"ALAS upstream page","admin_message":"Full administrator access","user_title":"ALAS – {config}","bound_message":"Only the assigned configuration is accessible: {config}"},"denied":{"default_message":"ALAS access denied","page_title":"ALAS access restricted","heading":"This entry is not accessible","return_alas":"Return to my ALAS page","auto_return":"Returning automatically in {seconds} seconds.","reason":{"missing_binding":"No ALAS configuration is assigned. Ask an administrator to assign one.","missing_request_config":"The request must explicitly specify the assigned ALAS configuration","missing_device_context":"Open this ALAS configuration from its associated device and try again","invalid_body":"The ALAS request body could not be parsed safely","config_mismatch":"No access to other ALAS configurations","management_path_denied":"Not authorized to access the ALAS management entry","restricted_user_entry_denied":"Not authorized to access the restricted ALAS entry","alas_settings_denied":"Not authorized to access ALAS settings","run_permission_denied":"Not authorized to perform ALAS run operations","edit_permission_denied":"Not authorized to modify ALAS ownership settings","default":"ALAS embed access denied"}}}}}</script>
   <script src="/static/js/i18n.js?v=fa6da4c7cff5" defer></script>
   <script src="/static/js/ui-core.js?v=91c760019d88" defer></script>
-  <script src="/static/js/alas-shell.js?v=81705ff4ac28" defer></script>
+  <script src="/static/js/alas-shell.js?v=a98c5aa6d304" defer></script>
 </head>
 <body>
   <header class="alas-shell-bar">
@@ -35,7 +35,7 @@
         </select>
       </div>
       <button id="refreshFrame" class="alas-shell-button" type="button">Refresh</button>
-      <a class="alas-shell-button" href="" target="_blank" rel="noopener noreferrer">Open in new window</a>
+      <a class="alas-shell-button" href="SG_STANDALONE" target="_blank" rel="noopener noreferrer">Open in new window</a>
       <a class="alas-shell-button" href="/">Back</a>
     </div>
   </header>
@@ -72,7 +72,7 @@
           <h1>Loading status unavailable</h1>
           <p>Enable JavaScript or open the ALAS page in a new window.</p>
           <div class="alas-shell-state-actions">
-            <a class="alas-shell-button primary" href="SG_URL" target="_blank" rel="noopener noreferrer">Open in new window</a>
+            <a class="alas-shell-button primary" href="SG_STANDALONE" target="_blank" rel="noopener noreferrer">Open in new window</a>
             <a class="alas-shell-button" href="/">Return to ScrcpyGate</a>
           </div>
         </div>

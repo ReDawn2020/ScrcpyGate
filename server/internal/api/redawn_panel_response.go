@@ -35,9 +35,9 @@ func (t *redawnTab) response(data []byte) ([]byte, bool) {
 		if !ok {
 			return nil, true
 		}
-		return redawnJSON(M{"v": 1, "type": "event", "seq": msg.Seq, "topic": msg.Topic, "data": t.project(value, "", 0)})
+		return redawnJSON(M{"v": 1, "type": "event", "seq": msg.Seq, "topic": msg.Topic, "data": t.project(value, 0)})
 	case "response":
-		method, pending := t.pending[msg.ID]
+		call, pending := t.pending[msg.ID]
 		if !pending {
 			return nil, true
 		}
@@ -46,7 +46,9 @@ func (t *redawnTab) response(data []byte) ([]byte, bool) {
 			code, _ := msg.Error["code"].(string)
 			return redawnJSON(redawnError(msg.ID, code))
 		}
-		if t.invalidate != nil && (slices.Contains(t.policy.Run, method) || slices.Contains(t.policy.Edit, method)) {
+		method := call.method
+		if t.invalidate != nil && (slices.Contains(t.policy.Run, method) || slices.Contains(t.policy.Edit, method) ||
+			method == "instances.create" || method == "instances.delete" || method == "instances.importConfig" || method == "startup.set") {
 			t.invalidate()
 		}
 		var value any
@@ -57,33 +59,44 @@ func (t *redawnTab) response(data []byte) ([]byte, bool) {
 		if json.Unmarshal(msg.Result, &value, opts...) != nil {
 			return redawnJSON(redawnError(msg.ID, "INTERNAL_ERROR"))
 		}
-		result, ok := t.result(method, value)
+		if method == "config.export" {
+			if !t.Admin || !t.safeDocument(value, true, 0) {
+				return redawnJSON(redawnError(msg.ID, "FORBIDDEN"))
+			}
+			// Retain exact JSON number precision and the complete native document.
+			return redawnJSON(redawnReply(msg.ID, msg.Result))
+		}
+		result, ok := t.result(call, value)
 		if !ok {
 			return redawnJSON(redawnError(msg.ID, "INTERNAL_ERROR"))
 		}
-		return redawnJSON(redawnReply(msg.ID, t.project(result, "", 0)))
+		return redawnJSON(redawnReply(msg.ID, t.project(result, 0)))
 	}
 	return nil, false
 }
 
 func (t *redawnTab) event(topic string, value any, seq int) (any, bool) {
 	if topic == "instances" {
+		if t.invalidate != nil {
+			t.invalidate()
+		}
 		return t.instances(value)
 	}
 	obj, _ := value.(M)
-	if obj["instance"] != t.Name {
+	if !t.allowedInstance(obj["instance"]) || (topic == "statistics" || obj["topic"] == "statistics") && !t.visibleTask("StorageStatistics") {
 		return nil, false
 	}
+	instance := obj["instance"].(string)
 	switch topic {
 	case "overview", "logs":
-		return t.result(topic+".get", obj)
+		return t.result(redawnCall{method: topic + ".get", instance: instance}, obj)
 	case "statistics":
 		// The native revision embeds metadata about the shared database.
-		return M{"instance": t.Name, "revision": strconv.Itoa(seq)}, true
+		return M{"instance": instance, "revision": strconv.Itoa(seq)}, true
 	case "subscription.error":
 		switch obj["topic"] {
 		case "instances", "overview", "logs", "statistics":
-			return M{"instance": t.Name, "topic": obj["topic"], "code": "INTERNAL_ERROR", "message": "Snapshot unavailable"}, true
+			return M{"instance": instance, "topic": obj["topic"], "code": "INTERNAL_ERROR", "message": "Snapshot unavailable"}, true
 		}
 	}
 	return nil, false
@@ -91,99 +104,135 @@ func (t *redawnTab) event(topic string, value any, seq int) (any, bool) {
 
 func (t *redawnTab) instances(value any) (any, bool) {
 	rows, ok := value.([]any)
+	results := []any{}
 	for _, row := range rows {
 		instance, _ := row.(M)
-		if instance["name"] != t.Name {
+		if !t.allowedInstance(instance["name"]) {
 			continue
 		}
-		result := M{"name": t.Name}
-		for _, key := range []string{"status", "region", "server", "currentTask", "serial"} {
-			text, ok := instance[key].(string)
-			if !ok || key == "serial" && !t.Admin || key == "currentTask" && t.hidden(text) {
-				continue
+		result := M{"name": instance["name"]}
+		for _, key := range []string{"status", "region", "server", "serial"} {
+			if text, ok := instance[key].(string); ok && (key != "serial" || t.Admin) {
+				result[key] = text
 			}
-			result[key] = text
 		}
-		return []any{result}, true
+		if current, exists := instance["currentTask"]; exists {
+			result["currentTask"] = nil
+			if task, ok := current.(string); ok && (t.Admin || t.visibleTask(task)) {
+				result["currentTask"] = task
+			}
+		}
+		results = append(results, result)
+		if !t.Admin {
+			break
+		}
 	}
-	return []any{}, ok
+	return results, ok
 }
 
-func (t *redawnTab) result(method string, value any) (any, bool) {
-	if method == "instances.list" {
+func (t *redawnTab) result(call redawnCall, value any) (any, bool) {
+	switch call.method {
+	case "instances.list":
 		return t.instances(value)
+	case "instances.importable":
+		return redawnImports(value)
 	}
 	obj := redawnFields(value)
 	if obj == nil {
 		return nil, false
 	}
-	if method == "events.subscribe" {
-		return obj, t.subscription(obj)
+	if call.method == "events.subscribe" {
+		name, _ := obj["instance"].(string)
+		return obj, name == call.instance && t.subscription(obj)
 	}
-	if instance, present := obj["instance"]; present && instance != t.Name {
+	if instance, present := obj["instance"]; present && instance != call.instance {
 		return nil, false
 	}
-	switch method {
-	case "startup.get":
+	if !t.Admin {
+		for _, key := range []string{"currentTask", "task"} {
+			if task, ok := obj[key]; ok && !t.visibleTask(task) {
+				obj[key] = nil
+			}
+		}
+	}
+	switch call.method {
+	case "instances.importConfig":
+		return M{"name": call.instance}, obj["name"] == call.instance
+	case "instances.delete":
+		return M{"deleted": call.instance}, obj["deleted"] == call.instance
+	case "settings.get":
+		return redawnSettings(obj), true
+	case "settings.patch", "settings.ocrPatch":
+		updated := []any{}
+		fields, _ := obj["updated"].([]any)
+		for _, item := range fields {
+			if field, ok := item.(string); ok && redawnSettingAllowed(call.method, field) {
+				updated = append(updated, field)
+			}
+		}
+		return M{"updated": updated}, true
+	case "startup.get", "startup.set":
 		enabled, _ := obj["enabled"].(bool)
 		remember, _ := obj["remember"].(bool)
 		return M{"enabled": enabled, "remember": remember}, true
-	case "schema.get", "search.content", "mind.catalog", "mind.import", "mind.recognize", "fleetTech.catalog":
-		// These contracts contain no instance field. The latter four still
-		// require an exact instance match on the corresponding request.
+	case "schema.get":
+		t.filterSchema(obj)
+	case "search.content":
+		t.filterSearch(obj)
+	case "mind.catalog", "mind.import", "mind.recognize", "fleetTech.catalog":
+		// These contracts do not include the requested instance in the reply.
 	default:
-		if obj["instance"] != t.Name {
+		if obj["instance"] != call.instance {
 			return nil, false
 		}
 	}
-	if method == "logs.get" {
+	switch call.method {
+	case "logs.get":
 		return t.logs(obj), true
+	case "config.get", "config.patch", "fleetTraining.reset", "instances.create":
+		t.filterConfig(obj)
+	case "overview.get", "tasks.run", "statistics.scan", "scheduler.start", "scheduler.stop":
+		if !t.Admin {
+			t.filterTaskRows(obj, "tasks", "name")
+			if !t.visibleTask("StorageStatistics") {
+				if rows, ok := obj["resources"].([]any); ok {
+					obj["resources"] = slices.DeleteFunc(rows, func(row any) bool {
+						category := redawnFields(row)["category"]
+						return category != nil && category != ""
+					})
+				}
+			}
+		}
+	case "statistics.report", "statistics.resourceFlows":
+		if !t.Admin {
+			t.filterStatistics(obj)
+		}
 	}
 	return value, true
 }
 
-// Normal users cannot see hidden task definitions, even via a dotted option
-// key, translations, search results, or a scheduler/statistics snapshot.
-// Only interpret names as tasks in task lists: "alas" is a valid instance.
-func (t *redawnTab) project(value any, parent string, depth int) any {
+// Apply credential and device privacy to all contracts. Task filtering belongs
+// to the individual methods, not this generic walk over arbitrary JSON keys.
+func (t *redawnTab) project(value any, depth int) any {
 	if depth > 64 {
 		return nil
 	}
 	switch v := value.(type) {
 	case redawnSchemaObject:
-		t.project(v.fields, parent, depth)
+		t.project(v.fields, depth)
 	case M:
 		for key, inner := range v {
-			// schema.menu.Alas and translations.Menu.Alas identify a group,
-			// not the task. General and Restart still belong to this group.
-			if t.mask && strings.Contains(key, t.secret) || parent != "menu" && parent != "Menu" && t.hiddenPath(key) {
+			if t.mask && strings.Contains(key, t.secret) || t.privatePath(key) {
 				delete(v, key)
 				continue
 			}
-			v[key] = t.project(inner, key, depth+1)
+			v[key] = t.project(inner, depth+1)
 		}
 	case []any:
-		visible := v[:0]
-		for _, item := range v {
-			if !t.Admin {
-				row := redawnFields(item)
-				task, _ := row["task"].(string)
-				key, _ := row["key"].(string)
-				name, _ := row["name"].(string)
-				if row == nil {
-					name, _ = item.(string)
-				}
-				if t.hiddenPath(task) || t.hiddenPath(key) || parent == "tasks" && t.hiddenPath(name) {
-					continue
-				}
-			}
-			visible = append(visible, t.project(item, parent, depth+1))
+		for i, item := range v {
+			v[i] = t.project(item, depth+1)
 		}
-		return visible
 	case string:
-		if (parent == "currentTask" || parent == "task") && t.hiddenPath(v) {
-			return nil
-		}
 		// Redact echoed credentials in user content, not protocol keys or RPC
 		// IDs. Short secrets would match arbitrary UI strings and version IDs.
 		if t.mask {
@@ -197,12 +246,10 @@ func (t *redawnTab) project(value any, parent string, depth int) any {
 	return value
 }
 
-func (t *redawnTab) hiddenPath(key string) bool {
-	if !t.Admin {
-		for segment := range strings.SplitSeq(key, ".") {
-			if t.hidden(segment) {
-				return true
-			}
+func (t *redawnTab) privatePath(key string) bool {
+	for segment := range strings.SplitSeq(key, ".") {
+		if t.privateField(segment) {
+			return true
 		}
 	}
 	return false
@@ -211,12 +258,13 @@ func (t *redawnTab) hiddenPath(key string) bool {
 var (
 	redawnDevice        = regexp.MustCompile(`(?i)(?:\b(?:\d{1,3}\.){3}\d{1,3}\b|\[[0-9a-f]*:[:0-9a-f]+\]|\blocalhost)(?::\d{1,5})?|\bemulator-\d+\b`)
 	redawnLogDevice     = regexp.MustCompile(`(?i)\badb\b|serial|emulator|模拟器|序列号|\b[a-z][a-z0-9.-]{0,252}:\d{2,5}\b`)
-	redawnLogCredential = regexp.MustCompile(`(?i)password|passwd|token|secret|authorization|cookie|\bbearer\b|api[_ -]?key|密码|口令|令牌`)
+	redawnLogCredential = regexp.MustCompile(`(?i)password|passwd|\bpwd\b|token|secret|authorization|cookie|\bbearer\b|api[_ -]?key|onepush|private[_ -]?key|session[_ -]?id|密码|口令|令牌`)
 	redawnLogAssignment = regexp.MustCompile(`(?i)(?:pwd|csrf|session[_-]?id|sid|private[_-]?key|database[_-]?url|connection[_-]?string|address|endpoint|device(?:[_-]?(?:id|address))?)["']?\s*[:=]|\bbasic\s+[a-z0-9._~+/=-]+|\b(?:https?|wss?)://[^/\s?#'"]+@`)
 	redawnLogANSI       = regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))`)
 	redawnLogControls   = regexp.MustCompile(`[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\x{200b}-\x{200f}\x{202a}-\x{202e}\x{2060}-\x{2064}\x{2066}-\x{2069}\x{feff}]`)
 	redawnLogQuery      = regexp.MustCompile(`\?[^\s'"]*`)
 	redawnLogWord       = regexp.MustCompile(`[A-Za-z][A-Za-z0-9_]*`)
+	redawnLogTask       = regexp.MustCompile(`(?i)(?:\btask(?:\s+to\s+call)?\b|任务(?:调用)?)[\s:=：\x60'"(\[]*([a-z][a-z0-9_]*)|\b([a-z][a-z0-9_]*)\.[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\b`)
 )
 
 func (t *redawnTab) logText(text string) string {
@@ -239,7 +287,12 @@ func (t *redawnTab) logText(text string) string {
 		return "[redacted]"
 	}
 	for _, word := range redawnLogWord.FindAllString(text, -1) {
-		if t.hidden(word) {
+		if t.hiddenLogs[strings.ToLower(word)] || t.privateField(word) {
+			return "[redacted]"
+		}
+	}
+	for _, match := range redawnLogTask.FindAllStringSubmatch(text, -1) {
+		if !t.visibleTask(match[1] + match[2]) {
 			return "[redacted]"
 		}
 	}
@@ -261,11 +314,14 @@ func (t *redawnTab) logs(obj M) M {
 		if !ok {
 			continue
 		}
+		if task, present := entry["task"]; present && !t.Admin && !t.visibleTask(task) {
+			text = "[redacted]"
+		}
 		id, _ := entry["id"].(float64)
 		level, _ := entry["level"].(string)
 		entries = append(entries, M{"id": id, "level": level, "text": t.logText(text)})
 	}
 	cursor, _ := obj["cursor"].(float64)
 	reset, _ := obj["reset"].(bool)
-	return M{"instance": t.Name, "cursor": cursor, "reset": reset, "entries": entries}
+	return M{"instance": obj["instance"], "cursor": cursor, "reset": reset, "entries": entries}
 }

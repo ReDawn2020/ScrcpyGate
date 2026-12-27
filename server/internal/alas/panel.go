@@ -60,13 +60,28 @@ func (p *Panel) Shell(source, lang string) string {
 	if p.Admin {
 		message = "ScrcpyGate"
 	}
+	title := "ALAS"
+	if p.Name != "" {
+		title += " · " + p.Name
+	}
+	// A new window goes through Gate authorization again, not the frame's
+	// one-time gateway ticket or its per-tab session context.
+	q := p.Query()
+	q.Del("sg_ctx")
+	q.Set("standalone", "1")
 	data, _ := panelUI.ReadFile("panel/shell-" + locale + ".html")
-	return strings.NewReplacer("SG_URL", html.EscapeString(source), "SG_TITLE", "ALAS · "+html.EscapeString(p.Name), "SG_MESSAGE", message).Replace(string(data))
+	return strings.NewReplacer(
+		"SG_URL", html.EscapeString(source), "SG_STANDALONE", html.EscapeString("/alas/embed/?"+q.Encode()),
+		"SG_TITLE", html.EscapeString(title), "SG_MESSAGE", message,
+	).Replace(string(data))
 }
 
 // Query supplies only public selectors to the child page.
 func (p *Panel) Query() url.Values {
-	q := url.Values{"config": {p.Name}}
+	q := url.Values{}
+	if p.Name != "" {
+		q.Set("config", p.Name)
+	}
 	if p.Device != "" {
 		q.Set("device_id", p.Device)
 	}

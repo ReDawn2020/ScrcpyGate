@@ -1,11 +1,11 @@
-"""A single-instance bridge to the native ReDawnUI HTML and v1 JSON RPC."""
+"""Role-scoped bridge to the native ReDawnUI HTML and v1 JSON RPC."""
 
 from __future__ import annotations
 
 import asyncio
 import json
 import re
-from dataclasses import replace
+import sqlite3
 from functools import lru_cache
 from html.parser import HTMLParser
 from pathlib import Path
@@ -14,12 +14,14 @@ from urllib.request import Request as UpstreamRequest
 from fastapi import HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import RedirectResponse
 
-from . import alas, alas_embed_transport as transport, i18n, redawn, storage
+from . import alas, alas_embed_transport as transport, i18n, redawn, redawn_visibility, storage
+from . import redawn_panel_admin as admin_rpc, redawn_panel_projection as projection
 from .alas_embed_policy import ProxyDecision
 from .alas_network import build_outbound_opener
 from .alas_policy_budget import PayloadBudgetExceeded, ensure_websocket_message_size, validate_policy_payload
 from .alas_policy_permissions import config_query_values
-from .logging_config import sanitize_log_multiline_text
+from .redawn_panel_admin import restricted
+from .redawn_visibility import TaskRules
 
 
 _SHARED = Path(__file__).resolve().parents[1] / "static" / "shared"
@@ -34,17 +36,17 @@ _ASSET_TYPES = _IMAGES | {"svg", "ico", "gif", "woff2", "woff", "ttf", "otf"}
 @lru_cache(maxsize=1)
 def _policy() -> dict[str, frozenset[str]]:
     source = json.loads((_SHARED / "redawn-policy.json").read_text(encoding="utf-8"))
-    if not source["hidden"] or not source["global"]:
+    if not source["admin"] or not source["global"]:
         raise ValueError("empty native panel policy")
-    return {key: frozenset(source[key]) for key in ("global", "read", "run", "edit", "hidden")}
+    return {key: frozenset(source[key]) for key in ("global", "read", "run", "edit", "admin")}
 
 
 def panel_decision(user, binding, device_id, gateway_record, query, *, asset=False) -> ProxyDecision:
-    """Both roles are pinned; only a shared file may lack a device selector."""
+    """Validate the entry selector even when admins can switch instances in the SPA."""
     admin = user.get("role") == "admin"
-    if not binding or not redawn.valid_name(binding.get("config_name")):
+    name = binding.get("config_name") if binding else None
+    if not redawn.valid_name(name) and not (admin and name == ""):
         return ProxyDecision(False, 403, reason="missing binding")
-    name = binding["config_name"]
     if not admin and ((not asset and not device_id) or (device_id and device_id != binding.get("device_id"))):
         return ProxyDecision(False, 403, name, reason="missing device context")
     if (any(value != name for value in config_query_values(query))
@@ -52,7 +54,7 @@ def panel_decision(user, binding, device_id, gateway_record, query, *, asset=Fal
             or gateway_record and gateway_record.config_name != name):
         return ProxyDecision(False, 403, name, reason="config mismatch")
     return ProxyDecision(
-        True, config_name=name, filtered=not admin, pin_config=True,
+        True, config_name=name, filtered=not admin, pin_config=not admin,
         can_run=admin or bool(binding.get("can_run")), can_edit=admin or bool(binding.get("can_edit")),
         device_context=storage.public_device_id(device_id) if device_id else "",
         gateway_context=gateway_record.context_id if gateway_record else "",
@@ -90,23 +92,26 @@ class _DocumentHead(HTMLParser):
             self.insertion = sum(len(part) + 1 for part in previous) + column + len(self.get_starttag_text())
 
 
-def inject_html(raw: bytes, decision: ProxyDecision) -> bytes:
+def inject_html(raw: bytes, decision: ProxyDecision, rules: TaskRules | None = None) -> bytes:
     document = raw.decode("utf-8")
     parser = _DocumentHead()
     parser.feed(document)
     script = (_SHARED / "redawn-embed.js").read_text(encoding="utf-8")
     if parser.insertion is None or not script.strip():
         raise ValueError("invalid native panel")
-    config = json.dumps({
+    scope = {
         "config": decision.config_name, "device_id": decision.device_context, "sg_ctx": decision.gateway_context,
         "admin": not decision.filtered, "run": decision.can_run, "edit": decision.can_edit,
-    }, ensure_ascii=True, separators=(",", ":"))
+    }
+    if decision.filtered:
+        scope["visible_tasks"] = sorted((rules or redawn_visibility.default_rules()).visible_keys)
+    config = json.dumps(scope, ensure_ascii=True, separators=(",", ":"))
     config = config.replace("<", r"\u003c").replace(">", r"\u003e").replace("&", r"\u0026")
     inline = f"<script data-scrcpygate-native-config>window.__REDawnGate={config};\n{script}\n</script>"
     return (document[:parser.insertion] + inline + document[parser.insertion:]).encode("utf-8")
 
 
-def _fetch(base_url: str, path: str, decision: ProxyDecision) -> Response:
+def _fetch(base_url: str, path: str, decision: ProxyDecision, username: str) -> Response:
     # No browser headers, cookies, Gate selectors, auth or raw query go upstream.
     # Do not relay response headers, redirect locations or error bodies either.
     asset = bool(path and path != "index.html")
@@ -125,14 +130,16 @@ def _fetch(base_url: str, path: str, decision: ProxyDecision) -> Response:
         raise HTTPException(404)
     raw = transport._decode_content_encoding(raw, headers.get("Content-Encoding", ""))
     if not asset:
-        raw = inject_html(raw, decision)
+        # This worker runs off the event loop. Never read visibility for shared assets.
+        rules = redawn_visibility.load_rules(username) if decision.filtered else None
+        raw = inject_html(raw, decision, rules)
     return Response(raw, media_type=media, headers={
         "Cache-Control": "private, max-age=3600" if asset else "no-store",
         "X-Content-Type-Options": "nosniff",
     })
 
 
-async def proxy_http(request: Request, base_url: str, path: str, decision: ProxyDecision) -> Response:
+async def proxy_http(request: Request, base_url: str, path: str, decision: ProxyDecision, *, username="") -> Response:
     if (request.method not in {"GET", "HEAD"} or request.headers.get("upgrade")
             or path not in {"", "index.html"} and not is_asset(path)):
         raise HTTPException(403, detail=i18n.translate("server.security.forbidden"))
@@ -140,15 +147,15 @@ async def proxy_http(request: Request, base_url: str, path: str, decision: Proxy
         # Relative modules and api/v1/ws must resolve below /proxy/.
         return RedirectResponse("/alas/embed/proxy/" + ("?" + request.url.query if request.url.query else ""))
     try:
-        return await asyncio.to_thread(_fetch, base_url, path, decision)
+        return await asyncio.to_thread(_fetch, base_url, path, decision, username)
     except HTTPException:
         raise
     except Exception:
         raise HTTPException(502, detail=i18n.translate("server.status.alas_runtime_unreachable")) from None
 
 
-# These native APIs operate on the whole installation. Even preferences.get may
-# store an `initial` payload, so answer locally without creating shared state.
+# Even preferences.get may store an `initial` payload. Keep preferences and media
+# local for both roles; settings.get is local only for ordinary users.
 _LOCAL = {
     "settings.get": {"groups": [], "notice": "", "demo": False},
     "preferences.get": {"revision": 0, "values": {}},
@@ -159,24 +166,27 @@ _LOCAL = {
 }
 
 
-@lru_cache(maxsize=1)
-def _hidden() -> frozenset[str]:
-    return frozenset(name.casefold() for name in _policy()["hidden"]) | {
-        "serial", "emulator", "adbserial", "deviceaddress", "password", "secret", "token", "apikey", "api_key",
-        "accesstoken", "access_token", "authorization",
-    }
+def _in_scope(name, decision: ProxyDecision) -> bool:
+    return redawn.valid_name(name) and (not decision.filtered or name == decision.config_name)
 
 
-def _restricted(key) -> bool:
-    return isinstance(key, str) and any(part.casefold() in _hidden() for part in key.split("."))
-
-
-def _valid_task(task, decision: ProxyDecision) -> bool:
+def _valid_task(task, rules: TaskRules | None) -> bool:
     return (isinstance(task, str) and len(task) <= 100 and bool(_IDENTIFIER.fullmatch(task))
-            and not (decision.filtered and _restricted(task)))
+            and (rules is None or rules.visible(task)))
 
 
-def _valid_changes(params: dict, decision: ProxyDecision) -> bool:
+def _feature_allowed(method: str, rules: TaskRules | None) -> bool:
+    if rules is None:
+        return True
+    if method.startswith("statistics."):
+        return rules.visible("StorageStatistics")
+    if method.startswith(("dock.", "mind.", "fleetTech.", "fleetTraining.")):
+        # Even dock.report reads configuration from the DockScan task.
+        return rules.visible("FleetInfo") and (not method.startswith("dock.") or rules.visible("DockScan"))
+    return True
+
+
+def _valid_changes(params: dict, decision: ProxyDecision, rules: TaskRules | None) -> bool:
     changes, revision = params.get("changes"), params.get("revision")
     if (params.keys() - {"instance", "changes", "revision"} or not isinstance(changes, list)
             or not 1 <= len(changes) <= 4096
@@ -185,31 +195,44 @@ def _valid_changes(params: dict, decision: ProxyDecision) -> bool:
     seen = set()
     for change in changes:
         if (not isinstance(change, dict) or change.keys() - {"path", "value", "expected"}
-                or revision is None and "expected" not in change
-                or "value" not in change or isinstance(change["value"], (dict, list))
-                or isinstance(change.get("expected"), (dict, list))):
+                or decision.filtered and revision is None and "expected" not in change or "value" not in change):
             return False
         path = change.get("path")
         if not isinstance(path, str) or len(path) > 256 or path in seen:
             return False
         parts = path.split(".")
         if (len(parts) != 3 or not all(_IDENTIFIER.fullmatch(part) for part in parts)
-                or decision.filtered and _restricted(path)
+                or not _valid_task(parts[0], rules) or restricted(path, decision.filtered)
                 or not decision.can_run and parts[-1].casefold() == "nextrun"):
             return False
+        if rules is not None:
+            if parts[1:] == ["Scheduler", "Command"]:
+                return False
+            for key in ("value", "expected"):
+                if key in change and (isinstance(change[key], (dict, list)) or not projection.allowed_reference(
+                        parts[1], parts[2], change[key], rules)):
+                    return False
+        elif not admin_rpc.safe_payload(change):
+            return False  # Native admins may submit structured state, but never credential fields.
         seen.add(path)
     return True
 
 
-def allowed(method: str, params: dict, decision: ProxyDecision) -> bool:
+def allowed(method: str, params: dict, decision: ProxyDecision, rules: TaskRules | None = None) -> bool:
     policy = _policy()
+    if not decision.allowed:
+        return False
+    rules = (rules or redawn_visibility.default_rules()) if decision.filtered else None
     if method == "events.subscribe":
         topics = params.get("topics")
         return (not params.keys() - {"instance", "topics"} and isinstance(topics, list)
                 and len(topics) <= 4 and all(isinstance(t, str) and t in _TOPICS for t in topics)
                 and len(set(topics)) == len(topics)
-                and (params.get("instance") == decision.config_name or
+                and ("statistics" not in topics or _feature_allowed("statistics.report", rules))
+                and (_in_scope(params.get("instance"), decision) or
                      params.get("instance") is None and set(topics) <= {"instances"}))
+    if method in policy["admin"] and not decision.filtered:
+        return admin_rpc.allowed(method, params)
     if method in _LOCAL or method in policy["global"]:
         if method == "schema.get":
             return not params.keys() - {"language"} and params.get("language", "zh-CN") in (
@@ -221,64 +244,28 @@ def allowed(method: str, params: dict, decision: ProxyDecision) -> bool:
             key = "initial" if method == "preferences.get" else "values"
             return not params.keys() - {key} and isinstance(params.get(key, {}), dict)
         return not params
-    if params.get("instance") != decision.config_name:
+    if not _in_scope(params.get("instance"), decision) or not _feature_allowed(method, rules):
+        return False
+    if params.get("task") is not None and not _valid_task(params["task"], rules):
         return False
     if method in policy["run"]:
         if not decision.can_run:
             return False
         if method == "tasks.run":
-            return params.keys() == {"instance", "task"} and _valid_task(params.get("task"), decision)
+            return params.keys() == {"instance", "task"} and params["task"] is not None
         return params.keys() == {"instance"}
     if method in policy["edit"]:
-        return decision.can_edit and (method != "config.patch" or _valid_changes(params, decision))
-    if method in policy["read"]:
-        if method.startswith("statistics.") and params.get("task") is not None:
-            return _valid_task(params["task"], decision)
-        return True
-    return False
+        return decision.can_edit and (method != "config.patch" or _valid_changes(params, decision, rules))
+    return method in policy["read"]
 
 
-_DEVICE = re.compile(
-    r"(?i)(?:\b(?:\d{1,3}\.){3}\d{1,3}\b|\[[0-9a-f]*:[:0-9a-f]+\]|\blocalhost)(?::\d{1,5})?|\bemulator-\d+\b"
-)
-_LOG_DEVICE = re.compile(r"(?i)\badb\b|serial|emulator|模拟器|序列号|\b[a-z][a-z0-9.-]{0,252}:\d{2,5}\b")
-_LOG_CREDENTIAL = re.compile(r"(?i)password|passwd|token|secret|authorization|cookie|\bbearer\b|api[_ -]?key|密码|口令|令牌")
-_NO_INSTANCE_FIELD = {"startup.get", "mind.catalog", "mind.import", "mind.recognize", "fleetTech.catalog"}
+_NO_INSTANCE_FIELD = {"startup.get", "startup.set", "mind.catalog", "mind.import", "mind.recognize", "fleetTech.catalog"}
+_INSTANCE_CHANGES = {"instances.create", "instances.delete", "instances.importConfig", "startup.set"}
 _ERROR_CODES = {
     "CONFLICT", "INVALID_REQUEST", "INVALID_PARAMS", "INVALID_TASK", "NOT_FOUND", "READ_ONLY", "FORBIDDEN",
     "RUNTIME_DISABLED", "RUNTIME_NOT_READY", "START_FAILED", "STOP_FAILED", "INSTANCE_RUNNING", "STATISTICS_UNAVAILABLE",
     "UNSUPPORTED_SERVER", "UNAUTHORIZED", "INTERNAL_ERROR",
 }
-
-
-def _project(value, *, parent: str = "", depth: int = 0):
-    """Filter the same fields in snapshots, mutation results and live events."""
-    if depth > 64:
-        raise ValueError("excessive nesting")
-    if isinstance(value, dict):
-        result = {}
-        for key, item in value.items():
-            # The Alas group contains General and Restart as well as the
-            # hidden Alas task. Keep group keys and their translated labels.
-            if parent not in {"menu", "Menu"} and _restricted(key):
-                continue
-            if key in {"currentTask", "task"} and _restricted(item):
-                item = None
-            result[key] = _project(item, parent=key, depth=depth + 1)
-        return result
-    if isinstance(value, list):
-        result = []
-        for item in value:
-            row = item if isinstance(item, dict) else {}
-            if _restricted(row.get("task")) or _restricted(row.get("key")):
-                continue
-            if parent == "tasks" and _restricted(row.get("name", item)):
-                continue
-            result.append(_project(item, parent=parent, depth=depth + 1))
-        return result
-    if isinstance(value, str) and ("." in value or ":" in value or "-" in value):
-        return _DEVICE.sub("[device]", value)
-    return value
 
 
 def _mask_secret(value, secret: str):
@@ -289,50 +276,67 @@ def _mask_secret(value, secret: str):
     return value.replace(secret, "[redacted]") if isinstance(value, str) else value
 
 
-def _log_entries(entries: list, filtered: bool, secret: str) -> list:
+def _instances(value, decision: ProxyDecision, rules: TaskRules | None) -> list:
+    if not isinstance(value, list):
+        raise ValueError("invalid instance list")
+    fields = ("name", "status", "region", "server", "currentTask", "serial")
     result = []
-    for entry in entries:
-        if not isinstance(entry, dict) or not isinstance(entry.get("text"), str):
+    for row in value:
+        if not isinstance(row, dict) or not _in_scope(row.get("name"), decision):
             continue
-        text = entry["text"]
-        if _LOG_CREDENTIAL.search(text) or secret and secret in text:
-            text = "[redacted]"
-        elif filtered and (_LOG_DEVICE.search(text) or _DEVICE.search(text)
-                           or any(_restricted(t) for t in re.findall(r"[A-Za-z][A-Za-z0-9_]*", text))):
-            text = "[redacted]"
-        result.append({"id": entry.get("id"), "level": entry.get("level"),
-                       "text": sanitize_log_multiline_text(text) if filtered else text})
+        selected = {key: row[key] for key in fields if key in row and (row[key] is None or isinstance(row[key], str))}
+        result.append(projection.snapshot("instances.list", selected, rules))
+        if decision.filtered:
+            break
     return result
 
 
-def project_result(method: str, value, decision: ProxyDecision, secret: str = ""):
+def project_result(method: str, value, decision: ProxyDecision, secret: str = "", rules: TaskRules | None = None):
     """Never forward an unscoped list, mismatched result or global UI state."""
-    name = decision.config_name
+    rules = (rules or redawn_visibility.default_rules()) if decision.filtered else None
+    policy = _policy()
+    if (not decision.allowed or not _feature_allowed(method, rules)
+            or method != "events.subscribe" and not any(method in methods for methods in policy.values())
+            or decision.filtered and method in policy["admin"]):
+        raise ValueError("unauthorized result")
+    if method == "config.export":
+        # A download must be intact or rejected. Never silently mutate a backup.
+        if not admin_rpc.safe_config(value, secret if len(secret) >= 8 else ""):
+            raise ValueError("unsafe export")
+        return value
+    if len(secret) >= 8:
+        value = _mask_secret(value, secret)
     if method == "instances.list":
+        return _instances(value, decision, rules)
+    if method == "instances.importable":
         if not isinstance(value, list):
-            raise ValueError("invalid instance list")
-        # 'alas' is also a common instance name, not a hidden task here.
-        row = next((item for item in value if isinstance(item, dict) and item.get("name") == name), None)
-        if not row:
-            return []
-        fields = ("name", "status", "region", "server", "currentTask", "serial")
-        selected = {key: row[key] for key in fields if key in row and (row[key] is None or isinstance(row[key], str))}
-        return [_project(selected) if decision.filtered else selected]
+            raise ValueError("invalid imports")
+        return [{"name": item["name"], "modified": item["modified"]} for item in value if isinstance(item, dict)
+                and redawn.valid_name(item.get("name")) and type(item.get("modified")) in (int, float)]
     if not isinstance(value, dict):
         raise ValueError("invalid response")
+    if method in {"instances.delete", "instances.importConfig"}:
+        field = "deleted" if method == "instances.delete" else "name"
+        if not redawn.valid_name(value.get(field)):
+            raise ValueError("invalid instance")
+        return {field: value[field]}
+    if method.startswith("settings."):
+        return admin_rpc.settings_result(method, value)
     if method == "events.subscribe":
-        if not allowed(method, value, decision):
+        if not allowed(method, value, decision, rules):
             raise ValueError("invalid subscription")
         return value
-    requires_scope = method not in _NO_INSTANCE_FIELD and method not in _policy()["global"]
-    if (requires_scope or "instance" in value) and value.get("instance") != name:
+    requires_scope = method not in _NO_INSTANCE_FIELD and method not in policy["global"]
+    name = value.get("instance")
+    if (requires_scope or "instance" in value) and not _in_scope(name, decision):
         raise ValueError("wrong instance")
-    if method == "startup.get":
+    if method in {"startup.get", "startup.set"}:
         return {key: value.get(key) is True for key in ("enabled", "remember")}
     if method == "logs.get":
-        return {"instance": name, "cursor": value.get("cursor", 0), "reset": value.get("reset") is True,
-                "entries": _log_entries(value.get("entries", []), decision.filtered, secret)}
-    return _project(value) if decision.filtered else value
+        cursor = value.get("cursor")
+        return {"instance": name, "cursor": cursor if type(cursor) is int else 0, "reset": value.get("reset") is True,
+                "entries": projection.log_entries(value.get("entries", []), rules, secret)}
+    return projection.snapshot(method, value, rules)
 
 
 def _success(request_id: str, result) -> dict:
@@ -348,16 +352,15 @@ def _failure(request_id: str, code="FORBIDDEN") -> dict:
             "error": {"code": code, "message": "Request denied" if code == "FORBIDDEN" else "Request failed"}}
 
 
-def _strict_object(pairs):
-    obj = dict(pairs)
-    if len(obj) != len(pairs):
-        raise ValueError("duplicate key")
-    return obj
-
-
-def _parse_request(text: str) -> dict:
-    ensure_websocket_message_size(text)
-    frame = json.loads(text, object_pairs_hook=_strict_object)
+def _parse_request(text: str, *, admin=False) -> dict:
+    # The native import RPC carries a whole configuration as a JSON string. Do
+    # not raise the normal policy budget for other requests or ordinary users.
+    if admin:
+        if len(text.encode("utf-8")) > 8 * 1024 * 1024:
+            raise PayloadBudgetExceeded("payload_too_large")
+    else:
+        ensure_websocket_message_size(text)
+    frame = json.loads(text, object_pairs_hook=admin_rpc.strict_object)
     validate_policy_payload(frame)
     if (not isinstance(frame, dict) or frame.keys() - {"v", "type", "id", "method", "params"}
             or type(frame.get("v")) is not int or frame["v"] != 1 or frame.get("type") != "request"
@@ -365,50 +368,70 @@ def _parse_request(text: str) -> dict:
             or not isinstance(frame.get("method"), str) or not 1 <= len(frame["method"]) <= 80
             or not isinstance(frame.setdefault("params", {}), dict)):
         raise ValueError("invalid request")
+    if admin and frame["method"] != "instances.importConfig":
+        ensure_websocket_message_size(text)
     return frame
 
 
-def _event(frame: dict, decision: ProxyDecision, secret: str) -> dict | None:
+def _event(frame: dict, decision: ProxyDecision, secret: str, rules: TaskRules | None = None) -> dict | None:
     topic, data, seq = frame.get("topic"), frame.get("data"), frame.get("seq")
-    if type(seq) is not int or seq < 1:
+    if type(seq) is not int or seq < 1 or not decision.allowed:
         return None
+    rules = (rules or redawn_visibility.default_rules()) if decision.filtered else None
     if topic == "instances":
-        data = project_result("instances.list", data, decision)
-    elif not isinstance(data, dict) or data.get("instance") != decision.config_name:
+        data = project_result("instances.list", data, decision, secret, rules)
+        redawn.invalidate()
+    elif not isinstance(data, dict) or not _in_scope(data.get("instance"), decision):
+        return None
+    elif len(secret) >= 8 and secret in data["instance"]:
+        return None
+    elif (topic == "statistics" or topic == "subscription.error" and data.get("topic") == "statistics") and not (
+            _feature_allowed("statistics.report", rules)):
         return None
     elif topic in {"overview", "logs"}:
-        data = project_result(topic + ".get", data, decision, secret)
+        data = project_result(topic + ".get", data, decision, secret, rules)
     elif topic == "statistics":
         # The native revision includes the shared database mtime and size.
-        data = {"instance": decision.config_name, "revision": str(seq)}
+        data = {"instance": data["instance"], "revision": str(seq)}
     elif topic == "subscription.error" and data.get("topic") in _TOPICS:
-        data = {"instance": decision.config_name, "topic": data["topic"],
+        data = {"instance": data["instance"], "topic": data["topic"],
                 "code": "INTERNAL_ERROR", "message": "Snapshot unavailable"}
     else:
         return None
     return {"v": 1, "type": "event", "topic": topic, "seq": seq, "data": data}
 
 
-def _reply(frame: dict, pending: dict[str, str], decision: ProxyDecision, secret: str = "") -> dict | None:
+_Pending = dict[str, str | tuple[str, str | None]]
+
+
+def _reply(frame: dict, pending: _Pending, decision: ProxyDecision, secret: str = "",
+           rules: TaskRules | None = None) -> dict | None:
     if type(frame.get("v")) is not int or frame["v"] != 1:
         return None
     if frame.get("type") == "event":
-        return _event(frame, decision, secret)
+        return _event(frame, decision, secret, rules)
     request_id = frame.get("id")
     if frame.get("type") != "response" or not isinstance(request_id, str):
         return None
-    method = pending.pop(request_id, None)
-    if method is None:
+    call = pending.pop(request_id, None)
+    if call is None:
         return None
     if frame.get("ok") is not True:
         error = frame.get("error")
         return _failure(request_id, error.get("code") if isinstance(error, dict) else None)
-    if method in _policy()["run"] or method in _policy()["edit"]:
+    method = call[0] if isinstance(call, tuple) else call
+    if method in _policy()["run"] or method in _policy()["edit"] or method in _INSTANCE_CHANGES:
         redawn.invalidate()
     try:
-        return _success(request_id, project_result(method, frame["result"], decision, secret))
-    except (KeyError, TypeError, ValueError):
-        return _failure(request_id, "INTERNAL_ERROR")
+        value = project_result(method, frame["result"], decision, secret, rules)
+        if isinstance(call, tuple) and method != "config.export" and isinstance(value, dict):
+            # The same admin tab may fetch several configurations concurrently.
+            field = {"instances.delete": "deleted", "instances.importConfig": "name"}.get(method, "instance")
+            if (field in value or method == "events.subscribe") and value.get(field) != call[1]:
+                raise ValueError("mismatched instance")
+        return _success(request_id, value)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return _failure(request_id, "FORBIDDEN" if method == "config.export" else "INTERNAL_ERROR")
 
 
 def _current_scope(settings: dict, user: dict, device_id: str | None) -> bool:
@@ -427,28 +450,37 @@ async def proxy_websocket(websocket: WebSocket, settings: dict, decision: ProxyD
                           *, session_check, refresh_binding, audit) -> None:
     """Bridge independent request and event streams; neither owns the other."""
     upstream = None
-    pending: dict[str, str] = {}
+    pending: _Pending = {}
     tasks = []
     send_lock = asyncio.Lock()
     close_code = 1011
+    rules = None
 
-    async def verify() -> ProxyDecision:
+    async def verify() -> None:
         if not await session_check() or not await asyncio.to_thread(_current_scope, settings, user, device_id):
             raise PermissionError
         if not decision.filtered:
-            return decision
+            return
         binding = await refresh_binding()
-        if not binding or binding.get("config_name") != decision.config_name or binding.get("device_id") != device_id:
+        # Visibility and run/edit scope are also injected into the native document.
+        # Reconnect through a fresh document on any change, including an upgrade.
+        if (not binding or binding.get("config_name") != decision.config_name or binding.get("device_id") != device_id
+                or bool(binding.get("can_run")) != decision.can_run or bool(binding.get("can_edit")) != decision.can_edit):
             raise PermissionError
-        return replace(decision, can_run=bool(binding.get("can_run")), can_edit=bool(binding.get("can_edit")))
+        if rules is None or not await asyncio.to_thread(
+                redawn_visibility.revision_is_current, user["username"], rules.revision):
+            raise PermissionError
 
     async def monitor():
         while True:
             await asyncio.sleep(transport.ALAS_WS_AUTHORIZATION_RECHECK_SECONDS)
             await verify()
 
-    async def send(frame: dict):
+    async def send(frame: dict, *, recheck=False):
         async with send_lock:
+            # A slow browser may have held the lock while permissions changed.
+            if recheck:
+                await verify()
             await websocket.send_json(frame)
 
     async def requests():
@@ -459,20 +491,22 @@ async def proxy_websocket(websocket: WebSocket, settings: dict, decision: ProxyD
                 return
             if not isinstance(packet.get("text"), str):
                 raise ValueError("text required")
-            frame = _parse_request(packet["text"])
+            frame = _parse_request(packet["text"], admin=not decision.filtered)
             request_id, method = frame["id"], frame["method"]
             if request_id in pending or len(pending) >= 128:
                 raise ValueError("invalid pending request")
-            current = await verify()
-            if not allowed(method, frame["params"], current):
+            await verify()
+            if not allowed(method, frame["params"], decision, rules):
                 if not denied:
                     denied = True
                     await audit("alas_embed_ws_denied", reason="restricted", outcome="denied", severity="warning")
                 await send(_failure(request_id))
-            elif method in _LOCAL:
+            elif method in _LOCAL and (method != "settings.get" or decision.filtered):
                 await send(_success(request_id, _LOCAL[method]))
             else:
-                pending[request_id] = method
+                params = frame["params"]
+                selector = "name" if method in {"instances.create", "instances.importConfig"} else "instance"
+                pending[request_id] = method if decision.filtered else (method, params.get(selector))
                 await upstream.send(json.dumps(frame, ensure_ascii=False, allow_nan=False, separators=(",", ":")))
 
     async def replies():
@@ -480,22 +514,19 @@ async def proxy_websocket(websocket: WebSocket, settings: dict, decision: ProxyD
             text = await upstream.recv()
             if not isinstance(text, str):
                 raise ValueError("text required")
-            frame = json.loads(text)
-            secret = settings["token"]
-            if len(secret) >= 8 and (secret in text or "\\" in text):
-                # Keep the request id and method association intact; only
-                # project result/event content, including escaped JSON values.
-                for key in ("result", "data"):
-                    if key in frame:
-                        frame[key] = _mask_secret(frame[key], secret)
+            frame = json.loads(text, object_pairs_hook=admin_rpc.strict_object)
             # The upstream client bounds full snapshots (notably the schema,
             # which can exceed the stricter browser request size/node caps).
-            output = _reply(frame, pending, decision, secret)
+            output = _reply(frame, pending, decision, settings["token"], rules)
             if output is not None:
-                await verify()
-                await send(output)
+                await send(output, recheck=True)
 
     try:
+        if decision.filtered:
+            try:
+                rules = await asyncio.to_thread(redawn_visibility.load_rules, user["username"])
+            except (sqlite3.Error, OSError, ValueError, RecursionError):
+                raise PermissionError from None
         upstream = await redawn.open_panel(settings["base_url"], settings["token"])
         await verify()
         await websocket.accept()

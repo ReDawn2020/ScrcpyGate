@@ -126,49 +126,34 @@ def main() -> int:
         print(json.dumps(summary, sort_keys=True, ensure_ascii=False))
         return 0
 
-    if command == "bootstrap-admin":
+    if command in {"bootstrap-admin", "initial-password"}:
         if _reject_password_arguments(sys.argv[2:]):
             return 2
         if _require_generated_password_display_authorization():
             return 2
-        if os.getenv("INITIAL_ADMIN_PASSWORD_FILE", "").strip():
+        if os.getenv("INITIAL_ADMIN_PASSWORD_FILE", "").strip() or os.getenv("INITIAL_ADMIN_PASSWORD", "").strip():
             storage.init_db()
-            return 0
-        password = os.environ.get("INITIAL_ADMIN_PASSWORD", "").strip()
-        generated = not password
-        if generated:
-            password = storage.generate_random_password()
-        os.environ["INITIAL_ADMIN_PASSWORD"] = password
+            return int(command == "initial-password")
+        os.environ["INITIAL_ADMIN_PASSWORD"] = storage.generate_random_password()
         try:
-            admin_created = storage.init_db(generated_admin=generated)
+            admin_created = storage.init_db(generated_admin=True)
             _print_generated_password(storage.get_initial_admin_password_for_display(admin_created))
         finally:
             os.environ.pop("INITIAL_ADMIN_PASSWORD", None)
-        return 0
+        return int(command == "initial-password" and not admin_created)
 
     if command == "reset-admin":
         if _reject_password_arguments(sys.argv[2:]):
             return 2
         if _require_generated_password_display_authorization():
             return 2
-        storage.init_db()
+        storage.init_db(provision_admin=False)
         password = storage.generate_random_password()
-        storage.upsert_user("admin", password, "admin", must_change_password=True)
+        if not storage.reset_admin_password(password):
+            print("administrator not found or ambiguous", file=sys.stderr)
+            return 1
         _print_generated_password(password)
         return 0
-
-    if command == "initial-password":
-        if _reject_password_arguments(sys.argv[2:]):
-            return 2
-        if _require_generated_password_display_authorization():
-            return 2
-        admin_created = storage.init_db()
-        password = storage.get_initial_admin_password_for_display(admin_created)
-        if password:
-            print(password)
-            return 0
-        print("")
-        return 1
 
     # ---- 服务器侧恢复入口（BAN）----
     # 容器/服务器上没有后台可用时（例如管理员把自己封了），这三条命令是唯一的出口。

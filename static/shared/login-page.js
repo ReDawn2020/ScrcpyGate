@@ -49,12 +49,35 @@
     var submitButton = document.getElementById('login-submit');
     var warning = document.getElementById('login-context-warning');
     var canVerify = !!(window.isSecureContext && window.crypto && window.crypto.subtle);
+    var checking = true, setup = false, needsCode = false, minLength = 0;
+    var confirmPwd = document.getElementById('confirm-password');
+    var setupCode = document.getElementById('setup-code');
+    var pwdHint = document.getElementById('setup-password-hint');
+    function configureSetup(payload) {
+        setup = payload.setup_required === true;
+        needsCode = setup && payload.setup_code_required === true;
+        minLength = setup ? Number(payload.min_password_length) || 0 : 0;
+        document.querySelector('main').classList.toggle('login-setup', setup);
+        document.getElementById('login-title').textContent = setup ? t('创建管理员账号') : 'ScrcpyGate';
+        document.getElementById('login-subtitle').textContent = t(setup ? '首次使用 ScrcpyGate，请设置管理员用户名和密码。' : '远程投屏控制台');
+        document.getElementById('password-label').textContent = t(setup ? '新密码' : '密码');
+        pwd.autocomplete = setup ? 'new-password' : 'current-password';
+        pwdHint.hidden = !minLength;
+        pwdHint.textContent = minLength ? t('密码至少需要 {n} 个字符。').replace('{n}', minLength) : '';
+        if (minLength) pwd.setAttribute('aria-describedby', pwdHint.id);
+        else pwd.removeAttribute('aria-describedby');
+        document.getElementById('setup-confirm-group').hidden = confirmPwd.disabled = !setup;
+        document.getElementById('setup-code-group').hidden = setupCode.disabled = !needsCode;
+        document.getElementById('setup-code-hint').textContent = t('请从服务器数据目录的 admin_setup_code.txt 读取初始化码。');
+        if (!setup) confirmPwd.value = '';
+        if (!needsCode) setupCode.value = '';
+    }
     function updateSubmit() {
         var locked = lockUntilMs > Date.now();
         var working = verifyButton.dataset.state === 'working';
-        submitButton.disabled = locked || working || captcha.busy;
-        submitButton.setAttribute('aria-busy', String(working || captcha.busy));
-        submitButton.textContent = t(locked ? '已封禁' : captcha.busy ? '登录中…' : working ? '正在验证…' : '登录');
+        submitButton.disabled = checking || locked || working || captcha.busy;
+        submitButton.setAttribute('aria-busy', String(checking || working || captcha.busy));
+        submitButton.textContent = t(checking ? '正在检查…' : locked ? '已封禁' : captcha.busy ? (setup ? '正在创建…' : '登录中…') : working ? '正在验证…' : setup ? '创建并登录' : '登录');
     }
     function t(text) { return window.ScrcpyGateI18n ? window.ScrcpyGateI18n.t(text) : text; }
     function fmtCountdown(ms) {
@@ -120,11 +143,16 @@
     }
     async function syncStatus() {
         var revision = ++statusRevision;
+        checking = true;
+        updateSubmit();
+        var controller = new AbortController();
+        var timeout = setTimeout(function () { controller.abort(); }, 10000);
         try {
-            var response = await fetch('/api/auth/challenge?status=1', { credentials: 'same-origin', cache: 'no-store' });
+            var response = await fetch('/api/auth/challenge?status=1', { credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
             if (!response.ok) return;
             var payload = await response.json();
             if (revision !== statusRevision || captcha.busy) return;
+            configureSetup(payload);
             if (payload.locked) return applyLock(payload.locked.retry_after_ms);
             warning.hidden = canVerify || !payload.captcha_enabled;
             if (!warning.hidden) warning.textContent = t('人机验证需要 HTTPS；本地测试请使用 localhost 或 SSH 隧道。');
@@ -132,6 +160,9 @@
             else unarmCaptcha();
         } catch (_) {
             // The login endpoint rechecks policy even if status is unavailable.
+        } finally {
+            clearTimeout(timeout);
+            if (revision === statusRevision) { checking = false; updateSubmit(); }
         }
     }
     function proofFresh(name) {
@@ -208,7 +239,7 @@
             proof.expiresAtMs = deadline;
             if (proof.expiresAtMs <= Date.now() + 1000) throw new Error('验证已过期，请重新验证。');
             proof.value = encodeProof({ challenge: challenge, solution: result.solution });
-            state('verified', '验证已就绪', '按回车或点击登录继续');
+            state('verified', '验证已就绪', setup ? '验证完成，请创建管理员账号。' : '按回车或点击登录继续');
             if (document.activeElement === verifyButton) submitButton.focus({preventScroll:true});
             return proof.value;
         });
@@ -241,6 +272,7 @@
     if (form) {
         form.addEventListener('submit', function (event) {
             event.preventDefault();
+            if (checking || captcha.busy) return;
             var username = document.getElementById('username');
             var password = document.getElementById('password');
             var error = document.getElementById('login-error');
@@ -249,6 +281,7 @@
             var remember = document.getElementById('login-remember');
             var keepLogin = !!(remember && remember.checked);
             var loginAccepted = false;
+            var refreshPolicy = false;
             if (!name || !secret) {
                 if (error) { error.textContent = '请输入用户名和密码'; error.style.display = ''; }
                 if (username && !name) { username.focus(); }
@@ -262,7 +295,14 @@
                 if (error) { error.textContent = '登录已暂时封禁，剩余 ' + fmtCountdown(lockUntilMs - Date.now()); error.style.display = ''; }
                 return;
             }
-            if (captcha.busy) return;
+            function invalid(field, message) {
+                error.textContent = t(message);
+                error.style.display = '';
+                field.focus();
+            }
+            if (setup && Array.from(secret).length < minLength) return invalid(pwd, pwdHint.textContent);
+            if (setup && confirmPwd.value !== secret) return invalid(confirmPwd, '两次输入的新密码不一致');
+            if (needsCode && !setupCode.value.trim()) return invalid(setupCode, '请输入一次性初始化码。');
             if (captcha.armed && !proofFresh(name)) {
                 armCaptcha();
                 if (error) { error.textContent = t('请先点击验证按钮，完成验证后再登录。'); error.style.display = ''; }
@@ -274,7 +314,13 @@
             updateSubmit();
 
             function attempt(proofPayload) {
-                return window.ScrcpyGateApi.post('auth.login', { body: { username: name, password: secret, remember: keepLogin, proof: proofPayload } });
+                var body = { username: name, password: secret, remember: keepLogin, proof: proofPayload };
+                if (setup) {
+                    body.setup = true;
+                    body.confirm_password = confirmPwd.value;
+                    if (needsCode) body.setup_code = setupCode.value.trim();
+                }
+                return window.ScrcpyGateApi.post('auth.login', { body: body });
             }
 
             statusRevision += 1;
@@ -284,6 +330,7 @@
                     // a Secure cookie on a direct HTTP test URL. Verify the session before
                     // navigating so the user gets an actionable error instead of a redirect loop.
                     loginAccepted = true;
+                    if (setup) configureSetup({});
                     return window.ScrcpyGateApi.get('session.current').then(function (current) {
                         if (!current || !current.user || !login || !login.user ||
                             login.user.username !== name || current.user.username !== name ||
@@ -319,6 +366,21 @@
                         if (error) { error.textContent = t('请先点击验证按钮，完成验证后再登录。'); error.style.display = ''; }
                         invalidateProof();
                         armCaptcha();
+                    } else if (code === 'SETUP_CLOSED') {
+                        refreshPolicy = true;
+                        configureSetup({});
+                        pwd.value = '';
+                        invalidateProof();
+                        invalid(username, '初始化已完成，请使用已有账号登录。');
+                    } else if (code === 'SETUP_CODE_INVALID' || code === 'SETUP_INVALID') {
+                        refreshPolicy = true;
+                        invalidateProof();
+                        if (code === 'SETUP_CODE_INVALID' && needsCode) {
+                            setupCode.value = '';
+                            invalid(setupCode, '初始化码无效，请检查后重试。');
+                        } else {
+                            invalid(username, '请检查用户名和密码是否符合要求。');
+                        }
                     } else if (code === 'AUTH_INVALID') {
                         var failures = payload && payload.failures;
                         var lockAfter = payload && payload.lock_after;
@@ -358,7 +420,8 @@
                 })
                 .finally(function () {
                     captcha.busy = false;
-                    updateSubmit();
+                    if (refreshPolicy) syncStatus();
+                    else updateSubmit();
                 });
         });
     }

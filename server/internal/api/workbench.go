@@ -194,11 +194,11 @@ func (s *Server) workbench(w http.ResponseWriter, r *http.Request) {
 		if a, ok := s.chooseRuntimeBinding(r.Context(), u, v, id, alas.Name(n)); ok {
 			if runtimeErr != nil {
 				status["status"] = "disconnected"
+				status["can_run"] = a.Run
+				status["can_edit"] = a.Edit
 			} else {
-				status = v.runtimeStatus(r.Context(), a.Name)
+				status = s.workbenchStatus(r.Context(), u, v, a)
 			}
-			status["can_run"] = a.Run
-			status["can_edit"] = a.Edit
 		}
 	}
 	layout := s.workbenchMenu(false)

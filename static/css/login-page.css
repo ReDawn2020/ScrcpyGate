@@ -518,10 +518,21 @@
 body:has(.login-card) { background: var(--carbon-mid); }
 .login-card #login-title { font-size:30px; letter-spacing:0; }
 .login-field-group { display:grid; gap:6px; }
+.login-field-group[hidden] { display:none; }
 .login-field-label { color:var(--c-text-sub); font-size:13px; font-weight:600; line-height:1.4; }
-#login-form .login-field { border-radius:10px; min-height:46px; }
+#login-form .login-field {
+  min-height:46px; border:1px solid var(--c-border); border-radius:10px;
+  background:var(--glass-field); backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px);
+  transition:border-color var(--motion-base) var(--ease-fade), box-shadow var(--motion-base) var(--ease-fade);
+}
+#login-form .login-field:focus-within { border-color:var(--ring); }
 #login-form input { font-size:16px; }
 #pwd-toggle { min-width:44px; min-height:44px; }
+.login-setup-hint { font-size:13px; line-height:1.5; color:var(--muted-foreground); overflow-wrap:anywhere; }
+main.login-setup { padding-top:calc(80px + env(safe-area-inset-top)); padding-bottom:calc(24px + env(safe-area-inset-bottom)); }
+.login-setup .login-toolbar { position:absolute; }
+.login-setup #login-form { margin-top:20px; }
+.login-setup #login-submit { white-space:normal; padding:0 10px; line-height:1.25; }
 @media (max-width:640px) {
   .login-card { padding:24px; }
   .login-card #login-title { font-size:28px; }

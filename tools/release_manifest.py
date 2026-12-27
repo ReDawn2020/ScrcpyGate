@@ -59,6 +59,7 @@ FORBIDDEN_NAMES = {
     "browser-data",
     "data",
     "initial_admin_password.txt",
+    "admin_setup_code.txt",
     "node_modules",
     "output",
     "test-results",

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"io"
 	"maps"
 	"math/big"
@@ -72,10 +73,33 @@ func redawnJSON(raw []byte) Payload {
 	return obj
 }
 
-func readRedawn(ctx context.Context, conn *websocket.Conn) Payload {
+func readRedawn(ctx context.Context, conn *websocket.Conn, schema bool) Payload {
 	kind, raw, err := conn.Read(ctx)
 	if err != nil || kind != websocket.MessageText {
 		return nil
+	}
+	if schema {
+		// A map would lose the upstream menu order and materialize every
+		// configuration field even when the caller just needs task names.
+		var frame struct {
+			Version int            `json:"v"`
+			Result  jsontext.Value `json:"result"`
+			Type    string         `json:"type"`
+			ID      string         `json:"id"`
+			OK      *bool          `json:"ok"`
+			Error   Payload        `json:"error"`
+		}
+		if jsonv2.Unmarshal(raw, &frame) != nil || frame.Version != 1 {
+			return nil
+		}
+		msg := Payload{"type": frame.Type, "id": frame.ID, "error": frame.Error}
+		if frame.OK != nil {
+			msg["ok"] = *frame.OK
+		}
+		if frame.Result != nil {
+			msg["result"] = frame.Result
+		}
+		return msg
 	}
 	msg := redawnJSON(raw)
 	if msg["v"] != json.Number("1") {
@@ -105,7 +129,7 @@ func redawnRequest(ctx context.Context, conn *websocket.Conn, method string, par
 		return nil, redawnError(502)
 	}
 	for ctx.Err() == nil {
-		msg := readRedawn(ctx, conn)
+		msg := readRedawn(ctx, conn, method == "schema.get")
 		if msg["type"] == "event" { // e.g. a concurrent language/preference change
 			continue
 		}
@@ -184,7 +208,7 @@ func (c Client) openRedawn(ctx context.Context, probe Payload) (*websocket.Conn,
 		return nil, redawnError(502)
 	}
 	conn.SetReadLimit(upstreamLimit())
-	session := readRedawn(ctx, conn)
+	session := readRedawn(ctx, conn, false)
 	info, _ := session["data"].(Payload)
 	required, ok := info["authRequired"].(bool)
 	if session["type"] != "event" || session["topic"] != "session" || !ok {
@@ -241,6 +265,7 @@ func (c Client) probeRedawn(ctx context.Context) Payload {
 
 // RPC runs one native request on a private connection. Never take the method
 // from an untrusted request: panel authorization is handled by its own proxy.
+// schema.get returns a jsontext.Value to preserve native menu order.
 func (c Client) RPC(ctx context.Context, method string, params Payload) (any, error) {
 	switch method {
 	case "instances.list", "schema.get", "config.get", "overview.get", "system.ping":

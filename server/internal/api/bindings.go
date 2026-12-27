@@ -23,6 +23,7 @@ type assignment struct {
 	Updated   int64  `json:"updated_at"`
 	Active    *bool  `json:"user_active,omitempty"`
 	Effective *bool  `json:"effective,omitempty"`
+	Fallback  bool   `json:"admin_fallback,omitempty"`
 }
 type grant struct {
 	automatic string

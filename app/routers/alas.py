@@ -13,13 +13,12 @@ from .. import alas, alas_gateway, i18n, security, storage
 from ..http_helpers import parse_body, public_error_detail
 from ..runtime import runtime_for
 from ..services.alas_service import (
-    admin_runtime_alas_config_names,
     alas_binding_for_user,
     alas_device_for_user,
     clear_alas_status_cache,
     public_alas_status,
-    public_user_alas_bindings,
     require_alas_binding,
+    workbench_alas_configs,
 )
 from ..services import alas_exit_guard
 from ..services.gateway_service import gateway_scope_allowed
@@ -119,36 +118,14 @@ async def api_alas_status(request: Request):
             "can_edit": False,
         }
     result = await asyncio.to_thread(alas.status_for_config, config_name, False)
-    binding["config_name"] = config_name
-    return public_alas_status(result, binding)
+    return await public_alas_status(result, {**binding, "config_name": config_name}, user=user)
 
 
 @router.get("/api/alas/configs")
 async def api_alas_configs(request: Request):
     user = security.require_active_user(request)
-    mode = await asyncio.to_thread(alas.current_mode)
     device_id = await asyncio.to_thread(alas_device_for_user, user, request.query_params.get("device_id"))
-    configs = await asyncio.to_thread(public_user_alas_bindings, user, device_id)
-    if user.get("role") == "admin" and (device_id is not None or mode == "redawn") and not configs:
-        names = await asyncio.to_thread(admin_runtime_alas_config_names)
-        if not names and mode == "gyre":
-            names = [alas.legacy_config_name()]
-        configs = [
-            {
-                "config_name": name,
-                "device_id": storage.public_device_id(device_id) if device_id else "",
-                "device_name": "",
-                "can_run": True,
-                "can_edit": True,
-                "is_default": index == 0,
-                "admin_fallback": True,
-            }
-            for index, name in enumerate(names)
-        ]
-    default_config = next((item["config_name"] for item in configs if item["is_default"]), "")
-    if not default_config and len(configs) == 1:
-        default_config = configs[0]["config_name"]
-    return {"configs": configs, "default_config": default_config, "mode": mode}
+    return await asyncio.to_thread(workbench_alas_configs, user, device_id)
 
 
 @router.post("/api/alas/toggle")
@@ -185,8 +162,9 @@ async def api_alas_toggle(request: Request):
             "status_code": result.get("status_code"),
             "config": binding["config_name"],
         }
-    if isinstance(result.get("alas"), dict):
-        result["alas"] = public_alas_status(result["alas"], binding)
+    status = result.get("alas")
+    if isinstance(status, dict):
+        status = await public_alas_status(status, binding, user=user)
     audit_request(
         request,
         user,
@@ -199,7 +177,7 @@ async def api_alas_toggle(request: Request):
         "ok": True,
         "action": result.get("action"),
         "config": binding["config_name"],
-        "alas": result.get("alas"),
+        "alas": status,
     }
 
 

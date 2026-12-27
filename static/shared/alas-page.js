@@ -227,7 +227,7 @@
 
        function normalizeAlasUser(u) {
          u = u || {};
-         return { id: String(u.id || u.userId || u.username || ''), name: String(u.name || u.displayName || u.username || u.email || u.id || '未命名用户'), role: String(u.role || 'user'), status: String(u.status || (u.disabled ? 'disabled' : 'active')), expiry: u.expiry || u.expiresAt || '', deviceIds: u.deviceIds === null ? null : (Array.isArray(u.deviceIds) ? u.deviceIds.map(String) : []) };
+         return { id: String(u.id || u.userId || u.username || ''), username: String(u.username || u.id || u.userId || ''), name: String(u.name || u.displayName || u.username || u.email || u.id || '未命名用户'), role: String(u.role || 'user'), status: String(u.status || (u.disabled ? 'disabled' : 'active')), expiry: u.expiry || u.expiresAt || '', deviceIds: u.deviceIds === null ? null : (Array.isArray(u.deviceIds) ? u.deviceIds.map(String) : []) };
        }
        function normalizeAlasDevice(d) {
          d = d || {};
@@ -266,7 +266,7 @@
           tokenKeyState = d.tokenKey || d.token_key || null;
          lastCheckText = d.lastCheckAt || d.lastCheckText || '—';
          syncTimeText = d.syncedAt || d.syncTime || '—';
-         alasExternalUrl = safeExternalUrl(d.externalUrl || d.alasUrl || d.openUrl || '');
+         alasExternalUrl = safeExternalUrl(d.openUrl !== undefined ? d.openUrl : (d.externalUrl || d.alasUrl));
          if (!$('alasConnDrawer').classList.contains('open')) resetDrawerFields();
          dataState = 'ready';
          syncState = CONFIGS.length ? 'ready' : 'empty';
@@ -274,8 +274,6 @@
          if (selectedCfgId && !cfgById(selectedCfgId)) { selectedCfgId = null; }
          if (!selectedUserId && USERS.length) { selectedUserId = USERS[0].id; }
          if (!selectedCfgId && CONFIGS.length) { selectedCfgId = CONFIGS[0].id; }
-         setExternalLink($('alasOpenPageBtn'), alasExternalUrl);
-        $('alasOpenPageBtn').hidden = !alasExternalUrl || (serviceKnown && !serviceEnabled);
          $('alasCfgOpenAlas').href = '#';
          renderAll();
        }
@@ -395,12 +393,15 @@
          /* 状态条 */
          var dot = $('alasStatusDot');
          $('alasStatusMode').textContent = activeMode === 'redawn' ? 'ReDawn · WebUI' : 'Gyre · Runtime';
+         setExternalLink($('alasOpenPageBtn'), alasExternalUrl);
+         $('alasOpenPageBtn').hidden = !alasExternalUrl || (serviceKnown && !serviceEnabled);
          $('alasDownloadBtn').hidden = activeMode !== 'gyre';
          $('alasConnBtn').disabled = !serviceKnown;
          $('alasCreateBtn').hidden = activeMode !== 'redawn' || !serviceKnown;
          $('alasCreateBtn').disabled = !serviceEnabled || !tokenConfigured;
          $('alasNativeFeatures').hidden = activeMode !== 'redawn';
          $('alasGyreFeatures').hidden = $('alasVisibilityCard').hidden = activeMode === 'redawn';
+         $('alasFeaturesTitle').textContent = tr(activeMode === 'redawn' ? '任务可见性' : '隐藏范围');
          $('alasTabFeaturesBadge').hidden = activeMode === 'redawn';
         dot.className = 'alas-status-dot ' + (c.cls === 'online' ? 'ok' : (c.cls === 'alas-none' ? '' : 'bad'));
          $('alasStatusRuntime').textContent = dataState === 'error' ? statusText('unreachable', '不可用', 'Unavailable') : (dataState === 'loading' ? tr('加载中…') : c.text);
@@ -560,6 +561,7 @@
       }
        function renderUserDetail() {
          $('alasExpiredNote').hidden = true;
+         $('alasUserRulesBtn').hidden = true;
          if (!selectedUserId || !userById(selectedUserId)) {
            $('alasUserDetailAvatar').textContent = '—'; $('alasUserDetailName').textContent = tr('请选择用户'); $('alasUserDetailMeta').textContent = dataState === 'error' ? tr('数据服务不可用') : tr('暂无可显示的用户'); $('alasRelList').innerHTML = '<div class="alas-rel-empty">' + esc(tr('暂无配置关联')) + '</div>'; $('alasRelCount').textContent = '0 ' + tr('个配置'); $('alasAddRelBtn').disabled = true; return;
          }
@@ -573,6 +575,7 @@
         $('alasUserDetailMeta').textContent = roleTxt + ' · ' + expiryTxt + ' · ' + rels.length + ' 个配置';
         $('alasAdminNote').hidden = u.role !== 'admin';
         $('alasAddRelBtn').hidden = u.role === 'admin';
+        $('alasUserRulesBtn').hidden = activeMode !== 'redawn' || u.role !== 'user';
         var showExpiryNotice = u.role !== 'admin' && u.status === 'expired' && rels.length > 0;
         $('alasExpiredNote').hidden = !showExpiryNotice;
         $('alasExpiredNoteText').textContent = showExpiryNotice ? tr(activeMode === 'redawn' ? '账户已到期，原生实例不会自动停止，请检查运行状态。' : '账户已到期，请检查已关联的 ALAS 配置运行状态') : '';
@@ -719,7 +722,7 @@
         renderUserDetail();
         renderConfigs();
         renderCfgDetail();
-        if (currentView === 'features' && activeMode === 'gyre') { loadFeatures(); renderFeatures(); loadVisibility(); }
+        if (currentView === 'features') renderFeatureView();
       }
       /* ===== 视图切换 ===== */
       function switchView(v) {
@@ -736,12 +739,197 @@
         if (featuresView) { featuresView.hidden = v !== 'features'; }
         if (v === 'users') { renderUsers(); renderUserDetail(); }
         if (v === 'configs') { renderConfigs(); if (selectedCfgId) { renderCfgDetail(); } }
-        if (v === 'features' && activeMode === 'gyre') { loadFeatures(); renderFeatures(); loadVisibility(); }
+        if (v === 'features') renderFeatureView();
       }
-      /* ===== 隐藏范围（只读）=================================================
-         隐藏清单已写死在服务端（app/alas_visibility.py 的 HIDDEN_ALAS_ENTRY_RULES 与
-         app/alas.py 的 HIDDEN_ALAS_TASKS，ALAS 2.0 适配时再改），后台只做只读展示：
-         没有开关、没有保存、也没有可编辑的规则文本域。 */
+       /* ===== ReDawn 任务可见性 =====
+          目录和草稿独立于 overview。心跳只更新可选账户，不重建表单或替换 revision。 */
+       var rulesEditor = { username: '', revision: '', groups: [], busy: false, dirty: false, error: '', conflict: false };
+       function renderFeatureView() {
+         if (activeMode === 'gyre') { loadFeatures(); renderFeatures(); loadVisibility(); return; }
+         var e = rulesEditor, scope = $('alasRulesScope');
+         var options = '<option value="">' + esc(tr('全局默认')) + '</option>';
+         USERS.forEach(function (u) {
+           if (u.role === 'user') options += '<option value="' + esc(u.username) + '">' + esc(u.username) + '</option>';
+         });
+         if (e.username && !rulesUserAvailable()) {
+           options += '<option value="' + esc(e.username) + '" disabled>' + esc(e.username) + '</option>';
+         }
+         if (scope.innerHTML !== options) scope.innerHTML = options;
+         scope.value = e.username;
+         if (!e.revision && !e.busy && !e.error && rulesConnected() && rulesUserAvailable()) requestRules(false);
+         else updateRulesControls();
+       }
+       function rulesConnected() {
+         return activeMode === 'redawn' && dataState === 'ready' && serviceEnabled && tokenConfigured;
+       }
+       function rulesUserAvailable() {
+         return !rulesEditor.username || USERS.some(function (u) { return u.role === 'user' && u.username === rulesEditor.username; });
+       }
+       function updateRulesControls() {
+         var e = rulesEditor, ready = rulesConnected() && rulesUserAvailable(), editable = !e.busy && !!e.revision;
+         var blocked = dataState === 'loading' ? '正在加载…' : (!rulesConnected() ? '请先启用并验证 ReDawnUI 连接' : '该账户已不是普通用户，请切换适用范围。');
+         $('alasRulesScope').disabled = e.busy || dataState !== 'ready';
+         $('alasUserRulesBtn').disabled = e.busy;
+         $('alasRulesRefresh').disabled = e.busy || !ready;
+         $('alasRulesSearch').disabled = $('alasRulesExpand').disabled = $('alasRulesCollapse').disabled = !editable;
+         $('alasRulesSave').disabled = !editable || !ready || !e.dirty || e.conflict;
+         $('alasRulesCancel').disabled = !editable || !e.dirty;
+         $('alasRulesReset').disabled = !editable || !ready || !e.groups.some(function (g) { return g.items.some(function (t) { return t.draft !== null; }); });
+         $('alasRulesList').toggleAttribute('inert', e.busy || !ready);
+         $('alasRulesList').setAttribute('aria-busy', String(e.busy));
+         $('alasRulesHint').textContent = tr(e.username ? '跟随：使用全局设置。显示或隐藏只对当前用户生效。' : '默认：使用系统预设。用户单独设置的任务不受全局更改影响。');
+         var message = e.revision ? (e.busy ? '保存中…' : (!ready ? blocked : e.error || (e.dirty ? '有未保存的更改' : '无未保存变更'))) : '';
+         $('alasRulesStatus').textContent = tr(message);
+         $('alasRulesStatus').classList.toggle('is-warning', e.dirty || !ready || !!e.error);
+         if (!e.revision) {
+           $('alasRulesCount').textContent = '';
+           $('alasRulesEmpty').hidden = false;
+           $('alasRulesEmpty').textContent = tr(e.busy ? '正在加载…' : (!ready ? blocked : e.error || '暂无任务'));
+         }
+       }
+       function requestRules(save) {
+         var e = rulesEditor;
+         if (e.busy || !rulesConnected() || !rulesUserAvailable()) return;
+         var username = e.username, request;
+         if (save) {
+           if (!e.revision || !e.dirty || e.conflict) return;
+           // 仅发送本层明确设置的布尔值，不能把继承所得的 enabled 写回去。
+           var rules = Object.create(null);
+           e.groups.forEach(function (g) {
+             g.items.forEach(function (item) { if (item.draft !== null) rules[item.id] = item.draft; });
+           });
+           request = window.ScrcpyGateApi.configured('alas.redawnVisibility.update', { body: { username: username, revision: e.revision, rules: rules } });
+         } else {
+           request = window.ScrcpyGateApi.configured('alas.redawnVisibility', { query: { username: username } });
+         }
+         e.busy = true;
+         e.error = '';
+         updateRulesControls();
+         request.then(function (payload) {
+           var d = unwrapData(payload);
+           if (d.mode !== 'redawn' || d.username !== username || typeof d.revision !== 'string' || !d.revision || !Array.isArray(d.groups)) throw new Error(tr('任务目录无效，请刷新后重试。'));
+           d.groups.forEach(function (g) {
+             g.items.forEach(function (item) {
+               if (!item.id || (item.override !== null && typeof item.override !== 'boolean')) throw new Error(tr('任务目录无效，请刷新后重试。'));
+               item.draft = item.override;
+             });
+           });
+           e.groups = d.groups;
+           e.revision = d.revision;
+           e.conflict = false;
+           buildRulesList();
+           if (save) toast('任务可见性已保存', 'success');
+         }).catch(function (error) {
+           var status = error.detail && error.detail.status;
+           e.conflict = save && status === 409;
+           if (status === 409) e.error = '可见性或连接已更改，请刷新后重试。';
+           else if (status === 502) e.error = '无法读取 ReDawnUI 任务目录，请检查连接和版本';
+           else if (status === 503) e.error = '任务可见性暂不可用，请检查连接后重试。';
+           else e.error = apiError(error);
+           if (save) toast(e.error, 'error');
+         }).finally(function () {
+           e.busy = false;
+           updateRulesControls();
+         });
+       }
+       function openRules(username, refresh) {
+         var e = rulesEditor;
+         if (e.busy || activeMode !== 'redawn') return;
+         if (!refresh && username === e.username) { switchView('features'); return; }
+         function reload() {
+           if (username !== e.username) $('alasRulesSearch').value = '';
+           e.username = username;
+           e.groups = [];
+           e.revision = e.error = '';
+           e.dirty = e.conflict = false;
+           $('alasRulesList').textContent = '';
+           switchView('features');
+         }
+         if (!e.dirty) { reload(); return; }
+         confirmModal({ title: '放弃未保存的更改？', body: '继续将丢弃当前范围内未保存的任务可见性更改。', okText: '放弃更改', danger: true,
+           onConfirm: function (close) { close(); reload(); } });
+       }
+       function buildRulesList() {
+         var list = $('alasRulesList'), open = new Set();
+         list.querySelectorAll('details[open]').forEach(function (el) { open.add(el.dataset.group); });
+         // 原生目录提供中文名称和稳定的英文 ID。英文界面优先显示 ID，保留名称以便对照和搜索。
+         var english = document.documentElement.lang === 'en-US';
+         var inherit = tr(rulesEditor.username ? '跟随' : '默认');
+         var opts = '<option value="">' + esc(inherit) + '</option><option value="true">' + esc(tr('显示')) + '</option><option value="false">' + esc(tr('隐藏')) + '</option>';
+         list.innerHTML = rulesEditor.groups.map(function (g, i) {
+           var rows = g.items.map(function (item, j) {
+             var id = 'alasRule-' + i + '-' + j;
+             var name = english ? item.id : item.label || item.id, alias = english ? item.label : item.id;
+             return '<div class="alas-feature-item" data-task="' + esc(item.id) + '">' +
+               '<label class="alas-feature-label" for="' + id + '">' + esc(name) +
+               (alias && alias !== name ? '<small>' + esc(alias) + '</small>' : '') + '</label>' +
+               '<span class="alas-feature-state" id="' + id + '-state"></span>' +
+               '<select class="alas-input alas-select" id="' + id + '" aria-describedby="' + id + '-state">' + opts + '</select></div>';
+           }).join('');
+           var groupLabel = g.id === '_extra' ? tr('其他任务') : (english ? g.id : g.label || g.id);
+           return '<details class="alas-feature-group" data-group="' + esc(g.id) + '"' + (open.has(g.id) || (!i && !list.children.length) ? ' open' : '') + '>' +
+             '<summary class="alas-feature-group-head"><i class="alas-feature-caret" data-lucide="chevron-right" aria-hidden="true"></i>' +
+             '<span class="alas-feature-group-label">' + esc(groupLabel) + '</span><span class="alas-feature-group-count"></span></summary>' +
+             '<div class="alas-feature-items"><div class="alas-rules-actions alas-rules-bulk"><span></span>' +
+             '<button type="button" class="text-link" data-bulk="true">' + esc(tr('全部显示')) + '</button>' +
+             '<button type="button" class="text-link" data-bulk="false">' + esc(tr('全部隐藏')) + '</button>' +
+             '<button type="button" class="text-link" data-bulk="">' + esc(tr('恢复默认')) + '</button></div>' + rows + '</div></details>';
+         }).join('');
+         rulesEditor.groups.forEach(function (g, i) {
+           g.el = list.children[i];
+           var rows = g.el.querySelectorAll('.alas-feature-item');
+           g.items.forEach(function (item, j) { item.el = rows[j]; });
+         });
+         syncRulesList(true);
+         refreshIcons();
+       }
+       function syncRulesList(filterChanged) {
+         var e = rulesEditor, query = $('alasRulesSearch').value.trim().toLowerCase();
+         var visible = 0, total = 0, matches = 0;
+         e.dirty = false;
+         function matchesQuery(entry) { return (entry.id + ' ' + entry.label).toLowerCase().includes(query); }
+         e.groups.forEach(function (g) {
+           var matchGroup = matchesQuery(g) || g.el.querySelector('.alas-feature-group-label').textContent.toLowerCase().includes(query), on = 0, count = 0;
+           g.items.forEach(function (item) {
+             var row = item.el, inherited = e.username ? item.global_visible : item.default_visible;
+             var enabled = item.draft === item.override ? item.enabled : (item.draft === null ? inherited : item.draft);
+             row.hidden = !matchGroup && !matchesQuery(item);
+             row.querySelector('select').value = item.draft === null ? '' : String(item.draft);
+             row.dataset.state = enabled ? 'visible' : 'hidden';
+             row.querySelector('.alas-feature-state').textContent = tr(enabled ? '可见' : '已隐藏');
+             row.classList.toggle('is-changed', item.draft !== item.override);
+             if (item.draft !== item.override) e.dirty = true;
+             if (enabled) visible++;
+             total++;
+             if (!row.hidden) { count++; if (enabled) on++; }
+           });
+           matches += count;
+           g.el.hidden = !count;
+           if (filterChanged && query && count) g.el.open = true;
+           g.el.dataset.state = !on ? 'none' : (on === count ? 'all' : 'partial');
+           g.el.querySelector('.alas-feature-group-count').textContent = tr('可见') + ' ' + on + ' / ' + count;
+           g.el.querySelector('.alas-rules-bulk span').textContent = tr(query ? '仅匹配项' : '本组任务');
+         });
+         $('alasRulesCount').textContent = tr('可见') + ' ' + visible + ' / ' + total;
+         $('alasRulesEmpty').hidden = !!matches;
+         $('alasRulesEmpty').textContent = tr(query ? '没有匹配的任务' : '暂无任务');
+         updateRulesControls();
+       }
+       function changeRules(value, target) {
+         var e = rulesEditor;
+         if (e.busy || !e.revision) return;
+         e.groups.forEach(function (g) {
+           g.items.forEach(function (item) {
+             if (target === item.el || (target === g.el && !item.el.hidden)) item.draft = value === '' ? null : value === 'true';
+             if (target === 'reset') item.draft = null;
+             if (target === 'cancel') item.draft = item.override;
+           });
+         });
+         if (!e.conflict) e.error = '';
+         syncRulesList(false);
+       }
+
+       /* ===== Gyre 隐藏范围（只读） ===== */
       function syncFeatureGroup(groupEl) {
         if (!groupEl) { return; }
         var items = groupEl.querySelectorAll('[data-feature-state]');
@@ -1484,8 +1672,41 @@
          if (!ok) { setLoading(btn, false); }
       });
 
-      /* ===== 隐藏范围（只读）已随写死移除全部交互：卡片默认展开、分组用原生
-         <details> 折叠、条目只显示状态胶囊。 */
+       /* ===== ReDawn 可见性操作 ===== */
+       $('alasUserRulesBtn').onclick = function () {
+         var user = userById(selectedUserId);
+         if (user && user.role === 'user') openRules(user.username);
+       };
+       $('alasRulesScope').onchange = function () {
+         var username = this.value;
+         this.value = rulesEditor.username; // 确认放弃草稿前始终标明正在编辑的范围。
+         openRules(username);
+       };
+       $('alasRulesRefresh').onclick = function () { openRules(rulesEditor.username, true); };
+       $('alasRulesSearch').oninput = function () { syncRulesList(true); };
+       $('alasRulesExpand').onclick = $('alasRulesCollapse').onclick = function () {
+         var open = this.id === 'alasRulesExpand';
+         rulesEditor.groups.forEach(function (g) { if (!g.el.hidden) g.el.open = open; });
+       };
+       $('alasRulesList').onchange = function (event) {
+         var select = event.target.closest('select');
+         if (select) changeRules(select.value, select.closest('.alas-feature-item'));
+       };
+       $('alasRulesList').onclick = function (event) {
+         var button = event.target.closest('[data-bulk]');
+         if (button) changeRules(button.dataset.bulk, button.closest('details'));
+       };
+       $('alasRulesSave').onclick = function () { requestRules(true); };
+       $('alasRulesCancel').onclick = function () { changeRules('', 'cancel'); };
+       $('alasRulesReset').onclick = function () {
+         confirmModal({ title: '恢复默认', body: rulesEditor.username ?
+           '当前用户的所有任务都将跟随全局设置，包括搜索结果以外的任务。保存后生效。' :
+           '所有任务都将恢复系统预设，包括搜索结果以外的任务。不会清除用户单独设置的规则。保存后生效。',
+           okText: '恢复默认', onConfirm: function (close) { close(); changeRules('', 'reset'); } });
+       };
+       window.addEventListener('beforeunload', function (event) {
+         if (rulesEditor.dirty) { event.preventDefault(); event.returnValue = ''; }
+       });
 
       /* ===== ALAS 心跳:周期同步配置状态,页面常驻时保持数据新鲜 ===== */
       var ALAS_HEARTBEAT_MS = 120000;
@@ -1653,6 +1874,9 @@
       }).catch(function (error) { toast(apiError(error), 'error'); });
 
        if (window.ScrcpyGateI18n && typeof window.ScrcpyGateI18n.on === 'function') {
-         window.ScrcpyGateI18n.on(function () { renderAll(); });
+         window.ScrcpyGateI18n.on(function () {
+           if (rulesEditor.revision) buildRulesList();
+           renderAll();
+         });
        }
      })();
