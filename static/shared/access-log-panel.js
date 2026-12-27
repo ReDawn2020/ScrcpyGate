@@ -218,7 +218,7 @@
       ['独立来源', num(stats.distinct_ips)],
       ['4xx', num(stats.errors_4xx)],
       ['5xx', num(stats.errors_5xx)],
-      ['被拒绝', num(stats.denied_ban) + num(stats.denied_geo)],
+      ['被拒绝', num(stats.denied_ban) + num(stats.denied_geo) + num(stats.denied_network)],
       ['健康检查（不计入访客）', num(stats.health_skipped)]
     ];
     els.stats.innerHTML = items.map(function (pair) {
@@ -263,7 +263,7 @@
         + '<td>' + num(item.requests).toLocaleString() + '</td>'
         + '<td' + (num(item.errors_4xx) ? ' class="vis-bad"' : '') + '>' + num(item.errors_4xx).toLocaleString() + '</td>'
         + '<td' + (num(item.errors_5xx) ? ' class="vis-bad"' : '') + '>' + num(item.errors_5xx).toLocaleString() + '</td>'
-        + '<td>' + (num(item.denied_ban) + num(item.denied_geo)).toLocaleString() + '</td>'
+        + '<td>' + (num(item.denied_ban) + num(item.denied_geo) + num(item.denied_network)).toLocaleString() + '</td>'
         + '<td>' + escapeText(fmtTime(item.first_seen_ts)) + '</td>'
         + '<td>' + escapeText(fmtTime(item.last_ts || item.last_seen_ts)) + '</td>'
         + '<td class="vis-operations"><span class="vis-ban-state">' + escapeText(item.ban_active ? (item.ban_permanent ? '永久封禁' : '封禁至 ' + fmtTime(item.ban_expires_ts)) : '未封禁')
@@ -374,7 +374,8 @@
           + '<td>' + escapeText(item.method || '') + '</td>'
           + '<td class="vis-path" title="' + escapeText(item.route_template || item.path_sample || '') + '">'
           + escapeText(item.route_template || item.path_sample || '') + '</td>'
-          + '<td' + (num(item.status) >= 400 ? ' class="vis-bad"' : '') + '>' + escapeText(item.status) + '</td>'
+          + '<td' + (num(item.status) >= 400 ? ' class="vis-bad"' : '') + '>' + escapeText(item.status)
+          + (item.decision === 'deny_network' ? '<br><small>网络访问限制</small>' : '') + '</td>'
           + '<td>' + escapeText(identityLabel(item)) + '</td>'
           + '<td>' + escapeText(fmtDuration(item.duration_ms)) + '</td>'
           + '<td class="vis-ua" title="' + escapeText(item.user_agent || '') + '">' + escapeText(item.user_agent || '—') + '</td>'

@@ -110,6 +110,10 @@
     访问记录
    </span>
   </button>
+  <button aria-controls="sec-panel-network" aria-selected="false" class="sec-tab" data-security-tab="network" id="sec-tab-network" role="tab" tabindex="-1" type="button">
+   <i aria-hidden="true" data-lucide="network"></i>
+   <span>网络访问</span>
+  </button>
   <button aria-controls="sec-panel-bans" aria-selected="false" class="sec-tab" data-security-tab="bans" id="sec-tab-bans" role="tab" tabindex="-1" type="button">
    <i aria-hidden="true" data-lucide="shield-ban">
    </i>
@@ -502,6 +506,66 @@
 
    </div>
   </section>
+ </div>
+ <div aria-labelledby="sec-tab-network" class="sec-tab-panel" hidden id="sec-panel-network" role="tabpanel" tabindex="0">
+  <div class="login-layout">
+   <form class="login-card" id="networkForm" aria-labelledby="networkTitle" autocomplete="off">
+    <header class="login-head">
+     <h2 id="networkTitle"><i aria-hidden="true" data-lucide="network"></i>网络访问</h2>
+     <button class="guard-btn ghost" id="networkRefresh" type="button">刷新</button>
+    </header>
+    <fieldset id="networkFields" aria-labelledby="networkTitle" hidden disabled>
+     <p class="network-source"><span>当前来源</span><b id="networkSourceIp" data-i18n-skip></b><span id="networkSourceScope"></span><b id="networkScheme"></b></p>
+     <p class="sec-hint" id="networkCompatibility" hidden>当前沿用部署配置，未额外限制访问，登录验证仍需 Web Crypto。下方为建议值，保存后生效。</p>
+     <div class="login-fields">
+      <label class="vis-filter"><span>访问范围</span>
+       <select id="networkScope" required>
+        <option value="local">仅本机（回环地址）</option>
+        <option value="lan">局域网（本机和私有地址）</option>
+        <option value="public">公网（所有来源）</option>
+       </select>
+      </label>
+      <label class="vis-filter"><span>允许 HTTP 的范围</span>
+       <select id="networkHttpScope" required aria-describedby="networkHttpHint">
+        <option value="none">仅允许 HTTPS</option>
+        <option value="local">仅本机（回环地址）</option>
+        <option value="lan">局域网（本机和私有地址）</option>
+        <option value="public">公网（所有来源）</option>
+       </select>
+      </label>
+     </div>
+     <p class="sec-hint" id="networkHttpHint"></p>
+     <label class="vis-filter"><span>来源 IP 白名单（可选）</span>
+      <textarea id="networkAllowlist" rows="4" spellcheck="false" autocapitalize="none" placeholder="192.168.1.0/24, 2001:db8::1" aria-describedby="networkAllowlistHint"></textarea>
+      <small id="networkAllowlistHint">最多 256 个 IP 或 CIDR，用逗号或换行分隔。留空不额外限制；填写后，所有来源（包括你自己）都必须在名单内。IP 封禁和地域限制仍然生效。</small>
+     </label>
+     <label class="vis-check" id="networkRisk" hidden>
+      <input type="checkbox" id="networkConfirmHttp" autocomplete="off"/>
+      <span>我了解 HTTP 不加密，登录凭据可能泄露，会话可能被劫持。每次保存都需重新确认。</span>
+     </label>
+    </fieldset>
+    <div class="login-actions">
+     <span class="guard-status" id="networkStatus" role="status" aria-live="polite"></span>
+     <button class="guard-btn primary" id="networkSave" type="submit" disabled><i aria-hidden="true" data-lucide="save"></i>保存网络设置</button>
+    </div>
+   </form>
+   <section class="login-card" id="networkLists" aria-labelledby="networkListsTitle" hidden>
+    <header class="login-head"><h2 id="networkListsTitle"><i aria-hidden="true" data-lucide="list-checks"></i>部署配置与白名单</h2><small>只读</small></header>
+    <dl>
+     <div><dt>安全 Cookie</dt><dd id="networkSecureCookie"></dd></div>
+     <div><dt>信任反向代理</dt><dd id="networkTrustProxy"></dd></div>
+     <div><dt>允许的 Host</dt><dd data-network-list="hosts" data-i18n-skip></dd></div>
+     <div><dt>允许的 Origin</dt><dd data-network-list="origins" data-i18n-skip></dd></div>
+     <div><dt>可信代理 IP</dt><dd data-network-list="proxy_ips" data-i18n-skip></dd></div>
+     <div><dt>地域限制例外网段</dt><dd data-network-list="geo_cidrs" data-i18n-skip></dd></div>
+     <div><dt>通知目标主机</dt><dd data-network-list="notification_hosts" data-i18n-skip></dd></div>
+     <div><dt>ALAS 主机名</dt><dd data-network-list="alas_hosts" data-i18n-skip></dd></div>
+     <div><dt>ALAS 网段</dt><dd data-network-list="alas_cidrs" data-i18n-skip></dd></div>
+    </dl>
+    <p class="sec-hint">Host 和 Origin 用于校验浏览器请求，默认允许同源。通知和 ALAS 白名单只限制网关的出站连接。</p>
+    <p class="sec-hint">连接 ALAS 时，主机名需匹配白名单，或 DNS 解析出的所有 IP 均在允许网段内。</p>
+   </section>
+  </div>
  </div>
  <div aria-labelledby="sec-tab-bans" class="sec-tab-panel" hidden="" id="sec-panel-bans" role="tabpanel" tabindex="0">
   <section aria-labelledby="ban-title" class="panel sec-card ban-card" data-card="ip-ban">

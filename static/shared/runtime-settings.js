@@ -217,7 +217,7 @@
       summary.textContent = text('部署诊断 · 只读', 'Deployment diagnostics · Read only');
       context.textContent = window.isSecureContext && window.crypto && window.crypto.subtle
         ? text('当前浏览器支持本机验证', 'Browser verification available')
-        : text('当前浏览器无法验证，请使用 HTTPS 或 localhost', 'Verification requires HTTPS or localhost');
+        : text('当前浏览器未提供 Web Crypto。请使用 HTTPS 或 localhost，或在「安全机制 → 网络访问」确认 HTTP 范围。', 'Web Crypto is unavailable. Use HTTPS or localhost, or check the HTTP scope under Security → Network access.');
     });
     body.appendChild(context);
     pairs.forEach(function (pair) { body.appendChild(el('p', '', pair.join(' · '))); });

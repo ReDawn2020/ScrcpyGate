@@ -48,6 +48,14 @@
       "path": "/api/admin/login-guard/unlock",
       "method": "POST"
     },
+    "network.access": {
+      "path": "/api/admin/network-access",
+      "method": "GET"
+    },
+    "network.access.update": {
+      "path": "/api/admin/network-access",
+      "method": "PUT"
+    },
     "users.permissions": {
       "path": "/api/admin/permissions",
       "method": "GET"
@@ -614,6 +622,7 @@
       "<script defer src=\"/static/shared/admin-shell.js\"></script>",
       "<link rel=\"stylesheet\" href=\"/static/css/runtime-settings.css\">",
       "<script defer src=\"/static/shared/runtime-settings.js\"></script>",
+      "<script defer src=\"/static/shared/network-panel.js\"></script>",
       "<script defer src=\"/static/shared/security-page.js\"></script>",
       "<script defer src=\"/static/shared/access-log-panel.js\"></script>",
       "<script defer src=\"/static/shared/ban-panel.js\"></script>",

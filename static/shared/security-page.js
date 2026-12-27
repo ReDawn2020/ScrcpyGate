@@ -9,6 +9,7 @@
     key = aliases[key] || key;
     if (!tabs.some(function (tab) { return tab.dataset.securityTab === key; })) key = 'access';
     if (key === 'sessions') window.ScrcpyGateRuntimeSettings.ensureLoaded();
+    if (key === 'network') window.ScrcpyGateNetwork.ensureLoaded();
     tabs.forEach(function (tab) {
       var active = tab.dataset.securityTab === key;
       tab.setAttribute('aria-selected', String(active));
@@ -382,13 +383,27 @@
     powBenchmarkBtn.dataset.busy = 'true';
     powBenchmarkBtn.disabled = true;
     powBenchmarkBtn.textContent = translate('试算中…');
-    var started = performance.now();
+    var started;
     function finish() {
       delete powBenchmarkBtn.dataset.busy;
       applyDisabledState();
       powBenchmarkBtn.textContent = translate('重新试算');
     }
-    solver.benchmark().then(function (result) {
+    // Request only the cheap status (not a challenge) on browsers without Web
+    // Crypto. Do not include policy lookup time in the local measurement.
+    async function httpConsent() {
+      if (window.crypto && window.crypto.subtle) return false;
+      var controller = new AbortController();
+      var timer = setTimeout(function () { controller.abort(); }, 10000);
+      try {
+        var response = await fetch('/api/auth/challenge?status=1', { credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
+        return response.ok && (await response.json()).http_verification === true;
+      } finally { clearTimeout(timer); }
+    }
+    httpConsent().then(function (allowHttp) {
+      started = performance.now();
+      return solver.benchmark({ allowHttp: allowHttp });
+    }).then(function (result) {
       powBench = {
         msPerHash: (performance.now() - started) / Math.max(1, result.hashes),
         hashes: result.hashes,
