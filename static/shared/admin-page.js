@@ -303,7 +303,7 @@
         if (rows[idx]) openDashDetail(rows[idx], el.getAttribute('data-dash-kind') === 'alert');
       });
     }
-    function dashAttentionText(item) {
+    function dashAttentionText(item, alasMode) {
       var kind = String(item && item.kind || '');
       var target = String(item && item.target || '').trim();
       var days = Number(item && item.days);
@@ -318,7 +318,11 @@
         return { title: dashLocal('设备离线', 'Device offline'), detail: target || '—' };
       }
       if (kind === 'alas_error') {
-        return { title: dashLocal('ALAS 异常', 'ALAS issue'), detail: dashLocal('连接不可用或未配置 Token', 'Unreachable or token missing') };
+        var detail;
+        if (alasMode === 'redawn') detail = dashLocal('请检查 WebUI 地址和密码', 'Check the WebUI address and password');
+        else if (alasMode === 'gyre') detail = dashLocal('请检查 Runtime 地址和 API Token', 'Check the Runtime address and API token');
+        else detail = dashLocal('请检查 ALAS 连接设置', 'Check the ALAS connection settings');
+        return { title: dashLocal('ALAS 异常', 'ALAS issue'), detail: detail };
       }
       return { title: dashLocal('需要处理', 'Needs attention'), detail: target || '—' };
     }
@@ -337,7 +341,8 @@
       if (kinds.alas_error) parts.push(dashFormatCount(kinds.alas_error) + dashLocal(' 个 ALAS 异常', ' ALAS issues'));
       return parts.length ? parts.join(' · ') : dashLocal('按状态实时统计', 'Live state');
     }
-    function renderDashAttention(items) {
+    function renderDashAttention(items, alas) {
+      var alasMode = alas.mode || (alas.settings && alas.settings.mode);
       dashAttentionItems = (Array.isArray(items) ? items : []).filter(function (item) { return item && item.kind; });
       var box = document.getElementById('dash-attention-list');
       var count = dashAttentionItems.length;
@@ -348,7 +353,7 @@
       setDash('dash-attention-note', dashAttentionNote(count));
       if (box) {
         box.innerHTML = count ? dashAttentionItems.slice(0, 5).map(function (item) {
-          var text = dashAttentionText(item);
+          var text = dashAttentionText(item, alasMode);
           var tone = String(item.severity || '') === 'error' ? 'red' : 'orange';
           var label = text.title + '，' + text.detail;
           return '<li><a class="attention-item" href="' + escDash(item.href || '/') + '" aria-label="' + escDash(label) + '" title="' + escDash(label) + '"><span class="alert-dot ' + tone + '" aria-hidden="true"></span><span class="alert-copy"><span class="alert-title">' + escDash(text.title) + '</span><span class="alert-meta">' + escDash(text.detail) + '</span></span><span class="attention-go" aria-hidden="true">' + icon('chevron-right') + '</span></a></li>';
@@ -978,7 +983,7 @@
       renderDashSessions(dashLastSnapshot.sessions || []);
       renderDashAlasStatus(dashLastSnapshot.alas || {});
       renderDashActivities({ recent_activities: dashLastSnapshot.activities || [] });
-      renderDashAttention(dashLastSnapshot.attention || []);
+      renderDashAttention(dashLastSnapshot.attention || [], dashLastSnapshot.alas || {});
       renderDashAlerts(dashLastSnapshot.alerts || { items: [], pending_count: 0 });
       syncDashAlertView();
       renderDashLoggingHealth(dashLastSnapshot.logging || {});
@@ -1032,7 +1037,7 @@
         renderDashSessions(sessionRows);
         renderDashAlasStatus(alasPayload);
         renderDashActivities({ recent_activities: activityRows });
-        renderDashAttention(p.attention || []);
+        renderDashAttention(p.attention || [], alasPayload);
         renderDashAlerts(alertPayload);
         syncDashAlertView();
         renderDashLoggingHealth(p);

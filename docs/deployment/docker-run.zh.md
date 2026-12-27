@@ -129,7 +129,9 @@ docker exec scrcpygate python -m app.cli generate-alas-key
 docker exec scrcpygate python -m app.cli alas-token-status
 ```
 
-重置 `admin` 或唯一管理员的密码时，需逐次显式授权输出密码：
+重置 `admin` 或唯一管理员时，按[重置管理员密码](configuration.zh.md#重置管理员密码)在 Bash 中读取新密码，将示例中的 `docker compose exec -T scrcpygate` 换为 `docker exec -i scrcpygate`，保留 `reset-admin --stdin`。不要用 `-t` 分配终端。
+
+仅在需要旧版随机临时密码时，逐次显式授权输出：
 
 ```sh
 docker exec -e SCRCPYGATE_SHOW_GENERATED_PASSWORD=true scrcpygate python -m app.cli reset-admin

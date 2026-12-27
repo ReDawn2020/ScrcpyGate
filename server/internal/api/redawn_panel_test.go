@@ -133,6 +133,27 @@ func TestRedawnPanelRPC(t *testing.T) {
 	}
 }
 
+func TestRedawnPanelLogPrivacy(t *testing.T) {
+	const data = `{"instance":"alas","entries":[{"text":"Daily ready"},{"text":"callback https://internal.example/private"},{"text":"WSS://private/path"},{"text":"csrf private"},{"text":"private/path?value"}]}`
+	for _, admin := range []bool{false, true} {
+		b, request, response := redawnRPCFixture(t, alas.NewPanel("alas", "tablet", "", false, false, admin), nil, nil)
+		request("logs.get", `{"instance":"alas"}`, true)
+		event, ok := b.response([]byte(`{"v":1,"type":"event","seq":2,"topic":"logs","data":` + data + `}`))
+		if !ok {
+			t.Fatal("log event rejected")
+		}
+		for _, got := range []string{response(data), string(event)} {
+			if admin {
+				if !strings.Contains(got, data) {
+					t.Fatal("changed admin logs", got)
+				}
+			} else if !strings.Contains(got, "Daily ready") || strings.Contains(got, "private") || strings.Count(got, "[redacted]") != 4 {
+				t.Fatal("ordinary log projection", got)
+			}
+		}
+	}
+}
+
 func TestRedawnPanelTaskVisibility(t *testing.T) {
 	p := alas.NewPanel("alas", "tablet", "", true, true, false)
 	global := map[string]bool{"Alas": true, "Daily": false, "FleetEquipment": false, "Main": false}

@@ -37,7 +37,7 @@ with your SSH destination, then open the same local URL.
 ssh -N -L 5000:127.0.0.1:5000 user@server
 ```
 
-For shared access, configure an [HTTPS reverse proxy](#security-model).
+Finish administrator setup locally or over SSH before opening access to others through an [HTTPS reverse proxy](#security-model).
 
 ## Connect a device
 
@@ -247,7 +247,7 @@ installer-managed bridge deployment.
 | Inspect status or recent logs | `./deploy.sh --status` · `./deploy.sh --logs 100` |
 | Start, stop or restart | `./deploy.sh --start` · `./deploy.sh --stop` · `./deploy.sh --restart` |
 | Create or list backups | `./deploy.sh --backup` · `./deploy.sh --list-backups` |
-| Reset the password for `admin` or the sole administrator | `./deploy.sh --reset-admin` |
+| Reset the password for `admin` or the sole administrator | [Supply a new password via stdin](configuration.md#administrator-recovery) or generate a temporary one with `./deploy.sh --reset-admin` |
 | Remove the service and keep its data | `./deploy.sh --uninstall` |
 
 ### Backups and recovery

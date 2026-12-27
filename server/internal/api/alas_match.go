@@ -157,7 +157,7 @@ func (s *Server) alasMatches(w http.ResponseWriter, r *http.Request) {
 				id := d["id"].(string)
 				currentRuntime, err := s.runtimeSettings()
 				if err != nil || currentRuntime.activeClient() != v.client || !s.sessionValid(u) {
-					fail(w, 409, "runtime or login changed")
+					fail(w, 409, "ALAS connection or login changed")
 					return
 				}
 				code, errMsg := s.saveGrant(grant{User: u.Name, Device: &id, Name: name, Run: true, Edit: true, automatic: d["address"].(string)})
@@ -348,7 +348,7 @@ func (s *Server) checkRuntimeHealth(ctx context.Context, v runtimeSettings, prev
 
 // monitorHealth runs independently so a slow remote cannot block expiry or exit handling.
 func (s *Server) monitorHealth(ctx context.Context) {
-	if !s.cfg.Bool("ALAS_HEALTH_CHECK_ENABLED", true) {
+	if !s.cfg.Bool("ALAS_HEALTH_CHECK_ENABLED", false) {
 		return
 	}
 	delay := time.Duration(max(0, min(3600, s.cfg.Int("ALAS_HEALTH_CHECK_STARTUP_DELAY_SECONDS", 60)))) * time.Second

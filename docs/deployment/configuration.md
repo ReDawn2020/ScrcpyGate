@@ -22,9 +22,9 @@ Both Compose entrypoints load `.env` through an optional `env_file`. A missing f
 | ADB | `ADB_SERVER_SOCKET` | empty | Reuses a host ADB server only with host networking. |
 | ADB | `ADB_PATH` | empty | Finds `adb` through `PATH` when empty. |
 | Mirroring | `SCRCPY_STREAM_MODE` | `raw` | Keeps Raw v2 as the default transport. |
-| ALAS recovery | `ALAS_HEALTH_CHECK_ENABLED` | `true` | Daily status checks. ReDawn only reports failures; Gyre retains automatic recovery. |
-| ALAS recovery | `ALAS_HEALTH_CHECK_INTERVAL_SECONDS` | `86400` | Check interval. Values are clamped to 5 minutes–7 days. |
-| ALAS recovery | `ALAS_HEALTH_CHECK_STARTUP_DELAY_SECONDS` | `60` | Delay before the first pass after application startup. |
+| ALAS checks | `ALAS_HEALTH_CHECK_ENABLED` | `false` | When enabled, ReDawn only reports failures; Gyre may restart unhealthy configs. Per-user exit checks are independent. |
+| ALAS checks | `ALAS_HEALTH_CHECK_INTERVAL_SECONDS` | `86400` | Check interval. Values are clamped to 5 minutes–7 days. |
+| ALAS checks | `ALAS_HEALTH_CHECK_STARTUP_DELAY_SECONDS` | `60` | Delay before the first pass after application startup. |
 | Logging | `LOG_LEVEL` | `INFO` | Application log level. |
 | Documentation | `ENABLE_API_DOCS` | `false` | Enables the API documentation endpoints. |
 
@@ -32,7 +32,21 @@ Both Compose entrypoints load `.env` through an optional `env_file`. A missing f
 
 On a fresh `ReDawnGate` source build, leave `INITIAL_ADMIN_PASSWORD` and `INITIAL_ADMIN_PASSWORD_FILE` unset to [create the administrator on the login page](guide.md#quick-start). The default `MIN_PASSWORD_LENGTH` is 12. If prompted, use the private one-time code in the data directory's `admin_setup_code.txt` (`0600`). It is not a password; the service removes it after setup.
 
-For unattended setup, set **one** of those variables: the initial password or the path to a readable, mounted secret inside the container. This creates `admin` only on a fresh database. Existing and migrated accounts are not reset. The legacy `SCRCPYGATE_ADMIN_PASSWORD_FILE` switch controls generated password files on older images, not setup codes.
+For unattended setup, set **one** of those variables: the initial password or the path to a readable, mounted secret inside the container. This creates `admin` only on a fresh database. Existing and migrated accounts are not reset. `SCRCPYGATE_ADMIN_PASSWORD_FILE` controls generated initial password files on older images and in compatibility commands, not setup codes. Web setup does not create a plaintext password file.
+
+### Administrator recovery
+
+In Bash on the host, open the active Compose project and check that it uses the original data directory and a current image from this branch. This reads the new password from standard input without echoing it or passing it as a command-line argument:
+
+```bash
+(
+  IFS= read -rs -p 'New administrator password: ' new_pass || exit 1
+  printf '\n'
+  printf '%s\n' "$new_pass" | docker compose exec -T scrcpygate python -m app.cli reset-admin --stdin
+)
+```
+
+The command resets the administrator named `admin`, or the sole administrator if there is no such admin. It does not create accounts or choose between ambiguous targets. After a successful reset, old sessions for that account expire. Sign in with the new password. Go images also accept `/app/bin/scrcpygate reset-admin --stdin`. The legacy `./deploy.sh --reset-admin` still generates and prints a temporary password; keep that output out of logs.
 
 ## Runtime settings in the admin console
 

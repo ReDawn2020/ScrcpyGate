@@ -1,14 +1,36 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/config"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 )
+
+func TestMonitorHealthOptIn(t *testing.T) {
+	s := &Server{cfg: &config.Config{}}
+	t.Setenv("ALAS_HEALTH_CHECK_STARTUP_DELAY_SECONDS", "60")
+	synctest.Test(t, func(t *testing.T) {
+		for _, value := range []string{"", "false", "true"} {
+			t.Setenv("ALAS_HEALTH_CHECK_ENABLED", value)
+			// Only an enabled monitor waits for cancellation during the startup delay.
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			s.monitorHealth(ctx)
+			waited := ctx.Err() != nil
+			cancel()
+			if waited != (value == "true") {
+				t.Fatalf("ALAS_HEALTH_CHECK_ENABLED=%q: waited=%t", value, waited)
+			}
+		}
+	})
+}
 
 // TestRuntimeMatchesAndFields verifies exact address matching, manual grant preservation and field scoping.
 func TestRuntimeMatchesAndFields(t *testing.T) {

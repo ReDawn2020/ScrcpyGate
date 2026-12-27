@@ -289,7 +289,7 @@
          window.ScrcpyGateApi.configured('alas.autoBind', { method: 'POST', body: {} }).then(function (payload) {
            var d = unwrapData(payload) || {};
            autoBindState = 'done';
-           if (!d.ok) { return; }
+           if (!d.ok) { toast('读取 ALAS 配置失败', 'error'); return; }
            var created = d.created || [];
            var skipped = d.skipped || [];
            if (created.length) {
@@ -303,8 +303,8 @@
            });
            if (conflicts.length) {
              toast('有 ' + conflicts.length + ' 个配置需要人工确认（关联设备不一致或匹配不唯一）', 'info');
-           }
-         }).catch(function () { autoBindState = 'done'; });
+           } else toast('没有可新增的匹配，请核对设备和配置', 'info');
+         }).catch(function () { autoBindState = 'done'; toast('读取 ALAS 配置失败', 'error'); });
        }
        function loadOverview(showMessage, autoRefresh) {
          var background = dataState === 'ready' && (USERS.length || DEVICES.length || CONFIGS.length || RELS.length);

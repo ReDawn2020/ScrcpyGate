@@ -7,8 +7,9 @@ import hashlib
 import json
 import logging
 import re
+from collections.abc import Callable
 
-from .. import alas, storage
+from .. import alas, storage, storage_alas
 from ..logging_config import log_event
 
 log = logging.getLogger("webscrcpy.alas_push")
@@ -22,7 +23,9 @@ def _onepush_text(data: dict) -> str:
         raise ValueError("ALAS OnePushConfig is unavailable") from None
 
 
-def _write_onepush(mode: str, name: str, data: dict, value: str) -> bool:
+def _write_onepush(
+    mode: str, name: str, data: dict, value: str, *, before_open: Callable[[], bool] | None = None,
+) -> bool:
     if mode == "redawn":
         # Use the original untrimmed value for optimistic concurrency. Never
         # send the entire instance or unrelated fields back to ReDawn.
@@ -31,6 +34,7 @@ def _write_onepush(mode: str, name: str, data: dict, value: str) -> bool:
         result, _, error = alas.request_api(
             "onepush", method="PUT", params={"config": name},
             body={"expected": _onepush_text(data), "value": value}, timeout=6.0, expected_mode=mode,
+            before_open=before_open,
         )
         return not error and isinstance(result, dict) and result.get("ok") is True
     updated = copy.deepcopy(data)
@@ -120,14 +124,19 @@ def clear_managed_config(config_name: str) -> dict:
 def apply_to_binding(username: str, config_name: str) -> dict:
     # OnePush has one recipient per configuration. Never let a new grant
     # overwrite the previous recipient or clear an existing configuration.
-    bindings = [row for row in storage.list_user_alas_bindings()
-                if row["config_name"].lower() == config_name.lower()]
+    def snapshot():
+        with storage.db_connect() as conn:
+            return conn.execute(
+                "SELECT username, qq FROM user_alas_configs JOIN users USING(username) WHERE config_key=? LIMIT 2",
+                (storage_alas.config_name_key(config_name),),
+            ).fetchall()
+
+    bindings = snapshot()
     if len(bindings) > 1:
         return {"status": "skipped", "reason": "shared_config"}
     if not bindings or bindings[0]["username"] != username:
         return {"status": "skipped", "reason": "binding_removed"}
-    user = storage.get_user(username)
-    qq = str(user["qq"] or "") if user and "qq" in user.keys() else ""
+    qq = str(bindings[0]["qq"] or "")
     if not qq:
         return clear_managed_config(config_name)
     settings = template_settings()
@@ -154,7 +163,13 @@ def apply_to_binding(username: str, config_name: str) -> dict:
     parsed = _parse(_onepush_text(source_result["data"]))
     _field(parsed, settings["recipient_field"], value=int(qq) if parsed.get("provider") == "gocqhttp" else qq)
     rendered = yaml.safe_dump(parsed, allow_unicode=True, sort_keys=False).strip()
-    if not _write_onepush(mode, config_name, target_data, rendered):
+
+    def allowed() -> bool:
+        return snapshot() == bindings and template_settings() == settings
+
+    if not allowed():
+        return {"status": "skipped", "reason": "binding_changed"}
+    if not _write_onepush(mode, config_name, target_data, rendered, before_open=allowed):
         return {"status": "error", "reason": "runtime_rejected"}
     storage.set_settings({
         f"alas_push_managed:{config_name}": hashlib.sha256(rendered.encode()).hexdigest(),

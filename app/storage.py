@@ -2855,7 +2855,7 @@ def complete_admin_setup(username: str, password: str, confirmation: object, cod
     return None
 
 
-def reset_admin_password(password: str) -> bool:
+def reset_admin_password(password: str, *, generated: bool = True) -> bool:
     with db_connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
@@ -2864,9 +2864,11 @@ def reset_admin_password(password: str) -> bool:
         ).fetchone()
         if not row:
             return False
+        if not generated and (error := validate_password(password, row[0])):
+            raise ValueError(error)
         conn.execute(
-            "UPDATE users SET password_hash=?, must_change_password=1, password_reminder_pending=1 WHERE username=? AND role='admin'",
-            (hash_password(password), row[0]),
+            "UPDATE users SET password_hash=?, must_change_password=?, password_reminder_pending=? WHERE username=? AND role='admin'",
+            (hash_password(password), generated, generated, row[0]),
         )
         conn.execute("DELETE FROM sessions WHERE username=?", (row[0],))
         conn.commit()

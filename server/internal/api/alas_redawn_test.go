@@ -101,6 +101,12 @@ func TestRedawnRuntime(t *testing.T) {
 	if v.preferredInstance([]string{"Demo", "alas"}) != "alas" || v.preferredInstance(nil) != "" {
 		t.Fatal("invalid native default instance")
 	}
+	if status := request("GET", "", nil, 200)["status"].(M); status["config"] != "Demo" || status["status"] != "error" {
+		t.Fatal("overview should show the first real instance", status)
+	}
+	if status := request("GET", "?config=missing", nil, 200)["status"].(M); status["config"] != "missing" || status["status"] != "disconnected" {
+		t.Fatal("overview changed an explicit target", status)
+	}
 	if _, ok := s.importSections(M{"alas": M{"base_url": v.gyreURL}}, map[string]string{}); ok {
 		t.Fatal("settings import redirected a native credential")
 	}

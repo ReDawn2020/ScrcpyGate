@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"fmt"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/api"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/audit"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/auth"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/config"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/notification"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
@@ -25,6 +27,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 )
 
 // main reports only operational errors and exits after outstanding writes are flushed.
@@ -51,12 +54,14 @@ func run(args []string) error {
 	if len(args) > 0 {
 		cmd, args = args[0], args[1:]
 	}
-	if len(args) != 0 && cmd != "ban" && cmd != "unban" && !(cmd == "alas-token-status" && len(args) == 1 && args[0] == "--check") {
+	resetFromStdin := cmd == "reset-admin" && len(args) == 1 && args[0] == "--stdin"
+	checkToken := cmd == "alas-token-status" && len(args) == 1 && args[0] == "--check"
+	if len(args) != 0 && cmd != "ban" && cmd != "unban" && !checkToken && !resetFromStdin {
 		return errors.New("unexpected arguments")
 	}
 	switch cmd {
 	case "bootstrap-admin", "initial-password", "reset-admin":
-		if !strings.EqualFold(os.Getenv("SCRCPYGATE_SHOW_GENERATED_PASSWORD"), "true") {
+		if !resetFromStdin && !strings.EqualFold(os.Getenv("SCRCPYGATE_SHOW_GENERATED_PASSWORD"), "true") {
 			return errors.New("generated password output requires explicit authorization")
 		}
 	case "healthcheck", "serve", "ban", "ban-list", "unban", "geo-status", "geo-off", "generate-alas-key", "alas-token-status", "migrate-alas-token", "clear-alas-token":
@@ -76,6 +81,19 @@ func run(args []string) error {
 	dir := c.String("WEB_SCRCPY_DATA_DIR", "data")
 	if cmd == "alas-token-status" {
 		return storage.TokenStatus(dir)
+	}
+	var resetPassword string
+	if resetFromStdin {
+		// Never read a password from an echoing terminal or while holding a SQLite lock.
+		info, err := os.Stdin.Stat()
+		input := bufio.NewScanner(os.Stdin)
+		if err != nil || info.Mode()&os.ModeCharDevice != 0 || !input.Scan() || input.Err() != nil || !utf8.Valid(input.Bytes()) {
+			return errors.New("pipe a valid administrator password to stdin")
+		}
+		resetPassword = input.Text()
+		if !auth.ValidPassword("", resetPassword, c.Int("MIN_PASSWORD_LENGTH", 12)) {
+			return errors.New("invalid administrator password")
+		}
 	}
 	s, e := storage.Open(dir)
 	if e != nil {
@@ -115,7 +133,9 @@ func run(args []string) error {
 		}
 		return serve(s, c)
 	case "reset-admin":
-		password := storage.Token(24)
+		if !resetFromStdin {
+			resetPassword = storage.Token(24)
+		}
 		tx, e := s.Begin()
 		if e != nil {
 			return e
@@ -130,7 +150,12 @@ func run(args []string) error {
 		if e != nil {
 			return e
 		}
-		res, e := tx.Exec("UPDATE users SET password_hash=?,must_change_password=1 WHERE username=? AND role='admin'", storage.HashPassword(password), name)
+		if resetFromStdin && !auth.ValidPassword(name, resetPassword, c.Int("MIN_PASSWORD_LENGTH", 12)) {
+			return errors.New("invalid administrator password")
+		}
+		res, e := tx.Exec(`UPDATE users SET password_hash=?,must_change_password=?,
+			password_reminder_pending=CASE WHEN ? THEN 0 ELSE password_reminder_pending END
+			WHERE username=? AND role='admin'`, storage.HashPassword(resetPassword), !resetFromStdin, resetFromStdin, name)
 		if e != nil {
 			return e
 		}
@@ -144,7 +169,9 @@ func run(args []string) error {
 			return e
 		}
 		os.Remove(filepath.Join(dir, "initial_admin_password.txt"))
-		fmt.Println(password)
+		if !resetFromStdin {
+			fmt.Println(resetPassword)
+		}
 		return nil
 	case "ban", "unban":
 		if len(args) < 1 || cmd == "unban" && len(args) != 1 {

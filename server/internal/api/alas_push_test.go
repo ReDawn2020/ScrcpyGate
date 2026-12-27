@@ -21,6 +21,7 @@ func TestAlasTemplate(t *testing.T) {
 	var lock sync.Mutex
 	saved := "provider: null"
 	writes := 0
+	clearTemplate := false
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		lock.Lock()
 		defer lock.Unlock()
@@ -29,6 +30,11 @@ func TestAlasTemplate(t *testing.T) {
 			return
 		}
 		if r.URL.Path == "/api/gyre/status" {
+			if clearTemplate {
+				if err := db.Save(map[string]string{templateKey: "{}"}); err != nil {
+					t.Error(err)
+				}
+			}
 			fmt.Fprint(w, `{"status":"idle"}`)
 			return
 		}
@@ -103,6 +109,12 @@ func TestAlasTemplate(t *testing.T) {
 		t.Fatal("managed cleanup")
 	}
 	put(binding, bind, 200)
+	lock.Lock()
+	clearTemplate = true
+	lock.Unlock()
+	if result := s.syncTemplate(t.Context(), "viewer", "demo", false); result["reason"] != "binding_changed" {
+		t.Fatal("cleared template was still applied", result)
+	}
 	lock.Lock()
 	saved = "provider: custom\nname: user"
 	lock.Unlock()

@@ -224,7 +224,7 @@ func (s *Server) syncTemplate(ctx context.Context, user, name string, remove boo
 			return false
 		}
 		n, u, q, e := snapshot()
-		return e == nil && n == count && u == owner && q == qq
+		return e == nil && n == count && u == owner && q == qq && (remove || s.templateSource() == source)
 	}
 	if !allowed() {
 		return skip("binding_changed")

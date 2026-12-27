@@ -5836,7 +5836,7 @@
         var username = String(user && (user.username || user.user_name) || '').trim();
         if (username) usersByName[username] = user;
       });
-      var statusByConfig = {};
+      var statusByConfig = Object.create(null);
       var statusItems = Array.isArray(alas.config_statuses) ? alas.config_statuses : [];
       statusItems.forEach(function (item) {
         var config = String(item && (item.config || item.config_name || item.configName) || '').trim();
@@ -5845,7 +5845,7 @@
       var bindingRows = Array.isArray(alas.bindings) && alas.bindings.length ? alas.bindings : alas.assignments;
       var bindings = (Array.isArray(bindingRows) ? bindingRows : []).filter(function (binding) { return !!binding; });
       var bindingByDevice = {};
-      var bindingByConfig = {};
+      var bindingByConfig = Object.create(null);
       bindings.forEach(function (binding) {
         var config = String(binding.config_name || binding.configName || '').trim();
         if (config && !bindingByConfig[config]) bindingByConfig[config] = binding;

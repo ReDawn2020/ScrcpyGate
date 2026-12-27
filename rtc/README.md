@@ -90,8 +90,9 @@ rtc_lab() {
         -f compose.build.yaml -f compose.rtc.yaml -f compose.rtc.lan.yaml "$@"
 }
 rtc_lab up -d --build --wait
-rtc_lab exec -T scrcpygate python -m app.cli initial-password
 ~~~
+
+首次从本机或下述 SSH 隧道打开 `http://127.0.0.1:5001/login` 创建管理员。若页面要求设置码，从试跑容器的 `/app/data/admin_setup_code.txt` 读取。已建号的试跑环境使用原账号登录。
 
 预检读取 Compose 的实际配置，检查宿主网卡、HTTP 和 UDP 端口占用及两个 helper 的 ELF 架构。ADB 授权和 UDP 连通性需另外实测。用 `ip -br -4 addr show up` 找宿主内网地址。试跑环境的 HTTP 与 UDP 可同为 5001，协议相互独立。若有冲突，分别调整 `SG_RTC_LAB_HTTP_PORT` 和 `SG_RTC_UDP_PORT` 后重新预检。
 

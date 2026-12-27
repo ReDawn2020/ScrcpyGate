@@ -11,6 +11,30 @@ VIEWER = {"role": "user", "username": "viewer"}
 
 
 class RedawnWorkbenchTests(unittest.IsolatedAsyncioTestCase):
+    def test_native_overview_keeps_stale_bindings_out_of_the_default_selection(self):
+        settings = {"mode": "redawn", "enabled": True, "token_set": True}
+        bindings = [{"config_name": "Old"}]
+        with (
+            patch.object(service.alas, "public_settings", return_value=settings),
+            patch.object(service.alas, "legacy_config_name", return_value="alas"),
+            patch.object(service.alas, "list_configs") as catalog,
+        ):
+            for names, requested, expected in (
+                (["Demo"], None, ("Demo", "idle", True)),
+                (["Demo", "alas"], None, ("alas", "idle", True)),
+                (["Demo"], "missing", ("missing", "disconnected", False)),
+                ([], None, ("", "unknown", True)),
+            ):
+                with self.subTest(names=names, requested=requested):
+                    catalog.return_value = {"ok": True, "configs": names, "instances": [
+                        {"name": name, "status": "idle"} for name in names
+                    ]}
+                    status = service.admin_alas_status_for_config(requested, bindings)
+                    self.assertEqual((status["config"], status["status"], status["ok"]), expected)
+                    self.assertEqual(status["bound_configs"], ["Old"])
+                    rows = {row["config"]: row["status"] for row in status["config_statuses"]}
+                    self.assertEqual(rows["Old"], "disconnected")
+
     def test_catalog_keeps_the_device_default_and_appends_only_missing_names(self):
         bound = {"config_name": "Beta", "is_default": False}
         with (

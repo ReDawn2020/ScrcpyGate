@@ -1130,6 +1130,8 @@
     '安装 Runtime': 'Install Runtime',
     '初始化向导': 'Setup wizard',
     '按 ADB 地址匹配管理员配置': 'Match administrator configs by ADB address',
+    '没有可新增的匹配，请核对设备和配置': 'No new matches. Check your devices and configurations.',
+    '读取 ALAS 配置失败': 'Could not read ALAS configurations',
     '请先连接 ALAS': 'Connect ALAS first',
     '正在检测本机…': 'Checking host…',
     '正在处理…': 'Working…',

@@ -861,7 +861,8 @@ def admin_alas_status_for_config(
     settings = alas.public_settings()
     bound_configs = bound_alas_config_names(bindings)
     selected = str(config_name or "").strip()
-    if selected:
+    explicit = bool(selected)
+    if explicit:
         try:
             selected = alas.sanitize_config_name(selected)
         except ValueError as exc:
@@ -909,18 +910,21 @@ def admin_alas_status_for_config(
         except Exception as exc:
             catalog = {"ok": False, "error": _alas_internal_error(exc)}
         catalog_names = _runtime_config_names(catalog)
-        if not selected and catalog_names:
-            preferred = alas.legacy_config_name()
-            selected = preferred if preferred in catalog_names else catalog_names[0]
+        # Only the overview follows the live catalog. Retain stale bindings as separate rows.
+        if not explicit and catalog.get("ok"):
+            selected = ""
+            if catalog_names:
+                preferred = alas.legacy_config_name()
+                selected = preferred if preferred in catalog_names else catalog_names[0]
         names = list(dict.fromkeys(([selected] if selected else []) + bound_configs + catalog_names))
-        if names:
-            payload = _admin_status_payload(_redawn_statuses(catalog, names), names)
-            result, config_statuses = payload["result"], payload["config_statuses"]
+        statuses = _redawn_statuses(catalog, names)
+        config_statuses = _admin_status_payload(statuses, names)["config_statuses"] if names else []
+        if selected:
+            result = statuses[selected]
         else:
             # An empty WebUI is a valid target for the first explicit creation.
             result = {"ok": bool(catalog.get("ok")), "config": "", "status": "unknown", "task": "",
                       "error": public_error_detail(catalog.get("error"))}
-            config_statuses = []
         return {
             **result, "mode": "redawn", "settings": settings, "enabled": enabled, "token_set": token_set,
             "configured": True, "configs": names, "bound_configs": bound_configs, "runtime_configs": catalog_names,

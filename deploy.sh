@@ -3043,7 +3043,7 @@ configure_and_install_flow() {
     panel_line_raw "访问地址" "$PUBLIC_BASE_URL"
     panel_line_raw "监听" "${WEB_SCRCPY_BIND}:${WEB_SCRCPY_PORT}"
     panel_line_raw "数据目录" "$WEB_SCRCPY_DATA_HOST"
-    panel_line "将执行" "拉取预构建应用镜像 → 初始化 admin → 启动容器并等待健康检查"
+    panel_line "将执行" "拉取预构建应用镜像 → 按配置应用预设账号 → 启动容器并等待健康检查"
     print_rule
     if ! prompt_confirm_no "开始安装？"; then
       warn_msg "配置已保存，已取消安装；稍后可用“使用当前配置安装/更新”或 ./deploy.sh --install 继续"

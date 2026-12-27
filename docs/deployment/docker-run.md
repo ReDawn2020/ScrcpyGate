@@ -143,7 +143,9 @@ docker exec scrcpygate python -m app.cli generate-alas-key
 docker exec scrcpygate python -m app.cli alas-token-status
 ```
 
-To reset the password for `admin` or the sole administrator, explicitly authorize password output for that invocation:
+To reset `admin` or the sole administrator, follow [Administrator recovery](configuration.md#administrator-recovery) in Bash. Replace `docker compose exec -T scrcpygate` with `docker exec -i scrcpygate` and keep `reset-admin --stdin`. Do not allocate a TTY.
+
+Only authorize printed output when you need the legacy random temporary password:
 
 ```sh
 docker exec -e SCRCPYGATE_SHOW_GENERATED_PASSWORD=true scrcpygate python -m app.cli reset-admin

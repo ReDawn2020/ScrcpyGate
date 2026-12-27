@@ -22,9 +22,9 @@ Compose 通过可选的 `env_file` 加载该文件，文件不存在时继续使
 | ADB | `ADB_SERVER_SOCKET` | 空 | 只在宿主网络模式下复用宿主 ADB server |
 | ADB | `ADB_PATH` | 空 | 留空时按 PATH 查找 `adb` |
 | 投屏 | `SCRCPY_STREAM_MODE` | `raw` | 保持 Raw v2 默认传输 |
-| ALAS 自愈 | `ALAS_HEALTH_CHECK_ENABLED` | `true` | 每日检查状态。ReDawn 仅报告异常，Gyre 保留异常恢复 |
-| ALAS 自愈 | `ALAS_HEALTH_CHECK_INTERVAL_SECONDS` | `86400` | 检查间隔，限制在 5 分钟到 7 天 |
-| ALAS 自愈 | `ALAS_HEALTH_CHECK_STARTUP_DELAY_SECONDS` | `60` | 应用启动后首次检查前的等待时间 |
+| ALAS 巡检 | `ALAS_HEALTH_CHECK_ENABLED` | `false` | 开启后 ReDawn 仅报告异常，Gyre 可尝试恢复异常配置。用户的退出检查独立生效 |
+| ALAS 巡检 | `ALAS_HEALTH_CHECK_INTERVAL_SECONDS` | `86400` | 检查间隔，限制在 5 分钟到 7 天 |
+| ALAS 巡检 | `ALAS_HEALTH_CHECK_STARTUP_DELAY_SECONDS` | `60` | 应用启动后首次检查前的等待时间 |
 | 日志 | `LOG_LEVEL` | `INFO` | 应用日志级别 |
 | 文档 | `ENABLE_API_DOCS` | `false` | 是否启用 API 文档入口 |
 
@@ -32,7 +32,21 @@ Compose 通过可选的 `env_file` 加载该文件，文件不存在时继续使
 
 从 `ReDawnGate` 源码全新部署时，不设置 `INITIAL_ADMIN_PASSWORD` 和 `INITIAL_ADMIN_PASSWORD_FILE` 即可[在登录页创建管理员](guide.zh.md#快速开始)。`MIN_PASSWORD_LENGTH` 默认为 12。如页面提示，请使用数据目录下 `admin_setup_code.txt`（权限 `0600`）中的一次性设置码。它不是登录密码，请勿外传；创建成功后服务会删除该文件。
 
-无人值守部署时，两项**只设一项**：初始密码或[挂载的密钥文件](#密钥文件)在容器内的可读路径。仅空库会据此创建 `admin`，不会重置已有或迁移的账号。旧开关 `SCRCPYGATE_ADMIN_PASSWORD_FILE` 控制旧版镜像是否保存自动生成的密码，不控制设置码。
+无人值守部署时，两项**只设一项**：初始密码或[挂载的密钥文件](#密钥文件)在容器内的可读路径。仅空库会据此创建 `admin`，不会重置已有或迁移的账号。`SCRCPYGATE_ADMIN_PASSWORD_FILE` 控制旧镜像和兼容命令是否保存自动生成的初始密码，不控制设置码。网页建号不会生成明文密码文件。
+
+### 重置管理员密码
+
+在部署主机的 Bash 中进入当前 Compose 项目，确认使用的是原数据目录和本分支的新镜像。以下命令从标准输入读取新密码，不回显密码，也不把它写进命令行参数：
+
+```bash
+(
+  IFS= read -rs -p '新管理员密码：' new_pass || exit 1
+  printf '\n'
+  printf '%s\n' "$new_pass" | docker compose exec -T scrcpygate python -m app.cli reset-admin --stdin
+)
+```
+
+优先重置名为 `admin` 的管理员，否则只重置唯一的管理员。没有可确定的目标时不会建号或改密。成功后该账号的旧会话失效，直接用新密码登录。Go 镜像也可用 `/app/bin/scrcpygate reset-admin --stdin`。旧版 `./deploy.sh --reset-admin` 仍生成并显示临时密码，不要把输出保存到日志。
 
 ## 运行参数
 

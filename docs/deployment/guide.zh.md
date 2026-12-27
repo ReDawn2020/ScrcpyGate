@@ -30,7 +30,7 @@ docker compose version
 ssh -N -L 5000:127.0.0.1:5000 user@server
 ```
 
-如需供多人访问，请配置 [HTTPS 反向代理](#安全与反向代理)。
+请先在本机或 SSH 隧道内完成管理员建号，再通过 [HTTPS 反向代理](#安全与反向代理)开放给其他人。
 
 ## 连接设备
 
@@ -204,7 +204,7 @@ docker compose -f compose.host.yaml up -d --pull never --wait
 | 查看状态或最近 100 行日志 | `./deploy.sh --status` · `./deploy.sh --logs 100` |
 | 启动、停止或重启 | `./deploy.sh --start` · `./deploy.sh --stop` · `./deploy.sh --restart` |
 | 创建或列出备份 | `./deploy.sh --backup` · `./deploy.sh --list-backups` |
-| 重置 `admin` 或唯一管理员的密码 | `./deploy.sh --reset-admin` |
+| 重置 `admin` 或唯一管理员的密码 | [从标准输入设置新密码](configuration.zh.md#重置管理员密码)；旧版随机临时密码：`./deploy.sh --reset-admin` |
 | 卸载服务并保留数据 | `./deploy.sh --uninstall` |
 
 ### 备份与恢复

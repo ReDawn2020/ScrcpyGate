@@ -227,6 +227,16 @@ class PanelChecks(unittest.TestCase):
         safe = panel._reply(logs, {}, USER, rules=RULES)["data"]["entries"]
         self.assertEqual([row["text"] for row in safe], ["[redacted]"] * 4 + ["Main2 ready"])
 
+    def test_log_snapshot_and_event_privacy(self):
+        lines = ["Daily ready", "callback https://internal.example/private", "WSS://private/path",
+                 "csrf private", "private/path?value"]
+        data = {"instance": "alpha", "entries": [{"text": text} for text in lines]}
+        event = {"v": 1, "type": "event", "seq": 2, "topic": "logs", "data": data}
+        for role in (USER, ADMIN):
+            expected = lines if role == ADMIN else [lines[0]] + ["[redacted]"] * 4
+            for result in (panel.project_result("logs.get", data, role), panel._reply(event, {}, role)["data"]):
+                self.assertEqual([entry["text"] for entry in result["entries"]], expected)
+
     def test_dynamic_statistics_and_feature_methods(self):
         tasks = ["Unknown", "Main", "Main2"]
         records = [{"task": task} for task in tasks]

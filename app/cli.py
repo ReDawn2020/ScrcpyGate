@@ -28,6 +28,20 @@ def _reject_password_arguments(arguments: list[str]) -> int:
     return 2
 
 
+def _read_reset_password() -> str:
+    """Read one UTF-8 line from a pipe, never from an echoing terminal."""
+    if sys.stdin.isatty():
+        return ""
+    try:
+        # Match the Go scanner's limit and never accept a truncated password.
+        line = sys.stdin.buffer.readline(65536)
+        if len(line) == 65536 and not line.endswith(b"\n"):
+            return ""
+        return line.removesuffix(b"\n").removesuffix(b"\r").decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
 def _redacted_migration_status() -> int:
     """Print migration state without exposing credentials or exception text."""
     try:
@@ -143,16 +157,30 @@ def main() -> int:
         return int(command == "initial-password" and not admin_created)
 
     if command == "reset-admin":
-        if _reject_password_arguments(sys.argv[2:]):
-            return 2
-        if _require_generated_password_display_authorization():
-            return 2
+        from_stdin = sys.argv[2:] == ["--stdin"]
+        if from_stdin:
+            password = _read_reset_password()
+            if storage.validate_password(password):
+                print("pipe a valid administrator password to stdin", file=sys.stderr)
+                return 2
+        else:
+            if sys.argv[2:]:
+                print("usage: python -m app.cli reset-admin [--stdin]", file=sys.stderr)
+                return 2
+            if _require_generated_password_display_authorization():
+                return 2
+            password = storage.generate_random_password()
         storage.init_db(provision_admin=False)
-        password = storage.generate_random_password()
-        if not storage.reset_admin_password(password):
+        try:
+            changed = storage.reset_admin_password(password, generated=not from_stdin)
+        except ValueError:
+            print("invalid administrator password", file=sys.stderr)
+            return 2
+        if not changed:
             print("administrator not found or ambiguous", file=sys.stderr)
             return 1
-        _print_generated_password(password)
+        if not from_stdin:
+            _print_generated_password(password)
         return 0
 
     # ---- 服务器侧恢复入口（BAN）----

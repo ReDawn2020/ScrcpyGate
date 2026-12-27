@@ -47,6 +47,91 @@ func TestCommands(t *testing.T) {
 	}
 }
 
+func TestResetAdminStdin(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("WEB_SCRCPY_DATA_DIR", dir)
+	t.Setenv("MIN_PASSWORD_LENGTH", "16")
+	t.Setenv("INITIAL_ADMIN_PASSWORD", "unused-preset-for-test")
+	t.Setenv("SCRCPYGATE_SHOW_GENERATED_PASSWORD", "false")
+	reset := func(line string, args ...string) error {
+		t.Helper()
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		_, err = w.WriteString(line)
+		w.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := os.CreateTemp(t.TempDir(), "output")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer out.Close()
+		in, stdout := os.Stdin, os.Stdout
+		os.Stdin, os.Stdout = r, out
+		defer func() { os.Stdin, os.Stdout = in, stdout }()
+		err = run(args)
+		if info, e := out.Stat(); e != nil || info.Size() != 0 {
+			t.Fatal("unexpected stdout")
+		}
+		if err != nil && line != "" && strings.Contains(err.Error(), strings.TrimRight(line, "\r\n")) {
+			t.Fatal("stdin leaked in error")
+		}
+		return err
+	}
+	args := []string{"reset-admin", "--stdin"}
+	const owner = "custom-admin-account"
+	const next = "  新密码-long-enough  "
+	if reset("", args...) == nil || reset("only-12-chars", args...) == nil || reset(next, "reset-admin", "--stdin", "extra") == nil {
+		t.Fatal("invalid password or arguments accepted")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "webscrcpy.db")); !os.IsNotExist(err) {
+		t.Fatal("bad input initialized store")
+	}
+	if reset(next, args...) == nil {
+		t.Fatal("reset provisioned an administrator")
+	}
+	s, err := storage.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err = s.Exec(`INSERT INTO users(username,password_hash,role,created_at,must_change_password,password_reminder_pending)
+		VALUES (?,'unchanged','admin','today',1,1),('viewer','unchanged','user','today',0,0)`, owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Exec(`INSERT INTO sessions(sid,username,csrf_token,created_at,expires_at,idle_expires_at,absolute_expires_at)
+		VALUES ('a',?,'csrf',1,2,2,2),('b',?,'csrf',1,2,2,2),('c','viewer','csrf',1,2,2,2)`, owner, owner); err != nil {
+		t.Fatal(err)
+	}
+	if reset(strings.ToUpper(owner), args...) == nil {
+		t.Fatal("accepted password matching the actual administrator name")
+	}
+	var n int
+	if err = s.QueryRow("SELECT count(*) FROM sessions").Scan(&n); err != nil || n != 3 {
+		t.Fatal("invalid reset revoked sessions", err)
+	}
+	if err = reset(next+"\r\n", args...); err != nil {
+		t.Fatal(err)
+	}
+	var hash string
+	if err = s.QueryRow(`SELECT password_hash FROM users WHERE username=? AND must_change_password=0
+		AND password_reminder_pending=0`, owner).Scan(&hash); err != nil || !storage.CheckPassword(next, hash) {
+		t.Fatal("wrong password or change flags", err)
+	}
+	var user string
+	if err = s.QueryRow("SELECT group_concat(username) FROM sessions").Scan(&user); err != nil || user != "viewer" {
+		t.Fatal("wrong sessions revoked", err)
+	}
+	t.Setenv("SCRCPYGATE_SHOW_GENERATED_PASSWORD", "true")
+	if err = reset(storage.Token(24), "python", "-m", "app.cli", "reset-admin", "--stdin"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestHealthcheck uses the configured listener without creating application data or following a redirect.
 func TestHealthcheck(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "absent")

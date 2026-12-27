@@ -11,6 +11,12 @@ from app.services import alas_health_guard as health, alas_service
 
 
 class OnDemandChecks(unittest.IsolatedAsyncioTestCase):
+    async def test_health_is_opt_in(self):
+        self.enterContext(patch.object(health, "health_check_startup_delay_seconds", side_effect=AssertionError))
+        for env in ({}, {"ALAS_HEALTH_CHECK_ENABLED": "false"}):
+            with patch.dict("os.environ", env, clear=True):
+                await health.health_check_loop(SimpleNamespace())
+
     def test_native_health_never_undoes_a_manual_stop(self):
         restart = Mock()
         result = health.check_once(
@@ -51,7 +57,7 @@ class OnDemandChecks(unittest.IsolatedAsyncioTestCase):
 
     async def test_health_wakes_and_drops_stale_running_baseline(self):
         state = SimpleNamespace(alas_health_status={"alpha": "running"})
-        self.enterContext(patch.object(health, "env_bool", return_value=True))
+        self.enterContext(patch.dict("os.environ", ALAS_HEALTH_CHECK_ENABLED="true"))
         self.enterContext(patch.object(health, "health_check_startup_delay_seconds", return_value=0))
         self.enterContext(patch.object(alas, "runtime_enabled", side_effect=[False, True, True, False, True, True]))
         check = self.enterContext(patch.object(health, "check_once", return_value={"statuses": {"alpha": "running"}}))

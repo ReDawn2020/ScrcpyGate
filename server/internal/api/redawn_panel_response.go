@@ -257,7 +257,7 @@ func (t *redawnTab) logText(text string) string {
 	}
 	text = redawnLogANSI.ReplaceAllString(text, "")
 	text = redawnLogControls.ReplaceAllString(text, " ")
-	if redawnLogCredential.MatchString(text) || t.secret != "" && strings.Contains(text, t.secret) {
+	if logSensitive.MatchString(text) || redawnLogCredential.MatchString(text) || t.secret != "" && strings.Contains(text, t.secret) {
 		return "[redacted]"
 	}
 	if redawnLogDevice.MatchString(text) || redawnDevice.MatchString(text) || redawnLogAssignment.MatchString(text) {

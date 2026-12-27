@@ -1,11 +1,13 @@
 """Offline checks for the ReDawn client: python -m unittest tools.check_redawn_client."""
 
 import json
+import sqlite3
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from app import redawn
+from app import alas, redawn, storage, storage_schema
+from app.services import alas_push
 
 
 class RedawnClientTests(unittest.TestCase):
@@ -101,6 +103,30 @@ class RedawnClientTests(unittest.TestCase):
         self.assertEqual(self.sent[0]["method"], "config.patch")
         self.assertEqual(self.sent[0]["params"], {"instance": "demo", "changes": [
             {"path": "Alas.Error.OnePushConfig", **body}]})
+
+    def test_onepush_rechecks_template_and_recipient_after_status(self):
+        def get_config(name, **kwargs):
+            text = "provider: null\n" if name == "demo" else "provider: gocqhttp\nuser_id: 10"
+            return {"ok": True, "data": {"Alas": {"Error": {"OnePushConfig": text}}}}
+
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.row_factory = sqlite3.Row
+        self.enterContext(patch.object(storage, "db_connect", return_value=db))
+        storage_schema.create_base_schema(db)
+        db.execute("INSERT INTO users(username,password_hash,role,created_at,qq) VALUES('alice','-','user','now','123')")
+        db.execute("INSERT INTO user_alas_configs(username,config_name,config_key,updated_at) "
+                   "VALUES('alice','demo','demo',0)")
+        storage.set_setting("alas_mode", "redawn")
+        self.enterContext(patch.object(alas, "_settings", return_value={**self.settings, "token_set": True}))
+        self.enterContext(patch.object(alas, "get_config", get_config))
+        for change in ("DELETE FROM settings WHERE key='alas_push_template'", "UPDATE users SET qq='456'",
+                       "DELETE FROM user_alas_configs"):
+            alas_push.save_template("source", "user_id")
+            with self.subTest(change=change), patch.object(alas, "redawn_writable", lambda _: db.execute(change)):
+                self.assertEqual(alas_push.apply_to_binding("alice", "demo")["reason"], "runtime_rejected")
+                self.assertFalse(self.sent)
+                self.assertFalse(storage.get_setting("alas_push_managed:demo"))
 
 
 if __name__ == "__main__":

@@ -25,9 +25,12 @@ _DEVICE = re.compile(
     r"(?i)(?:\b(?:\d{1,3}\.){3}\d{1,3}\b|\[[0-9a-f]*:[:0-9a-f]+\]|\blocalhost)(?::\d{1,5})?|\bemulator-\d+\b"
 )
 _LOG_DEVICE = re.compile(r"(?i)\badb\b|serial|emulator|模拟器|序列号|\b[a-z][a-z0-9.-]{0,252}:\d{2,5}\b")
-_LOG_CREDENTIAL = re.compile(
-    r"(?i)password|passwd|\bpwd\b|token|secret|authorization|cookie|\bbearer\b|api[_ -]?key|onepush|"
-    r"private[_ -]?key|session[_ -]?id|密码|口令|令牌"
+# Match Gate's logSensitive policy on ordinary log entries, not on config values.
+_LOG_SENSITIVE = re.compile(
+    r"(?i)https?://|wss?://|[a-z0-9_.-]\?|(?:\d{1,3}\.){3}\d{1,3}:|\[[0-9a-f:]+\]:|"
+    r"passw|\bpwd\b|token|secret|authorization|cookie|\bbearer\b|bearer |basic |csrf|"
+    r"api[_ -]?key|onepush|private[_ -]?key|session[_ -]?id|密码|口令|令牌|"
+    r"(?:endpoint|address|device_id|pwd|sid)[\"']?\s*[:=]"
 )
 _LOG_TASK = re.compile(
     r"(?i)(?:\btask(?:\s+to\s+call)?\b|任务(?:调用)?)[\s:=：`'\"(\[]*([a-z][a-z0-9_]*)"
@@ -177,7 +180,7 @@ def log_entries(entries: list, rules: TaskRules, secret: str) -> list:
         text = entry["text"]
         # Normalize escape markup before checking task and credential tokens.
         text = "[redacted]" if len(text) > 32768 else CONTROL_RE.sub(" ", ANSI_ESCAPE_RE.sub("", text))
-        if (_LOG_CREDENTIAL.search(text) or secret and secret in text or _LOG_DEVICE.search(text) or _DEVICE.search(text)
+        if (_LOG_SENSITIVE.search(text) or secret and secret in text or _LOG_DEVICE.search(text) or _DEVICE.search(text)
                 or any(word.casefold() in hidden or restricted(word) for word in re.findall(r"[A-Za-z][A-Za-z0-9_]*", text))
                 or any(not rules.visible(task or path) for task, path in _LOG_TASK.findall(text))
                 or "task" in entry and not rules.visible(entry["task"])):
