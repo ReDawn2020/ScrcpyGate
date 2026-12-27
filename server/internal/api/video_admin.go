@@ -35,7 +35,7 @@ func profileForm(p M) (profile, bool) {
 		n, _ := strconv.ParseFloat(mbps, 64)
 		v.Bitrate = int(math.RoundToEven(n * 1e6))
 	} else {
-		v.Bitrate, _ = strconv.Atoi(first("video_bit_rate"))
+		v.Bitrate, _ = strconv.Atoi(videoNumber(p["video_bit_rate"]))
 	}
 	v.Fullscreen, _ = p["fullscreen_only"].(bool)
 	return v, v.valid() && v.Width > 0 && v.Height > 0 && v.Label != "" && len([]rune(v.Label)) <= 32

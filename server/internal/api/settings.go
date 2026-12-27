@@ -158,7 +158,7 @@ func (s *Server) importVideo(data M) (map[string]string, bool) {
 		if v == nil || v == "" {
 			continue
 		}
-		raw := fmt.Sprint(v)
+		raw := videoNumber(v)
 		switch k {
 		case "video_profile":
 			options["profile"] = v

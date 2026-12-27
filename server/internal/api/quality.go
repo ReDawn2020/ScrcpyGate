@@ -55,6 +55,15 @@ type qualitySettings struct {
 var builtin = []string{"smooth", "balanced", "sharp", "low_latency"}
 var invalidVideo = errors.New("invalid video settings")
 
+// videoNumber keeps JSON numbers in decimal notation for integer parsing and comparison.
+// Unlike rounding to int, this leaves fractional bps invalid.
+func videoNumber(v any) string {
+	if n, ok := v.(float64); ok {
+		return strconv.FormatFloat(n, 'f', -1, 64)
+	}
+	return fmt.Sprint(v)
+}
+
 // valid checks the configured preset limits, independently of the smaller emergency preset.
 func (p profile) valid() bool {
 	return p.Bitrate >= 100000 && p.Bitrate <= 10000000 && p.Size >= 854 && p.Size <= 1920 && p.FPS >= 15 && p.FPS <= 240 && (p.Width == 0 || p.Width >= 320 && p.Width <= 3840) && (p.Height == 0 || p.Height >= 240 && p.Height <= 2160)
@@ -232,7 +241,7 @@ func (q qualitySettings) selectVideo(p M, grid bool) (mirror.Options, error) {
 		return o, invalidVideo
 	}
 	for key, n := range map[string]int{"video_bit_rate": o.Bitrate, "max_size": o.Size, "max_fps": o.FPS} {
-		if raw, ok := p[key]; ok && fmt.Sprint(raw) != strconv.Itoa(n) {
+		if raw, ok := p[key]; ok && videoNumber(raw) != strconv.Itoa(n) {
 			return o, invalidVideo
 		}
 	}
@@ -373,6 +382,54 @@ func (q qualitySettings) payload(admin bool) M {
 	return out
 }
 
+// presetUpdates merges partial builtin edits. The form also echoes selected custom
+// presets, but their definitions can only be changed through the preset editor.
+func presetUpdates(q qualitySettings, raw any, updates map[string]string) error {
+	presets, ok := raw.(M)
+	if !ok || len(presets) == 0 {
+		return invalidVideo
+	}
+	limit := q.limit
+	if rawLimit, ok := updates["video_max_size_limit"]; ok {
+		limit, _ = strconv.Atoi(rawLimit)
+	}
+	for id, value := range presets {
+		fields, ok := value.(M)
+		if !ok || len(fields) == 0 || !slices.Contains(q.order, id) {
+			return invalidVideo
+		}
+		p := q.profiles[id]
+		built := slices.Contains(builtin, id)
+		for k, v := range fields {
+			n, err := strconv.Atoi(videoNumber(v))
+			if err != nil {
+				return invalidVideo
+			}
+			switch k {
+			case "video_bit_rate":
+				p.Bitrate = n
+			case "max_fps":
+				p.FPS = n
+			case "max_size":
+				// A displayed size clamped by the old or new cap is not a resize.
+				if n < p.Size && (n == q.limit || n == limit) {
+					continue
+				}
+				p.Size = n
+			default:
+				return invalidVideo
+			}
+			if built {
+				updates["video_preset_"+id+"_"+k] = strconv.Itoa(n)
+			}
+		}
+		if !p.valid() || !built && p != q.profiles[id] {
+			return invalidVideo
+		}
+	}
+	return nil
+}
+
 // videoUpdates validates all submitted catalog references before saving a partial administrator update.
 func videoUpdates(q qualitySettings, p M) (map[string]string, error) {
 	updates := map[string]string{}
@@ -382,6 +439,10 @@ func videoUpdates(q qualitySettings, p M) (map[string]string, error) {
 			id := fmt.Sprint(v)
 			if !slices.Contains(q.order, id) || q.profiles[id].Fullscreen {
 				return nil, invalidVideo
+			}
+			// The selected editor profile need not be the explicitly chosen default.
+			if k == "profile" && updates["video_default_preset"] != "" {
+				continue
 			}
 			updates["video_default_preset"] = id
 			updates["video_profile"] = id
@@ -446,6 +507,11 @@ func videoUpdates(q qualitySettings, p M) (map[string]string, error) {
 				}
 				updates[k] = fmt.Sprint(v)
 			}
+		}
+	}
+	if raw, ok := p["presets"]; ok {
+		if err := presetUpdates(q, raw, updates); err != nil {
+			return nil, err
 		}
 	}
 	if len(updates) == 0 {
