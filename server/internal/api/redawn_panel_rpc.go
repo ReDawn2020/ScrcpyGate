@@ -128,12 +128,12 @@ func (t *redawnTab) request(data []byte) ([]byte, bool) {
 	}
 	id, method, params := req.ID, req.Method, req.Params
 	deny := func() ([]byte, bool) { return redawnJSON(redawnError(id, "FORBIDDEN")) }
-	if method == "events.subscribe" {
-		if !t.subscription(params) {
+	if t.Admin {
+		if !t.adminMethod(method, params) {
 			return deny()
 		}
-	} else if t.Admin && slices.Contains(t.policy.Admin, method) {
-		if !t.adminMethod(method, params) {
+	} else if method == "events.subscribe" {
+		if !t.subscription(params) {
 			return deny()
 		}
 	} else if result, local := redawnLocal(method); local {
@@ -154,9 +154,6 @@ func (t *redawnTab) request(data []byte) ([]byte, bool) {
 		return nil, false
 	}
 	instance, _ := params["instance"].(string)
-	if method == "instances.create" || method == "instances.importConfig" {
-		instance, _ = params["name"].(string)
-	}
 	t.pending[id] = redawnCall{method: method, instance: instance}
 	return nil, true
 }
@@ -202,7 +199,7 @@ func redawnLocal(method string) (any, bool) {
 
 func (t *redawnTab) allowedInstance(value any) bool {
 	name, _ := value.(string)
-	return alas.RedawnName(name) && (t.Admin || name == t.Name)
+	return alas.RedawnName(name) && name == t.Name
 }
 
 func (t *redawnTab) subscription(params M) bool {
@@ -236,7 +233,7 @@ func (t *redawnTab) subscription(params M) bool {
 }
 
 func (t *redawnTab) instanceMethod(method string, params M) bool {
-	if !slices.Contains(t.policy.Read, method) && !((t.Admin || t.Run) && slices.Contains(t.policy.Run, method)) && !((t.Admin || t.Edit) && slices.Contains(t.policy.Edit, method)) {
+	if !slices.Contains(t.policy.Read, method) && !(t.Run && slices.Contains(t.policy.Run, method)) && !(t.Edit && slices.Contains(t.policy.Edit, method)) {
 		return false
 	}
 	// These native pages also expose dedicated RPCs outside config.patch.
@@ -272,7 +269,7 @@ var redawnKey = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 
 func (t *redawnTab) visibleTask(value any) bool {
 	name, _ := value.(string)
-	return redawnTaskID(name) && (t.Admin || t.rules.Visible(name))
+	return redawnTaskID(name) && t.rules.Visible(name)
 }
 
 // Task visibility and private fields are independent. In particular, allowing
@@ -283,7 +280,7 @@ func (t *redawnTab) privateField(key string) bool {
 	case "password", "passwd", "pwd", "webuipassword", "token", "secret", "apikey", "apitoken", "accesstoken", "refreshtoken", "authorization", "cookie", "sessionid", "privatekey", "bearer", "sshuser", "sshserver", "sshexecutable", "enableremoteaccess":
 		return true
 	case "serial", "emulator", "emulatorinfo", "adbserial", "deviceaddress", "deviceid", "onepushconfig":
-		return !t.Admin
+		return true
 	}
 	return false
 }
@@ -354,7 +351,7 @@ func (t *redawnTab) configPatch(params M) bool {
 		path, _ := change["path"].(string)
 		value, present := change["value"]
 		expected, checked := change["expected"]
-		if !t.Admin && revision == "" && !checked || !present || len(path) > 256 || seen[path] {
+		if revision == "" && !checked || !present || len(path) > 256 || seen[path] {
 			return false
 		}
 		for k := range change {
@@ -363,21 +360,13 @@ func (t *redawnTab) configPatch(params M) bool {
 			}
 		}
 		seen[path] = true
-		if !t.allowedPath(path) || !t.Admin && !t.Run && strings.HasSuffix(strings.ToLower(path), ".nextrun") {
+		if !t.allowedPath(path) || !t.Run && strings.HasSuffix(strings.ToLower(path), ".nextrun") {
 			return false
 		}
-		if t.Admin {
-			// State resets may carry objects or arrays. Still reject embedded
-			// credentials, and leave field-specific validation to ReDawnUI.
-			if !t.safeDocument(value, false, 3) || !t.safeDocument(expected, false, 3) {
-				return false
-			}
-		} else {
-			_, field, _ := strings.Cut(path, ".")
-			if !redawnScalar(value) || !redawnScalar(expected) || field == "Scheduler.Command" ||
-				!t.allowedReference(field, value) || checked && !t.allowedReference(field, expected) {
-				return false
-			}
+		_, field, _ := strings.Cut(path, ".")
+		if !redawnScalar(value) || !redawnScalar(expected) || field == "Scheduler.Command" ||
+			!t.allowedReference(field, value) || checked && !t.allowedReference(field, expected) {
+			return false
 		}
 	}
 	return true

@@ -71,6 +71,10 @@ class WebUI:
                 reply["result"] = {"authenticated": True}
             elif not authenticated:
                 reply.update(ok=False, error={"code": "UNAUTHORIZED", "message": "Authentication is required"})
+            elif method in ('app.restart', 'update.status', 'update.check', 'update.apply', 'settings.remote', 'settings.ocrRestart'):
+                reply['result'] = {'fixture': method, 'params': params}
+            elif method == 'background.access':
+                reply['result'] = {'token': 'gallery-test-ticket'}
             elif method == "instances.list" and not params:
                 reply["result"] = [
                     {"name": name, "status": state, "serial": "", "server": "", "region": "cn",
@@ -218,6 +222,9 @@ async def check_viewer(viewer, ui, device_id, visible, hidden):
         rows = await rpc("instances.list")
         assert [(row["name"], row.get("currentTask") or "") for row in rows] == [("beta", task)]
         await rpc("config.get", instance="alpha", denied=True)
+        for method in ('app.restart', 'update.status', 'update.check', 'update.apply', 'settings.remote', 'settings.ocrRestart'):
+            await rpc(method, denied=True)
+        assert not (await rpc('background.access')).get('token')
         schema = await rpc("schema.get")
         assert set(schema["menu"]["Events"]["tasks"]) == visible
         assert set(schema["args"]) == set(schema["translations"]["Task"]) == visible
@@ -264,7 +271,11 @@ async def check_visibility(admin, viewer, ui, device_id):
         assert {row["name"] for row in await rpc("instances.list")} == set(ui.states)
         other = await rpc("config.get", instance="beta")
         assert other["instance"] == "beta" and set(other["values"]) == set(TASKS)
-        await rpc("app.restart", denied=True)
+        for method in ('app.restart', 'update.status', 'update.check', 'settings.ocrRestart'):
+            assert (await rpc(method))['fixture'] == method
+        assert (await rpc('update.apply', confirmationId='sample'))['params'] == {'confirmationId': 'sample'}
+        assert (await rpc('settings.remote', values={'EnableRemoteAccess': False}))['params']['values']['EnableRemoteAccess'] is False
+        assert (await rpc('background.access'))['token'] == 'gallery-test-ticket'
 
     overrides = update(personal, {"Main": True, "FutureTask": False})
     saved = (await admin.put(VISIBILITY, json=overrides)).raise_for_status().json()

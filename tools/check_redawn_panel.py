@@ -74,15 +74,14 @@ class PanelChecks(unittest.TestCase):
                        dict(good, path="Main.X.Y.Z"), dict(good, value=[])):
             self.assertFalse(panel.allowed("config.patch", dict(params, changes=[change]), USER))
         for role in (USER, ADMIN):
-            for method in ("settings.patch", "instances.create", "startup.set", "auth.login", "update.apply",
-                           "settings.ocrRestart", "app.restart", "settings.remote", "update.status", "unknown.rpc"):
-                self.assertFalse(panel.allowed(method, params, role))
+            for method in ("auth.login", "auth.logout", "unknown.rpc"):
+                self.assertFalse(panel.allowed(method, {}, role))
             self.assertEqual(panel.allowed("config.get", {"instance": "beta"}, role), role == ADMIN)
-            self.assertFalse(panel.allowed("config.get", {"instance": "../beta"}, role))
             self.assertEqual(panel.allowed("events.subscribe", {"instance": "beta", "topics": ["logs"]}, role),
                              role == ADMIN)
             self.assertTrue(panel.allowed("events.subscribe", {"instance": None, "topics": ["instances"]}, role))
-            self.assertFalse(panel.allowed("events.subscribe", {"instance": None, "topics": ["logs"]}, role))
+        self.assertFalse(panel.allowed("config.get", {"instance": "../beta"}, USER))
+        self.assertFalse(panel.allowed("events.subscribe", {"instance": None, "topics": ["logs"]}, USER))
         self.assertFalse(panel.allowed("tasks.run", dict(params, task="GameManager"), RUNNER))
         self.assertTrue(panel.allowed("tasks.run", dict(params, task="GameManager"), ADMIN))
         with self.assertRaises(ValueError):
@@ -103,46 +102,52 @@ class PanelChecks(unittest.TestCase):
         ):
             self.assertTrue(panel.allowed(method, params, ADMIN), method)
             self.assertFalse(panel.allowed(method, params, RUNNER), method)
-        for method, params in (
-            ("instances.create", {"name": "beta", "source": "alpha", "import_file": "backup"}),
-            ("instances.create", {"name": "beta", "emulator": {"serial": "x"}}),
-            ("instances.importConfig", {"name": "beta", "content": '{"Alas":{},"Alas":{}}'}),
-            ("instances.importConfig", {"name": "beta", "content": '{"Alas":{"X":{"ApiKey":"x"}}}'}),
-            ("instances.delete", {"instance": "beta"}), ("startup.set", {"instance": "beta", "enabled": 1}),
-            ("config.patch", {"instance": "beta", "revision": "rev", "changes": [
-                {"path": "FleetInfo.FleetRotation.State", "value": {"access_token": "x"}}]}),
-        ):
-            self.assertFalse(panel.allowed(method, params, ADMIN), method)
         self.assertEqual(panel.project_result("config.export", raw, ADMIN), raw)
-        for payload in ({"Alas": {"X": {"ApiKey": "secret"}}}, {"Alas": {"X": {"Text": "runtime-secret"}}}):
+        for payload in ({"Alas": {"X": {"WebuiPassword": "secret"}}}, {"Alas": {"X": {"Text": "runtime-secret"}}}):
             with self.assertRaises(ValueError):
                 panel.project_result("config.export", payload, ADMIN, "runtime-secret")
         frame = {"v": 1, "type": "response", "ok": True, "id": "1"}
         for method, result in (("instances.create", {"instance": "beta", "values": raw}),
                                ("instances.importConfig", {"name": "beta"}), ("instances.delete", {"deleted": "beta"})):
             with patch.object(panel.redawn, "invalidate") as invalidate:
-                self.assertEqual(panel._reply(dict(frame, result=result), {"1": (method, "beta")}, ADMIN)["result"], result)
+                self.assertEqual(panel._reply(dict(frame, result=result), {"1": method}, ADMIN)["result"], result)
                 invalidate.assert_called_once_with()
-        mismatch = panel._reply(dict(frame, result={"instance": "alpha"}), {"1": ("config.get", "beta")}, ADMIN)
-        self.assertFalse(mismatch["ok"])
 
-    def test_settings_are_allowlisted_in_both_directions(self):
-        params = {"values": {"Theme": "dark", "DiscordRichPresence": True, "OcrServerPort": 22268}}
-        self.assertTrue(panel.allowed("settings.patch", params, ADMIN))
-        self.assertFalse(panel.allowed("settings.patch", params, RUNNER))
-        self.assertFalse(panel.allowed("settings.ocrPatch", params, ADMIN))
-        self.assertTrue(panel.allowed("settings.ocrPatch", {"values": {"UseOcrServer": True}}, ADMIN))
-        for key in ("SSHServer", "Remote", "WebuiPassword", "EnableRemoteAccess", "OcrFuture", "OcrToken"):
-            self.assertFalse(panel.allowed("settings.patch", {"values": {"Theme": "dark", key: "x"}}, ADMIN))
-        value = {"groups": [{"key": "Webui", "fields": [{"key": "Theme", "value": "dark"},
-                                                        {"key": "WebuiPassword", "value": "private"}]},
-                            {"key": "Remote", "fields": [{"key": "SSHServer", "value": "private"}]}],
-                 "remote": {"address": "private"}, "sshServers": ["private"], "ocr": {"state": "ok", "error": "private"}}
-        result = panel.project_result("settings.get", value, ADMIN)
-        self.assertEqual(result["groups"][0]["fields"][0]["value"], "dark")
-        self.assertNotIn("private", json.dumps(result))
+    def test_native_admin_settings_and_events(self):
+        remote = {"EnableRemoteAccess": True, "SSHServer": "example:10022", "SSHUser": "alice", "SSHExecutable": "ssh"}
+        for method, params in (
+            ("settings.patch", {"values": remote}), ("settings.remote", {"values": remote}),
+            ("settings.ocrPatch", {"values": {"UseOcrServer": True}}), ("settings.ocrRestart", {}),
+            ("update.status", {}), ("update.check", {}), ("update.apply", {"confirmationId": "x"}),
+            ("app.restart", {}), ("background.gallery.remove", {"id": "abc"}),
+        ):
+            self.assertTrue(panel.allowed(method, params, ADMIN), method)
+            self.assertFalse(panel.allowed(method, params, RUNNER), method)
+        value = {"groups": [{"key": "Remote", "fields": [{"key": k, "value": v} for k, v in remote.items()]}],
+                 "remote": {"address": "example"}, "sshServers": [{"value": "x", "label": "y"}],
+                 "ocr": {"state": "ok", "error": None}}
+        self.assertEqual(json.dumps(panel.project_result("settings.get", value, ADMIN)), json.dumps(value))
+        value["groups"].append({"key": "Webui", "fields": [{"key": "WebuiPassword", "value": "private"}]})
+        self.assertNotIn("private", json.dumps(panel.project_result("settings.get", value, ADMIN)))
         with self.assertRaises(ValueError):
             panel.project_result("settings.get", value, USER)
+        for topic, data in (("preferences", {"revision": 42, "values": {"zoom": "1"}}),
+                            ("language", {"language": "zh-CN"}), ("statistics", {"instance": "beta", "revision": "r"})):
+            event = {"v": 1, "type": "event", "seq": 3, "topic": topic, "data": data}
+            self.assertEqual(panel._reply(event, {}, ADMIN), event)
+            self.assertIsNone(panel._reply(event, {}, USER))
+        self.assertIsNone(panel._reply(dict(event, topic="session", data={"authRequired": True}), {}, ADMIN))
+        error = {"v": 1, "type": "response", "ok": False, "id": "1", "error": {
+            "code": "ALIGNMENT_REQUIRED", "message": "check pin42", "details": {"confirmationId": "abc"}}}
+        result = panel._reply(error, {"1": "update.apply"}, ADMIN, "pin42")
+        self.assertNotIn("pin42", json.dumps(result))
+        self.assertEqual(result["error"]["details"], error["error"]["details"])
+        self.assertEqual(result["error"]["code"], "ALIGNMENT_REQUIRED")
+        with self.assertRaises(ValueError):
+            panel.project_result("background.access", {"token": "runtime-secret"}, ADMIN, "runtime-secret")
+        with self.assertRaises(ValueError):
+            panel._parse_request('{"v":1,"type":"request","id":"1","method":"auth.login","method":"settings.get"}',
+                                 admin=True)
 
     def test_menu_is_not_a_task_and_hidden_results_do_not_reappear(self):
         raw = {"menu": {"Alas": {"tasks": ["Alas", "General", "Restart"]}},
@@ -203,7 +208,7 @@ class PanelChecks(unittest.TestCase):
         self.assertEqual(result["tasks"], hits["tasks"][2:])
         self.assertEqual(result["groups"], hits["groups"])
         self.assertEqual(result["options"], hits["options"][3:])
-        self.assertNotIn("Token", json.dumps(panel.project_result("search.content", hits, ADMIN)))
+        self.assertEqual(panel.project_result("search.content", hits, ADMIN), hits)
         tasks = [{"name": name} for name in ("Unknown", "Main", "Main2")]
         data = {"instance": "alpha", "tasks": tasks, "currentTask": "Main", "resources": [{"name": "Main"}]}
         event = {"v": 1, "type": "event", "seq": 2, "topic": "overview", "data": data}
@@ -260,6 +265,69 @@ class PanelChecks(unittest.TestCase):
 
 
 class SocketChecks(unittest.IsolatedAsyncioTestCase):
+    async def test_revoked_admin_cannot_restart(self):
+        browser, upstream = AsyncMock(), AsyncMock()
+        upstream.recv.side_effect = asyncio.Event().wait
+        frame = {"v": 1, "type": "request", "id": "1", "method": "app.restart"}
+        browser.receive.return_value = {"type": "websocket.receive", "text": json.dumps(frame)}
+        with (patch.object(panel.redawn, "open_panel", return_value=upstream),
+              patch.object(panel, "_current_scope", return_value=True)):
+            await asyncio.wait_for(panel.proxy_websocket(
+                browser, {"base_url": "unused", "token": ""}, ADMIN, {"username": "tester"}, None,
+                session_check=AsyncMock(side_effect=[True, False]), refresh_binding=AsyncMock(), audit=AsyncMock(),
+            ), 3)
+        upstream.send.assert_not_awaited()
+        browser.close.assert_awaited_once_with(code=4403)
+
+    async def test_admin_uses_authenticated_socket_and_users_keep_stubs(self):
+        calls = {
+            "settings.get": ({}, {"groups": [{"key": "Remote"}]}),
+            "preferences.get": ({"initial": {}}, {"revision": 1, "values": {"zoom": "1"}}),
+            "preferences.patch": ({"values": {"zoom": "2"}}, {"revision": 2, "values": {"zoom": "2"}}),
+            "background.access": ({}, {"token": "media-pin-token"}),
+            "background.gallery.list": ({}, [{"id": "b"}, {"id": "a"}]),
+            "system.ping": ({}, {"pong": True}),
+        }
+        for role in (ADMIN, RUNNER):
+            browser, upstream = AsyncMock(), AsyncMock()
+            requests, replies = asyncio.Queue(), asyncio.Queue()
+            for method, (params, _) in {"auth.login": ({}, None), **calls}.items():
+                frame = {"v": 1, "type": "request", "id": method, "method": method, "params": params}
+                requests.put_nowait({"type": "websocket.receive", "text": json.dumps(frame)})
+
+            async def reply(text):
+                request = json.loads(text)
+                replies.put_nowait(json.dumps(panel._success(request["id"], calls[request["method"]][1])))
+
+            def delivered(message):
+                if message.get("id") == "system.ping":
+                    requests.put_nowait({"type": "websocket.disconnect"})
+
+            browser.receive.side_effect = requests.get
+            browser.send_json.side_effect = delivered
+            upstream.send.side_effect = reply
+            upstream.recv.side_effect = replies.get
+            binding = {"config_name": "alpha", "device_id": "device", "can_run": True, "can_edit": True}
+            with (patch.object(panel.redawn, "open_panel", return_value=upstream) as connect,
+                  patch.object(panel, "_current_scope", return_value=True),
+                  patch.object(panel.redawn_visibility, "load_rules", return_value=RULES),
+                  patch.object(panel.redawn_visibility, "revision_is_current", return_value=True)):
+                await asyncio.wait_for(panel.proxy_websocket(
+                    browser, {"base_url": "unused", "token": "pin"}, role, {"username": "tester"}, "device",
+                    session_check=AsyncMock(return_value=True), refresh_binding=AsyncMock(return_value=binding),
+                    audit=AsyncMock(),
+                ), 3)
+            connect.assert_awaited_once_with("unused", "pin")
+            sent = [json.loads(call.args[0])["method"] for call in upstream.send.await_args_list]
+            self.assertEqual(sent, list(calls) if role == ADMIN else [])
+            messages = [call.args[0] for call in browser.send_json.await_args_list]
+            self.assertEqual(messages[0]["data"], {"authRequired": False})
+            self.assertFalse(messages[1]["ok"])
+            self.assertEqual([m["id"] for m in messages[2:]], list(calls))
+            for message in messages[2:]:
+                method = message["id"]
+                self.assertEqual(message["result"], calls[method][1] if role == ADMIN else panel._LOCAL[method])
+
     async def test_binding_or_permission_change_closes_before_next_request(self):
         binding = {"config_name": "alpha", "device_id": "device", "can_run": True, "can_edit": True}
         for change in (dict(binding, can_run=False), dict(binding, can_edit=False), None):

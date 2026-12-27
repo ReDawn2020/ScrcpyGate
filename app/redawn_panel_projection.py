@@ -5,8 +5,19 @@ from __future__ import annotations
 import re
 
 from .logging_config import ANSI_ESCAPE_RE, CONTROL_RE, sanitize_log_multiline_text
-from .redawn_panel_admin import restricted
 from .redawn_visibility import TaskRules
+
+
+_PRIVATE = {
+    "password", "passwd", "webuipassword", "secret", "token", "apikey", "accesstoken", "authorization",
+    "cookie", "bearer", "sshserver", "sshuser", "sshexecutable", "enableremoteaccess", "privatekey",
+    "pwd", "apitoken", "refreshtoken", "sessionid", "serial", "emulator", "emulatorinfo", "adbserial",
+    "deviceaddress", "deviceid", "onepushconfig",
+}
+
+
+def restricted(key: str) -> bool:
+    return any(part.casefold().replace("_", "").replace("-", "") in _PRIVATE for part in key.split("."))
 
 
 _REFERENCES = {("Scheduler", "Command"), ("TaskBalancer", "TaskCall"), ("PublicEmotion", "Tasks")}
@@ -32,16 +43,15 @@ def allowed_reference(group: str, field: str, value, rules: TaskRules) -> bool:
     return (group, field) not in _REFERENCES or rules.visible(value)
 
 
-def _sanitize(value, filtered: bool, depth=0):
+def _sanitize(value, depth=0):
     """Only credentials and device privacy apply to arbitrary paths or nested storage."""
     if depth > 64:
         raise ValueError("excessive nesting")
     if isinstance(value, dict):
-        return {key: _sanitize(item, filtered, depth + 1) for key, item in value.items()
-                if not restricted(key, filtered)}
+        return {key: _sanitize(item, depth + 1) for key, item in value.items() if not restricted(key)}
     if isinstance(value, list):
-        return [_sanitize(item, filtered, depth + 1) for item in value]
-    if filtered and isinstance(value, str) and ("." in value or ":" in value or "-" in value):
+        return [_sanitize(item, depth + 1) for item in value]
+    if isinstance(value, str) and ("." in value or ":" in value or "-" in value):
         return _DEVICE.sub("[device]", value)
     return value
 
@@ -102,15 +112,12 @@ def _config(value: dict, rules: TaskRules) -> dict:
     return result
 
 
-def _search(value: dict, rules: TaskRules | None) -> dict:
+def _search(value: dict, rules: TaskRules) -> dict:
     hits = {"tasks": [], "groups": [], "options": []}
     for kind, output in hits.items():
         for row in value.get(kind, []):
             task, key = row.get("task"), row.get("key")
-            if not isinstance(key, str) or restricted(key, rules is not None):
-                continue
-            if rules is None:
-                output.append(row)
+            if not isinstance(key, str) or restricted(key):
                 continue
             if not rules.visible(task):
                 continue
@@ -140,13 +147,11 @@ def _statistics(value: dict, rules: TaskRules) -> None:
             series["points"] = [row for row in series["points"] if rules.visible(row.get("source"))]
 
 
-def snapshot(method: str, value: dict, rules: TaskRules | None) -> dict:
+def snapshot(method: str, value: dict, rules: TaskRules) -> dict:
     # Sanitization creates private copies before any method-specific mutation.
-    value = _sanitize(value, rules is not None)
+    value = _sanitize(value)
     if method == "search.content":
         return _search(value, rules)
-    if rules is None:
-        return value
     if method == "schema.get":
         return _schema(value, rules)
     if method in {"config.get", "config.patch", "fleetTraining.reset"}:
@@ -163,27 +168,22 @@ def snapshot(method: str, value: dict, rules: TaskRules | None) -> dict:
     return value
 
 
-def log_entries(entries: list, rules: TaskRules | None, secret: str) -> list:
+def log_entries(entries: list, rules: TaskRules, secret: str) -> list:
     result = []
-    hidden = {key.casefold() for key in rules.hidden_keys} if rules is not None else set()
+    hidden = {key.casefold() for key in rules.hidden_keys}
     for entry in entries:
         if not isinstance(entry, dict) or not isinstance(entry.get("text"), str):
             continue
         text = entry["text"]
-        if rules is not None:
-            # Normalize escape markup before checking task and credential tokens.
-            text = "[redacted]" if len(text) > 32768 else CONTROL_RE.sub(" ", ANSI_ESCAPE_RE.sub("", text))
-        if _LOG_CREDENTIAL.search(text) or secret and secret in text:
+        # Normalize escape markup before checking task and credential tokens.
+        text = "[redacted]" if len(text) > 32768 else CONTROL_RE.sub(" ", ANSI_ESCAPE_RE.sub("", text))
+        if (_LOG_CREDENTIAL.search(text) or secret and secret in text or _LOG_DEVICE.search(text) or _DEVICE.search(text)
+                or any(word.casefold() in hidden or restricted(word) for word in re.findall(r"[A-Za-z][A-Za-z0-9_]*", text))
+                or any(not rules.visible(task or path) for task, path in _LOG_TASK.findall(text))
+                or "task" in entry and not rules.visible(entry["task"])):
             text = "[redacted]"
-        elif rules is not None:
-            if (_LOG_DEVICE.search(text) or _DEVICE.search(text)
-                    or any(word.casefold() in hidden or restricted(word, True)
-                           for word in re.findall(r"[A-Za-z][A-Za-z0-9_]*", text))
-                    or any(not rules.visible(task or path) for task, path in _LOG_TASK.findall(text))
-                    or "task" in entry and not rules.visible(entry["task"])):
-                text = "[redacted]"
-            else:
-                text = sanitize_log_multiline_text(text)
+        else:
+            text = sanitize_log_multiline_text(text)
         index, level = entry.get("id"), entry.get("level")
         result.append({"id": index if type(index) is int else 0, "text": text,
                        "level": level if level in ("debug", "info", "warning", "error", "critical") else "info"})

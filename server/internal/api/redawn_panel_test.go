@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/alas"
 )
@@ -56,6 +57,12 @@ func TestRedawnPanelRPC(t *testing.T) {
 	request("instances.delete", `{"instance":"alas","revision":"r"}`, false)
 	request("instances.create", `{"name":"other"}`, false)
 	request("settings.patch", `{"values":{"Theme":"light"}}`, false)
+	for _, method := range []string{"auth.login", "settings.remote", "settings.ocrRestart", "update.status", "update.check", "update.apply", "app.restart", "background.gallery.remove"} {
+		request(method, `{"instance":"alas"}`, false)
+	}
+	if local, ok := b.request([]byte(`{"v":1,"type":"request","id":"x","method":"background.access"}`)); !ok || !strings.Contains(string(local), `"token":""`) {
+		t.Fatal("ordinary media access must stay local", string(local))
+	}
 	request("startup.set", `{"instance":"alas","enabled":true}`, false)
 	if local, ok := b.request([]byte(`{"v":1,"type":"request","id":"x","method":"settings.get"}`)); !ok || !strings.Contains(string(local), `"groups":[]`) {
 		t.Fatal("ordinary settings must stay local", string(local))
@@ -201,96 +208,86 @@ func TestRedawnPanelFeatureGates(t *testing.T) {
 }
 
 func TestRedawnPanelAdminRPC(t *testing.T) {
-	// An empty catalog must not prevent the first create/import. Neither the
-	// bootstrap selector nor ordinary binding flags restrict an admin tab.
-	p := alas.NewPanel("", "", "", false, false, true)
-	b, request, response := redawnRPCFixture(t, p, nil, nil)
-	request("instances.list", `{}`, true)
-	if got := response(`[{"name":"one","currentTask":"Future"},{"name":"two","serial":"127.0.0.1:5555"},{"name":"../bad"}]`); !strings.Contains(got, "Future") || !strings.Contains(got, "5555") || strings.Contains(got, "bad") {
-		t.Fatal(got)
-	}
-	request("instances.create", `{"name":"one","emulator":{"serial":"auto","package_name":"game","server_name":"CN"}}`, true)
-	response(`{"instance":"one","values":{}}`)
-	request("instances.create", `{"name":"two","source":"one"}`, true)
-	response(`{"instance":"two","values":{}}`)
-	request("instances.importable", `{}`, true)
-	if got := response(`[{"name":"copy","modified":123,"path":"private"},{"name":"../bad","modified":12}]`); !strings.Contains(got, "copy") || strings.Contains(got, "private") || strings.Contains(got, "bad") {
-		t.Fatal(got)
-	}
-	request("instances.importConfig", `{"name":"copy","content":"{\"Alas\":{\"Emulator\":{\"Serial\":\"auto\"}}}"}`, true)
-	response(`{"name":"copy"}`)
-	request("config.export", `{"instance":"copy"}`, true)
-	if got := response(`{"Alas":{"Emulator":{"Serial":"auto"},"Error":{"OnePushConfig":"configured"}},"Daily":{"State":{"Counter":9007199254740993}}}`); !strings.Contains(got, "configured") || !strings.Contains(got, "auto") || !strings.Contains(got, "9007199254740993") {
-		t.Fatal(got)
-	}
-	for _, value := range []string{`{"Alas":{"Error":{"Token":"private"}}}`, `{"Alas":{"Error":{"OnePushConfig":"not-for-browser"}}}`, `{"instance":"two","values":{}}`} {
-		request("config.export", `{"instance":"copy"}`, true)
-		raw, ok := b.response([]byte(`{"v":1,"type":"response","id":"x","ok":true,"result":` + value + `}`))
-		if !ok || !strings.Contains(string(raw), "FORBIDDEN") || strings.Contains(string(raw), "private") || strings.Contains(string(raw), "not-for-browser") {
-			t.Fatal("unsafe backup", string(raw))
+	// Admin access is independent of the bootstrap selector and binding flags.
+	b, request, response := redawnRPCFixture(t, alas.NewPanel("", "", "", false, false, true), nil, nil)
+	for _, tc := range []struct{ method, params, result string }{
+		{"instances.list", `{}`, `[{"name":"one","currentTask":"Future"},{"name":"two","serial":"127.0.0.1:5555"}]`},
+		{"instances.create", `{"name":"two","source":"one"}`, `{"instance":"two","values":{}}`},
+		{"instances.importable", `{}`, `[{"name":"copy","modified":123}]`},
+		{"instances.importConfig", `{"name":"copy","content":"{}"}`, `{"name":"copy"}`},
+		{"config.export", `{"instance":"copy"}`, `{"Alas":{"Emulator":{"Serial":"auto"},"Error":{"OnePushConfig":"configured"}},"Daily":{"State":{"Counter":9007199254740993}}}`},
+		{"config.patch", `{"instance":"two","changes":[{"path":"FleetInfo.FleetRotation.State","value":{}}]}`, `{"instance":"two","values":{}}`},
+		{"schema.get", `{}`, `{"args":{"Future":{},"Alas":{"Emulator":{"Serial":"auto"},"Error":{"OnePushConfig":"configured"}}}}`},
+		{"scheduler.stop", `{"instance":"two"}`, `{"instance":"two"}`},
+		{"tasks.run", `{"instance":"one","task":"Hook"}`, `{"instance":"one"}`},
+		{"startup.set", `{"instance":"two","enabled":true,"remember":true}`, `{"enabled":true,"remember":true}`},
+		{"instances.delete", `{"instance":"copy","revision":"r"}`, `{"deleted":"copy"}`},
+		{"events.subscribe", `{"instance":"two","topics":["instances","overview","logs","statistics"]}`, `{"instance":"two","topics":["instances","overview","logs","statistics"]}`},
+		{"settings.get", `{}`, `{"groups":[{"key":"Remote","fields":[{"key":"SSHServer","value":"host:22"}]}],"ocr":{"state":"ready"},"remote":{"state":"connected"},"sshServers":["host:22"]}`},
+		{"settings.patch", `{"values":{"Theme":"light","SSHServer":"host:22"}}`, `{"updated":["Theme","SSHServer"]}`},
+		{"settings.remote", `{"values":{"EnableRemoteAccess":true}}`, `{"updated":["EnableRemoteAccess"],"remote":{"enabled":true}}`},
+		{"settings.ocrPatch", `{"values":{"UseOcrServer":true}}`, `{"updated":["UseOcrServer"]}`},
+		{"settings.ocrRestart", `{}`, `{"state":"starting"}`},
+		{"update.status", `{}`, `{"state":"ready"}`},
+		{"update.check", `{}`, `{"confirmationId":"confirm"}`},
+		{"update.apply", `{"confirmAlignment":true,"confirmationId":"confirm"}`, `{"state":"running"}`},
+		{"app.restart", `{}`, `{"state":"restarting"}`},
+		{"preferences.get", `{"initial":{"theme":"light"}}`, `{"revision":1,"values":{"theme":"light"}}`},
+		{"preferences.patch", `{"values":{"theme":"dark"}}`, `{"revision":2,"values":{"theme":"dark"}}`},
+		{"background.access", `{}`, `{"token":"upstream-media-grant"}`},
+		{"background.gallery.list", `{}`, `[{"id":"a"}]`},
+		{"background.gallery.remove", `{"id":"a"}`, `{"removed":true}`},
+	} {
+		request(tc.method, tc.params, true)
+		if got := response(tc.result); !strings.Contains(got, `"result":`+tc.result) {
+			t.Fatal(tc.method, got)
 		}
 	}
-	request("config.patch", `{"instance":"two","changes":[{"path":"FleetInfo.FleetRotation.State","value":{}},{"path":"Alas.Error.OnePushConfig","value":"configured"},{"path":"Alas.Emulator.Serial","value":"auto"}]}`, true)
-	response(`{"instance":"two","values":{}}`)
-	request("schema.get", `{}`, true)
-	if got := response(`{"args":{"Future":{},"Alas":{"Emulator":{"Serial":"auto"},"Error":{"OnePushConfig":"configured","AccessToken":"private"}}}}`); !strings.Contains(got, "Future") || !strings.Contains(got, "configured") || !strings.Contains(got, "auto") || strings.Contains(got, "private") {
-		t.Fatal(got)
-	}
-	request("scheduler.stop", `{"instance":"two"}`, true)
-	response(`{"instance":"two"}`)
-	request("tasks.run", `{"instance":"one","task":"Hook"}`, true)
-	response(`{"instance":"one"}`)
-	request("startup.set", `{"instance":"two","enabled":true,"remember":true}`, true)
-	response(`{"enabled":true,"remember":true}`)
-	request("instances.delete", `{"instance":"copy","revision":"r"}`, true)
-	response(`{"deleted":"copy"}`)
-	request("config.get", `{"instance":"one"}`, true)
-	if raw, ok := b.response([]byte(`{"v":1,"type":"response","id":"x","ok":true,"result":{"instance":"two","values":{"private":{}}}}`)); !ok || !strings.Contains(string(raw), "INTERNAL_ERROR") || strings.Contains(string(raw), "private") {
-		t.Fatal("wrong in-flight selector", string(raw))
-	}
-	request("events.subscribe", `{"instance":"two","topics":["instances","overview","logs","statistics"]}`, true)
-	response(`{"instance":"two","topics":["instances","overview","logs","statistics"]}`)
 	for _, payload := range []string{
 		`"topic":"instances","data":[{"name":"one"},{"name":"two"}]`,
 		`"topic":"overview","data":{"instance":"two","tasks":[{"name":"Hook"}]}`,
-		`"topic":"logs","data":{"instance":"two","entries":[{"text":"OnePushConfig: private"}]}`,
-		`"topic":"statistics","data":{"instance":"two","revision":"private"}`,
+		`"topic":"logs","data":{"instance":"two","entries":[{"text":"Emulator: localhost:5555"}]}`,
+		`"topic":"statistics","data":{"instance":"two","revision":"native"}`,
+		`"topic":"preferences","data":{"revision":3,"values":{}}`,
+		`"topic":"language","data":{"language":"zh-CN"}`,
+		`"topic":"subscription.error","data":{"topic":"instances","message":"native"}`,
 	} {
-		raw, ok := b.response([]byte(`{"v":1,"type":"event","seq":2,` + payload + `}`))
-		if !ok || !strings.Contains(string(raw), `"two"`) || strings.Contains(string(raw), "private") {
+		event := `{"v":1,"type":"event","seq":2,` + payload + `}`
+		if raw, ok := b.response([]byte(event)); !ok || string(raw) != event {
 			t.Fatal(payload, string(raw))
 		}
 	}
-	request("instances.create", `{"name":"two","source":"one","import_file":"copy"}`, false)
-	request("instances.create", `{"name":"two","source":"../bad"}`, false)
-	request("instances.importConfig", `{"name":"two","content":"{\"x\":{\"y\":{\"api_key\":\"private\"}}}"}`, false)
-	request("instances.delete", `{"instance":"two"}`, false)
-	request("config.patch", `{"instance":"two","changes":[{"path":"Alas.Error.AccessToken","value":"private"}]}`, false)
-	request("config.patch", `{"instance":"two","changes":[{"path":"FleetInfo.FleetRotation.State","value":[{"Token":"private"}]}]}`, false)
-	request("events.subscribe", `{"instance":"two","topics":["update"]}`, false)
-	for _, method := range []string{"auth.login", "update.apply", "update.check", "settings.remote", "settings.ocrRestart", "system.restart", "unknown.rpc"} {
-		request(method, `{"instance":"two"}`, false)
-	}
 }
 
-func TestRedawnPanelAdminSettings(t *testing.T) {
-	_, request, response := redawnRPCFixture(t, alas.NewPanel("one", "", "", true, true, true), nil, nil)
+func TestRedawnPanelAdminSession(t *testing.T) {
+	b, request, response := redawnRPCFixture(t, alas.NewPanel("one", "", "", true, true, true), nil, nil)
+	for _, method := range []string{"auth.login", "auth.logout", "unknown.rpc"} {
+		request(method, `{}`, false)
+	}
+	for _, key := range []string{"Password", "WebuiPassword"} {
+		request("settings.patch", `{"values":{"`+key+`":"new"}}`, false)
+	}
+	for _, frame := range []string{
+		`{"v":1,"type":"event","seq":2,"topic":"session","data":{"authRequired":true}}`,
+		`{"v":1,"type":"response","id":"x","ok":true,"result":{"authenticated":true}}`,
+	} {
+		if raw, ok := b.response([]byte(frame)); !ok || raw != nil {
+			t.Fatal(string(raw))
+		}
+	}
+	request("update.apply", `{}`, true)
+	raw, ok := b.response([]byte(`{"v":1,"type":"response","id":"x","ok":false,"error":{"code":"ALIGNMENT_REQUIRED","message":"echo not-for-\u0062rowser","details":{"confirmationId":"confirm"}}}`))
+	if !ok || !strings.Contains(string(raw), `"message":"[redacted]","details":{"confirmationId":"confirm"}`) {
+		t.Fatal(string(raw))
+	}
 	request("settings.get", `{}`, true)
-	got := response(`{"groups":[{"key":"Webui","fields":[{"key":"Language","value":"zh-CN"},{"key":"WebuiPassword","value":"private"}]},{"key":"Misc","fields":[{"key":"DiscordRichPresence","value":false}]},{"key":"Ocr","fields":[{"key":"OcrDevice","value":"cpu"},{"key":"Theme","value":"private"},{"key":"OcrUnknown","value":"private"}]},{"key":"Remote","fields":[{"key":"SSHServer","value":"private"}]}],"ocr":{"state":"ready","port":1000},"remote":{"state":"private"},"sshServers":["private"]}`)
-	if strings.Contains(got, "private") || strings.Contains(got, "Remote") || !strings.Contains(got, "Language") || !strings.Contains(got, "DiscordRichPresence") || !strings.Contains(got, "OcrDevice") || !strings.Contains(got, "ready") {
+	if got := response(`{"notice":"not-for-browser","remote":{"enabled":true}}`); strings.Contains(got, "not-for-browser") || !strings.Contains(got, `"enabled":true`) {
 		t.Fatal(got)
 	}
-	request("settings.patch", `{"values":{"Theme":"light","DpiScaling":100,"DiscordRichPresence":true}}`, true)
-	if got := response(`{"updated":["Theme","SSHServer","EnableRemoteAccess"]}`); !strings.Contains(got, `"updated":["Theme"]`) {
-		t.Fatal(got)
+	raw, ok = b.response([]byte(`{"v":1,"type":"event","seq":3,"topic":"logs","data":{"entries":[{"text":"login: not-for-browser"}]}}`))
+	if !ok || !strings.Contains(string(raw), `"text":"[redacted]"`) {
+		t.Fatal(string(raw))
 	}
-	request("settings.ocrPatch", `{"values":{"UseOcrServer":true,"OcrClientAddress":"localhost","OcrModelVersionTraditionalChinese":"v1"}}`, true)
-	response(`{"updated":["UseOcrServer"]}`)
-	request("settings.ocrPatch", `{"values":{"Theme":"light"}}`, false)
-	request("settings.patch", `{"values":{"Theme":"light","SSHServer":"private"}}`, false)
-	request("settings.patch", `{"values":{"WebuiPassword":"private"}}`, false)
-	request("settings.patch", `{"values":{"OcrUnknown":true}}`, false)
-	request("settings.patch", `{"values":{"Theme":{"Token":"private"}}}`, false)
 }
 
 func TestRedawnPanelGatewayAssets(t *testing.T) {
@@ -340,5 +337,55 @@ func TestRedawnPanelGatewayAssets(t *testing.T) {
 	s.gateway.revoke(u.Name)
 	if w = get("assets/main.js"); w.Code != 401 {
 		t.Fatal("orphan gateway asset", w.Code)
+	}
+}
+
+func TestRedawnGallery(t *testing.T) {
+	s, viewer, _ := nativeFixture(t)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer media-grant" || r.Header.Get("Cookie") != "" || r.Header.Get("X-CSRF-Token") != "" || r.URL.Query().Has("token") {
+			t.Error("unexpected ticket or forwarded session")
+		}
+		if r.Method == "POST" {
+			if r.URL.Query().Get("name") != "test photo.png" || r.Header.Get("Origin") != "http://"+r.Host || r.ContentLength != 3 {
+				t.Error("wrong gallery upload")
+			}
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{}`)
+			return
+		}
+		w.Header().Set("Content-Type", "video/mp4")
+		http.ServeContent(w, r, "video.mp4", time.Time{}, strings.NewReader("video"))
+	}))
+	defer upstream.Close()
+	if err := s.db.Save(map[string]string{"alas_mode": "redawn", "alas_redawn_url": upstream.URL, "alas_redawn_ready": "true"}); err != nil {
+		t.Fatal(err)
+	}
+	const root = "/alas/embed/proxy/api/v1/backgrounds"
+	const media = root + "/0123456789abcdef0123456789abcdef?token=media-grant"
+	if w := call(s, "GET", media, "", viewer, ""); w.Code != 403 {
+		t.Fatal("viewer gallery", w.Code)
+	}
+	login := call(s, "POST", "/api/auth/login", `{"username":"admin","password":"demo-login-password"}`, "", "")
+	if login.Code != 200 {
+		t.Fatal("login", login.Code)
+	}
+	cookie := login.Result().Cookies()[0]
+	u, _ := s.guard.Session(cookie.Value)
+	for _, method := range []string{"GET", "POST"} {
+		r := httptest.NewRequest(method, "http://localhost"+media, nil)
+		r.Header.Set("Range", "bytes=1-2")
+		if method == "POST" {
+			r = httptest.NewRequest(method, "http://localhost"+root+"?name=test+photo.png&mime=image%2Fpng", strings.NewReader("abc"))
+			r.Header.Set("Origin", "http://localhost")
+			r.Header.Set("Authorization", "Bearer media-grant")
+			r.Header.Set("X-CSRF-Token", u.CSRF)
+		}
+		r.AddCookie(cookie)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		if method == "GET" && (w.Code != 206 || w.Body.String() != "id") || method == "POST" && w.Code != 200 {
+			t.Fatal(method, w.Code, w.Body)
+		}
 	}
 }

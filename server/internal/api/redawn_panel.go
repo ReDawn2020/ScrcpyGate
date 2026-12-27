@@ -60,7 +60,8 @@ func (s *Server) redawnAssetLogin(r *http.Request, u *request) bool {
 		return false
 	}
 	name, proxy := strings.CutPrefix(r.URL.Path, "/alas/embed/proxy/")
-	if _, static := redawnPath(name, false); !proxy || !static {
+	media := galleryItem.MatchString(name)
+	if _, static := redawnPath(name, false); !proxy || (!static && !media) {
 		return false
 	}
 	q, err := url.ParseQuery(r.URL.RawQuery)
@@ -82,7 +83,7 @@ func (s *Server) redawnAssetLogin(r *http.Request, u *request) bool {
 			continue
 		}
 		v, ok := s.gateway.lookup(cookie.Value, false)
-		if ok && v.context == ctx && s.restoreGateway(u, v) {
+		if ok && v.context == ctx && (!media || v.role == "admin") && s.restoreGateway(u, v) {
 			if a, ok := s.panelAccess(u, v.device, v.name); ok && a.Name == v.name {
 				return true
 			}

@@ -13,7 +13,10 @@
   ],
   "admin": [
     "instances.create", "instances.importable", "instances.importConfig", "instances.delete",
-    "config.export", "startup.set", "settings.get", "settings.patch", "settings.ocrPatch"
+    "config.export", "startup.set", "settings.get", "settings.patch", "settings.ocrPatch",
+    "settings.remote", "settings.ocrRestart", "update.status", "update.check", "update.apply",
+    "app.restart", "preferences.get", "preferences.patch", "background.access",
+    "background.gallery.list", "background.gallery.remove"
   ],
   "hidden": ["Alas", "Benchmark", "GameManager", "Hook", "HookOp", "PowerLimit"],
   "defaultVisible": [

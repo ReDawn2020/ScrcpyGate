@@ -11,7 +11,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, HTTPException, Request, Response, WebSocket
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from .. import alas, alas_gateway, i18n, redawn_panel, security, storage
+from .. import alas, alas_gateway, i18n, redawn_media, redawn_panel, security, storage
 from .. import alas_embed_content as embed_content
 from .. import alas_embed_policy as embed_policy
 from .. import alas_embed_transport as embed_transport
@@ -195,15 +195,15 @@ def _require_alas_proxy_enabled(request: Request, user: dict, binding: dict | No
         raise HTTPException(status_code=502, detail=i18n.translate("server.status.alas_runtime_not_configured"))
 
 
-def _asset_gateway_context(request: Request):
-    """Module imports carry cookies but not the document's query string."""
+def _asset_gateway_context(request: Request, *, admin_only: bool = False):
+    """Module imports and media elements don't inherit the document query."""
     prefix = alas_gateway.ALAS_COOKIE + "_"
     for key, value in request.cookies.items():
         if key.startswith(prefix):
             context_id = key[len(prefix):]
             if alas_gateway.cookie_name(context_id) == key:
                 context = _gateway_context(context_id, value)
-                if context:
+                if context and (not admin_only or context[0].get("role") == "admin"):
                     return context
     return None
 
@@ -320,6 +320,9 @@ async def alas_embed_proxy(request: Request, path: str = ""):
         raise HTTPException(status_code=404, detail="Not Found")
     settings = await asyncio.to_thread(alas.public_settings)
     native = settings.get("mode") == "redawn"
+    media = path == redawn_media.ROOT or path.startswith(redawn_media.ROOT + "/")
+    if media and not native:
+        raise HTTPException(403)
     asset = native and request.method in {"GET", "HEAD"} and not request.headers.get("upgrade") and redawn_panel.is_asset(path)
     context_free = asset and not any(
         key.lower() in CONFIG_QUERY_KEYS or key.lower() in SCRCPYGATE_CONTEXT_QUERY_KEYS
@@ -328,6 +331,9 @@ async def alas_embed_proxy(request: Request, path: str = ""):
     gateway_context = await asyncio.to_thread(_gateway_request_context, request) if is_gateway else None
     if is_gateway and not gateway_context and context_free:
         gateway_context = await asyncio.to_thread(_asset_gateway_context, request)
+    if (is_gateway and media and request.method in {"GET", "HEAD"}
+            and redawn_media.is_item(path) and "sg_ctx" not in request.query_params):
+        gateway_context = await asyncio.to_thread(_asset_gateway_context, request, admin_only=True)
     if is_gateway and not gateway_context:
         raise HTTPException(status_code=401, detail=i18n.translate("server.security.login_required"))
     body = b""
@@ -346,6 +352,13 @@ async def alas_embed_proxy(request: Request, path: str = ""):
     else:
         user = security.require_active_user(request)
         gateway_record = None
+    if media:
+        # Backgrounds are installation-wide. `name` is a filename, not a config selector.
+        if user.get("role") != "admin":
+            return _denied_proxy_response(request, user, None, embed_policy.ProxyDecision(
+                False, 403, reason="missing binding"), path)
+        _require_alas_proxy_enabled(request, user, None, path, settings)
+        return await redawn_media.proxy_http(request, settings["base_url"], path, is_gateway=is_gateway)
     if context_free and user.get("role") == "admin" and not gateway_record:
         # No instance-specific data can be returned by this path. Don't
         # resolve an administrator's default instance for every Vite import.

@@ -130,9 +130,6 @@ func (t *redawnTab) filterFields(tasks M, schema bool) map[string]bool {
 }
 
 func (t *redawnTab) filterSchema(obj M) {
-	if t.Admin {
-		return
-	}
 	maps.DeleteFunc(obj, func(key string, _ any) bool {
 		return key != "menu" && key != "args" && key != "translations"
 	})
@@ -170,9 +167,6 @@ func (t *redawnTab) filterSchema(obj M) {
 }
 
 func (t *redawnTab) filterConfig(obj M) {
-	if t.Admin {
-		return
-	}
 	maps.DeleteFunc(obj, func(key string, _ any) bool {
 		return key != "instance" && key != "revision" && key != "values" && key != "options"
 	})
@@ -201,9 +195,6 @@ func (t *redawnTab) filterSearch(obj M) {
 			key, ok := row["key"].(string)
 			if !ok || t.privatePath(key) {
 				return true
-			}
-			if t.Admin {
-				return false
 			}
 			task, _ := row["task"].(string)
 			if !t.visibleTask(task) || kind == "tasks" && key != task {

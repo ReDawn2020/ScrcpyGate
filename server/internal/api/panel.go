@@ -246,6 +246,10 @@ func (s *Server) panelProxy(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, "/alas/embed/proxy"), "/")
 	v, configErr := s.runtimeSettings()
 	redawn := v.client.IsRedawn()
+	if redawn && !socket && (name == galleryRoot || galleryItem.MatchString(name)) {
+		s.redawnGallery(w, r, name, v, configErr)
+		return
+	}
 	allowed, static := false, false
 	if redawn {
 		allowed, static = redawnPath(name, socket)

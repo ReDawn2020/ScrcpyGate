@@ -9,8 +9,7 @@ import (
 	"strings"
 )
 
-// Rebuild envelopes so neither an unrequested response, a new upstream event
-// type, nor metadata from the server-side login can reach the browser.
+// Both roles require a matching request. Only ordinary tabs need projection.
 func (t *redawnTab) response(data []byte) ([]byte, bool) {
 	var msg struct {
 		Version int            `json:"v"`
@@ -28,8 +27,14 @@ func (t *redawnTab) response(data []byte) ([]byte, bool) {
 	}
 	switch msg.Type {
 	case "event":
-		if msg.Seq < 1 {
+		if msg.Seq < 1 || msg.Topic == "" || msg.Topic == "session" {
 			return nil, true
+		}
+		if t.Admin {
+			if msg.Topic == "instances" && t.invalidate != nil {
+				t.invalidate()
+			}
+			return t.adminFrame(data, false)
 		}
 		value, ok := t.event(msg.Topic, msg.Data, msg.Seq)
 		if !ok {
@@ -42,14 +47,17 @@ func (t *redawnTab) response(data []byte) ([]byte, bool) {
 			return nil, true
 		}
 		delete(t.pending, msg.ID)
+		method := call.method
+		if msg.OK && t.invalidate != nil && (slices.Contains(t.policy.Run, method) || slices.Contains(t.policy.Edit, method) ||
+			method == "instances.create" || method == "instances.delete" || method == "instances.importConfig" || method == "startup.set") {
+			t.invalidate()
+		}
+		if t.Admin {
+			return t.adminFrame(data, msg.OK && method == "background.access")
+		}
 		if !msg.OK {
 			code, _ := msg.Error["code"].(string)
 			return redawnJSON(redawnError(msg.ID, code))
-		}
-		method := call.method
-		if t.invalidate != nil && (slices.Contains(t.policy.Run, method) || slices.Contains(t.policy.Edit, method) ||
-			method == "instances.create" || method == "instances.delete" || method == "instances.importConfig" || method == "startup.set") {
-			t.invalidate()
 		}
 		var value any
 		var opts []json.Options
@@ -58,13 +66,6 @@ func (t *redawnTab) response(data []byte) ([]byte, bool) {
 		}
 		if json.Unmarshal(msg.Result, &value, opts...) != nil {
 			return redawnJSON(redawnError(msg.ID, "INTERNAL_ERROR"))
-		}
-		if method == "config.export" {
-			if !t.Admin || !t.safeDocument(value, true, 0) {
-				return redawnJSON(redawnError(msg.ID, "FORBIDDEN"))
-			}
-			// Retain exact JSON number precision and the complete native document.
-			return redawnJSON(redawnReply(msg.ID, msg.Result))
 		}
 		result, ok := t.result(call, value)
 		if !ok {
@@ -111,31 +112,26 @@ func (t *redawnTab) instances(value any) (any, bool) {
 			continue
 		}
 		result := M{"name": instance["name"]}
-		for _, key := range []string{"status", "region", "server", "serial"} {
-			if text, ok := instance[key].(string); ok && (key != "serial" || t.Admin) {
+		for _, key := range []string{"status", "region", "server"} {
+			if text, ok := instance[key].(string); ok {
 				result[key] = text
 			}
 		}
 		if current, exists := instance["currentTask"]; exists {
 			result["currentTask"] = nil
-			if task, ok := current.(string); ok && (t.Admin || t.visibleTask(task)) {
+			if task, ok := current.(string); ok && t.visibleTask(task) {
 				result["currentTask"] = task
 			}
 		}
 		results = append(results, result)
-		if !t.Admin {
-			break
-		}
+		break
 	}
 	return results, ok
 }
 
 func (t *redawnTab) result(call redawnCall, value any) (any, bool) {
-	switch call.method {
-	case "instances.list":
+	if call.method == "instances.list" {
 		return t.instances(value)
-	case "instances.importable":
-		return redawnImports(value)
 	}
 	obj := redawnFields(value)
 	if obj == nil {
@@ -148,30 +144,13 @@ func (t *redawnTab) result(call redawnCall, value any) (any, bool) {
 	if instance, present := obj["instance"]; present && instance != call.instance {
 		return nil, false
 	}
-	if !t.Admin {
-		for _, key := range []string{"currentTask", "task"} {
-			if task, ok := obj[key]; ok && !t.visibleTask(task) {
-				obj[key] = nil
-			}
+	for _, key := range []string{"currentTask", "task"} {
+		if task, ok := obj[key]; ok && !t.visibleTask(task) {
+			obj[key] = nil
 		}
 	}
 	switch call.method {
-	case "instances.importConfig":
-		return M{"name": call.instance}, obj["name"] == call.instance
-	case "instances.delete":
-		return M{"deleted": call.instance}, obj["deleted"] == call.instance
-	case "settings.get":
-		return redawnSettings(obj), true
-	case "settings.patch", "settings.ocrPatch":
-		updated := []any{}
-		fields, _ := obj["updated"].([]any)
-		for _, item := range fields {
-			if field, ok := item.(string); ok && redawnSettingAllowed(call.method, field) {
-				updated = append(updated, field)
-			}
-		}
-		return M{"updated": updated}, true
-	case "startup.get", "startup.set":
+	case "startup.get":
 		enabled, _ := obj["enabled"].(bool)
 		remember, _ := obj["remember"].(bool)
 		return M{"enabled": enabled, "remember": remember}, true
@@ -189,24 +168,20 @@ func (t *redawnTab) result(call redawnCall, value any) (any, bool) {
 	switch call.method {
 	case "logs.get":
 		return t.logs(obj), true
-	case "config.get", "config.patch", "fleetTraining.reset", "instances.create":
+	case "config.get", "config.patch", "fleetTraining.reset":
 		t.filterConfig(obj)
 	case "overview.get", "tasks.run", "statistics.scan", "scheduler.start", "scheduler.stop":
-		if !t.Admin {
-			t.filterTaskRows(obj, "tasks", "name")
-			if !t.visibleTask("StorageStatistics") {
-				if rows, ok := obj["resources"].([]any); ok {
-					obj["resources"] = slices.DeleteFunc(rows, func(row any) bool {
-						category := redawnFields(row)["category"]
-						return category != nil && category != ""
-					})
-				}
+		t.filterTaskRows(obj, "tasks", "name")
+		if !t.visibleTask("StorageStatistics") {
+			if rows, ok := obj["resources"].([]any); ok {
+				obj["resources"] = slices.DeleteFunc(rows, func(row any) bool {
+					category := redawnFields(row)["category"]
+					return category != nil && category != ""
+				})
 			}
 		}
 	case "statistics.report", "statistics.resourceFlows":
-		if !t.Admin {
-			t.filterStatistics(obj)
-		}
+		t.filterStatistics(obj)
 	}
 	return value, true
 }
@@ -238,7 +213,7 @@ func (t *redawnTab) project(value any, depth int) any {
 		if t.mask {
 			v = strings.ReplaceAll(v, t.secret, "[redacted]")
 		}
-		if !t.Admin && strings.ContainsAny(v, ".:-") {
+		if strings.ContainsAny(v, ".:-") {
 			v = redawnDevice.ReplaceAllString(v, "[device]")
 		}
 		return v
@@ -269,19 +244,14 @@ var (
 
 func (t *redawnTab) logText(text string) string {
 	const limit, suffix = 16384, "...[truncated]"
-	if !t.Admin {
-		// Bound the work (including the word list) on a single oversized entry.
-		if len(text) > limit*2 {
-			return "[redacted]"
-		}
-		text = redawnLogANSI.ReplaceAllString(text, "")
-		text = redawnLogControls.ReplaceAllString(text, " ")
-	}
-	if redawnLogCredential.MatchString(text) || t.secret != "" && strings.Contains(text, t.secret) {
+	// Bound the work (including the word list) on a single oversized entry.
+	if len(text) > limit*2 {
 		return "[redacted]"
 	}
-	if t.Admin {
-		return text
+	text = redawnLogANSI.ReplaceAllString(text, "")
+	text = redawnLogControls.ReplaceAllString(text, " ")
+	if redawnLogCredential.MatchString(text) || t.secret != "" && strings.Contains(text, t.secret) {
+		return "[redacted]"
 	}
 	if redawnLogDevice.MatchString(text) || redawnDevice.MatchString(text) || redawnLogAssignment.MatchString(text) {
 		return "[redacted]"
@@ -314,7 +284,7 @@ func (t *redawnTab) logs(obj M) M {
 		if !ok {
 			continue
 		}
-		if task, present := entry["task"]; present && !t.Admin && !t.visibleTask(task) {
+		if task, present := entry["task"]; present && !t.visibleTask(task) {
 			text = "[redacted]"
 		}
 		id, _ := entry["id"].(float64)
