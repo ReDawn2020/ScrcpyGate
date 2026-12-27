@@ -59,6 +59,7 @@ Each page saves its own overrides. Choose **Inherit** and save to remove an over
 | --- | --- |
 | Quality & transfer → Runtime settings | WebRTC master switch, encoder, transport, ADB discovery and per-device WebRTC |
 | Security → Login sessions | Session limits, persistence and active sessions |
+| Security → Network access | [Client IPs, HTTP and effective allowlists](#network-access) |
 | Site settings | Login page name, notice, version visibility and deployment diagnostics |
 | Log audit → Storage and maintenance | Logging levels, file rotation and watch history retention |
 
@@ -106,6 +107,23 @@ select **Inherit** for this new key in each global/device scope that saved it an
 Remove the key from runtime YAML as well. Saving an explicit `shared` is not enough on older releases
 which do not recognize the key. Existing V8 settings need no migration.
 
+## Network access
+
+Open **Security → Network access** (`/security#network`) as an administrator. Until the first save, the existing deployment rules apply; the form shows suggestions. [Back up the data](guide.md#backups-and-recovery) first. Settings import and reset do not change this policy.
+
+1. Check the client IP and protocol Gate sees. If they are wrong, fix the [proxy](#minimal-reverse-proxy-setup) before saving. Switch to HTTPS before requiring it.
+2. Set the maximum source scope: `local` means loopback only; `lan` includes loopback, RFC 1918 IPv4 and IPv6 unique local addresses (ULA); `public` includes all sources.
+3. Choose where to allow plain HTTP: `none` (HTTPS only), `local`, `lan` or `public`, no wider than the source scope. For example, `public` with HTTP `local` requires HTTPS outside loopback. Secure cookies (`SESSION_COOKIE_SECURE=true` or an HTTPS `PUBLIC_BASE_URL`) force HTTP to `none`. This page cannot disable that protection.
+4. Optionally enter up to 256 IPs or CIDR blocks, separated by commas or newlines. Leave blank for no extra restriction. Otherwise **include your own source**: clients must match both the list and the scopes. IP bans and geographic restrictions still apply.
+
+For a phone on a trusted LAN without HTTPS, set both scopes to `lan`. If remote users must also connect, set the source scope to `public` and keep HTTP at `lan` to require HTTPS outside the LAN. Gate rejects a save that would block your current connection.
+
+**Use HTTPS for external access.** HTTP can expose passwords and session cookies. Allowing HTTP beyond loopback requires confirmation on every save. Once configured, the login page can compute the required proof over permitted HTTP even without Web Crypto. This does not bypass the login challenge or grant permissions.
+
+Save to apply immediately. Gate closes WebSockets that no longer qualify; `/healthz` is exempt. Saving does not change deployment settings, publish ports or modify firewalls. If locked out, reconnect from an allowed address over an allowed protocol or use the pre-change backup.
+
+The read-only lists show **effective rules**, not additional ways to allow HTTP. `Host` checks the requested server name; `Origin` checks the browser origin. Trusted proxy IPs identify who may supply forwarding headers. Geo exceptions apply only to geographic checks. ALAS hostnames and networks govern **outbound** connections (a matching hostname or all resolved IPs in allowed networks). OnePush notification hosts allow private destinations; public targets still require HTTPS.
+
 ## Minimal reverse-proxy setup
 
 Set the public URL and source boundary when using a reverse proxy.
@@ -119,7 +137,7 @@ TRUSTED_PROXY_IPS=127.0.0.1,::1
 SESSION_COOKIE_SECURE=true
 ```
 
-Only enable `TRUST_PROXY` for trusted proxy addresses. Do not enable `ALLOW_NULL_ORIGIN` or `ALLOW_MISSING_WEBSOCKET_ORIGIN` to work around a source validation problem.
+Do not trust a proxy just because it has a private IP. Explicitly enable `TRUST_PROXY` and restrict `TRUSTED_PROXY_IPS` to actual proxy addresses as seen by Gate. The example assumes a loopback peer. With a saved network policy, a trusted proxy must **overwrite** client-supplied headers and send both `X-Forwarded-For` (real client IP) and `X-Forwarded-Proto` (`http` or `https` as seen by the client), including on WebSocket upgrades. Do not enable `ALLOW_NULL_ORIGIN` or `ALLOW_MISSING_WEBSOCKET_ORIGIN` to work around a source validation problem.
 
 ## ALAS and OnePush keys
 

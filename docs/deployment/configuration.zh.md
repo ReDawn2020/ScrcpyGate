@@ -55,6 +55,7 @@ Compose 通过可选的 `env_file` 加载该文件，文件不存在时继续使
 | --- | --- |
 | 画质与传输 → 运行设置 | 全局 WebRTC 开关、视频编码、传输与连接、ADB 与设备探测。选择单台设备可配置编码和 WebRTC |
 | 安全机制 → 登录与会话 | 登录有效期、保持登录、会话上限和当前会话 |
+| 安全机制 → 网络访问 | [来源 IP、HTTP 范围与生效中的白名单](#网络访问) |
 | 站点设置 | 站点名称、登录公告、版本号显示和只读部署诊断 |
 | 日志审计 → 存储与维护 | 日志级别、文件轮转和观看记录保留天数 |
 
@@ -212,6 +213,23 @@ Gate 用同一把本地密钥分别加密 ReDawnUI 密码（`v1:`）和 OnePush 
 - 只读检查：`docker compose exec scrcpygate /app/bin/scrcpygate alas-token-status --check`。命令只报告脱敏状态，不检查 WebUI 是否在线。
 - 轮换前先备份。让服务和命令行使用同一数据目录、新的当前密钥和临时的 `ALAS_TOKEN_ENCRYPTION_KEY_PREVIOUS`（旧密钥）。重建容器使配置生效，再执行 `docker compose exec scrcpygate /app/bin/scrcpygate migrate-alas-token`。确认 `ok=true`、`needs_rotation=false`，复核连接和推送，再撤掉旧密钥并重建容器复查。对应的脚本命令是 `./deploy.sh --migrate-alas-token` 和 `./deploy.sh --token-status`。
 
+## 网络访问
+
+管理员打开 **安全机制 → 网络访问**（`/security#network`）。首次保存前沿用原部署规则，表单只显示建议值。请先[备份数据](guide.zh.md#备份与恢复)，设置导入和重置都不会改动网络访问策略。
+
+1. 核对网关识别的来源 IP 和协议。如与实际不符，先检查[反向代理](#反向代理最小配置)。要限制为仅 HTTPS，请先通过 HTTPS 访问后台。
+2. 选「访问范围」：`local` 仅允许回环地址；`lan` 包括回环地址、RFC 1918 私有 IPv4 和 IPv6 唯一本地地址（ULA）；`public` 包含所有来源。
+3. 选「允许 HTTP 的范围」：`none`（仅 HTTPS）、`local`、`lan` 或 `public`，不能超过访问范围。例如访问范围选 `public`、HTTP 选 `local`，则回环以外的来源必须使用 HTTPS。启用安全 Cookie（`SESSION_COOKIE_SECURE=true` 或 `PUBLIC_BASE_URL` 使用 HTTPS）时，HTTP 强制为 `none`，不能在此页关闭这项保护。
+4. 「来源 IP 白名单」可留空，表示不额外限制。最多填 256 个 IP 或 CIDR 网段，用逗号或换行分隔。填写时**务必包含自己的来源**：所有访问者须同时满足白名单和范围限制。IP 封禁和地域限制仍生效。
+
+例如，手机在可信局域网内使用 HTTP 访问时，两项范围都选 `lan`。如果还需要外网访问，可把访问范围改为 `public`，HTTP 仍选 `lan`，这样外网必须走 HTTPS。网关会拒绝保存把当前连接挡在外面的规则。
+
+**对外访问建议使用 HTTPS。** 明文 HTTP 可能泄露密码和会话 Cookie。允许回环以外的来源使用 HTTP 时，每次保存都需确认风险。配置后，在允许的 HTTP 页面上，即使浏览器不提供 Web Crypto，也能计算登录验证所需的证明；这不会跳过登录验证或授予额外权限。
+
+保存后立即生效，不再符合规则的 WebSocket 连接会断开。`/healthz` 不受这项策略限制。保存不会修改部署配置、发布端口或调整防火墙。若无法进入后台，请从仍被允许的地址和协议重新连接，必要时使用变更前的备份恢复。
+
+只读区展示**实际生效的规则**，不额外放行 HTTP。`Host` 校验请求的目标主机名，`Origin` 校验浏览器来源；只有可信代理 IP 可提供转发信息。地域例外只豁免地域检查。ALAS 主机名和网段限制网关的**出站连接**（主机名匹配，或解析出的所有 IP 均在允许网段内）。OnePush 通知目标白名单用于放行私网目标，公网目标仍须使用 HTTPS。
+
 ## 反向代理最小配置
 
 反向代理部署至少设置公网地址和来源边界。例如：
@@ -225,7 +243,7 @@ TRUSTED_PROXY_IPS=127.0.0.1,::1
 SESSION_COOKIE_SECURE=true
 ```
 
-`TRUST_PROXY` 只应对可信代理地址开启。不要为了绕过来源校验而打开 `ALLOW_NULL_ORIGIN` 或 `ALLOW_MISSING_WEBSOCKET_ORIGIN`。
+不要仅凭私网地址信任代理。请显式开启 `TRUST_PROXY`，`TRUSTED_PROXY_IPS` 只填网关实际看到的可信代理地址。上例假定网关看到的是回环地址。保存网络访问策略后，可信代理必须**覆盖**客户端传入的转发头，同时发送 `X-Forwarded-For`（真实客户端 IP）和 `X-Forwarded-Proto`（客户端使用的 `http` 或 `https`），WebSocket 升级请求也不例外。不要为了绕过来源校验而打开 `ALLOW_NULL_ORIGIN` 或 `ALLOW_MISSING_WEBSOCKET_ORIGIN`。
 
 ## 高级变量
 
@@ -259,7 +277,7 @@ Compose 的插值和容器环境是两个阶段。`${VAR:-default}` 在 Compose 
 
 在 **安全机制 → 登录保护** 中调整。关闭人机验证后，失败计数与来源锁定仍可单独使用。启用时，`LOGIN_CAPTCHA_AFTER_FAILURES` 必须小于 `LOGIN_RATE_LIMIT_MAX`。升级前请检查旧配置。锁定时长由 `LOGIN_LOCKOUT_SECONDS` 或后台保存的值决定，登录页以分、秒显示倒计时，结束后再次查询服务端。
 
-内置验证依赖 Web Crypto。公网请使用 HTTPS，本地调试可用 localhost。登录页的“验证已就绪”表示浏览器已准备好提交结果。服务端会在登录时校验，客户端倒计时预留 1 秒用于提交。修改用户名或过期后需重新验证。后台试算使用当前浏览器估计耗时，建议使用低性能手机复核。计算限时 30 秒，有效期过短可能提前结束验证。
+未配置[网络访问](#网络访问)时，内置验证仍需 Web Crypto。公网请使用 HTTPS，本地调试可用 localhost。登录页的“验证已就绪”表示浏览器已准备好提交结果。服务端会在登录时校验，客户端倒计时预留 1 秒用于提交。修改用户名或过期后需重新验证。后台试算使用当前浏览器估计耗时，建议使用低性能手机复核。计算限时 30 秒，有效期过短可能提前结束验证。
 
 ## 登录会话与升级
 
