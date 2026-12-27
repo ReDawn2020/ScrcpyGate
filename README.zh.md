@@ -6,8 +6,6 @@
 
 **在浏览器里共享 Android 设备。多人同时观看，一人操作。**
 
-[![Builds](https://github.com/Ange-Katrina/ScrcpyGate/actions/workflows/Builds.yml/badge.svg?branch=dev)](https://github.com/Ange-Katrina/ScrcpyGate/actions/workflows/Builds.yml?query=branch%3Adev)
-[![Container](https://img.shields.io/badge/GHCR-amd64%20%7C%20arm64-2496ED.svg)](https://github.com/Ange-Katrina/ScrcpyGate/pkgs/container/scrcpygate)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 [English](README.md) · 简体中文
@@ -22,7 +20,7 @@ ScrcpyGate 是基于 [scrcpy](https://github.com/Genymobile/scrcpy) 的自托管
 
 *本页截图来自实际运行的 ScrcpyGate。设备和视频流均为模拟数据，画面中的性能数值仅供演示。*
 
-[Go 隔离预览及回退说明](server/PREVIEW.md) · 默认部署入口保持不变。
+`ReDawnGate` 的网关服务只使用 Go，独立的 OnePush 通知进程仍使用 Python。[旧站点升级与回退](docs/deployment/guide.zh.md#升级已有网关) · [Windows 隔离运行](server/PREVIEW.md)
 
 ## 快速开始
 
@@ -40,7 +38,7 @@ docker compose version
 3. **开始投屏**。回到工作台，选择设备并开始观看。需要发送触控或键盘操作时，点击「获取控制」。
 
 > [!NOTE]
-> 网页建号请按上方命令从 `ReDawnGate` 源码构建。`./deploy.sh --install` 默认拉取已发布的 `dev` 镜像；[旧版镜像](docs/deployment/guide.zh.md#docker-compose)使用 `admin` 和初始密码登录。对外开放前请配置 [HTTPS 和 WebSocket 代理](docs/deployment/guide.zh.md#安全与反向代理)，并将 ADB 限制在可信网络内。
+> 请按上方命令从本分支源码构建，不要用上游镜像代替。原生 ARM64 环境仍待验证。对外开放前请配置 [HTTPS 和 WebSocket 代理](docs/deployment/guide.zh.md#安全与反向代理)，并将 ADB 限制在可信网络内。
 
 ## 界面预览
 
@@ -57,7 +55,7 @@ docker compose version
 
 ## 连接 ALAS
 
-`ReDawnGate` 的 Python 服务和 Go 预览版都只接入 **ALAS++ 原生 WebUI（ReDawnUI）**。不使用 ALAS 时可跳过。升级旧站点前，请先看[备份、迁移与回退](docs/deployment/redawngate.zh.md#升级与回退)。
+`ReDawnGate` 只接入 **ALAS++ 原生 WebUI（ReDawnUI）**。不使用 ALAS 时可跳过。升级旧站点前，请先看[备份、迁移与回退](docs/deployment/redawngate.zh.md#升级与回退)。
 
 先用原启动器或容器启动 ALAS++。在「ALAS 管理」填写 Gate 可访问的 WebUI 地址（同机示例 `http://127.0.0.1:22267`）和 WebUI 密码，点击「验证并连接」。只有回环连接可使用未设密码的 WebUI。
 
@@ -99,4 +97,4 @@ flowchart LR
 
 遇到问题可在 [Issues](https://github.com/Ange-Katrina/ScrcpyGate/issues) 搜索或提交复现步骤。请先隐去设备地址、账号和密钥。安全漏洞请按[安全政策](SECURITY.md)私下报告。
 
-感谢 [scrcpy](https://github.com/Genymobile/scrcpy)、[FastAPI](https://github.com/fastapi/fastapi) 和 [Lucide](https://lucide.dev/) 等开源项目。ScrcpyGate 采用 [Apache 2.0 许可证](LICENSE)，随附组件详见[第三方声明](THIRD_PARTY.md)。
+感谢 Go、[scrcpy](https://github.com/Genymobile/scrcpy) 和 [Lucide](https://lucide.dev/) 等开源项目。ScrcpyGate 采用 [Apache 2.0 许可证](LICENSE)，随附组件详见[第三方声明](THIRD_PARTY.md)。

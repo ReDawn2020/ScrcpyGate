@@ -2,9 +2,7 @@
 
 [English](docker-run.md) · 简体中文 · [返回 README](../../README.zh.md)
 
-受维护的部署路径是 [Docker Compose](guide.zh.md#docker-compose)。这一页给没有（或不想用）
-Compose 的机器：用纯 `docker run` 复现那两份 compose 文件。这里跑的是**同一个镜像**、
-**同一个 `app.main:app`**，区别只在网络方式与生命周期工具。
+建议优先使用 [Docker Compose](guide.zh.md#docker-compose)。以下 `docker run` 示例使用同一个 Go 镜像，入口是 `/app/bin/scrcpygate`，默认命令是 `serve`。启动服务时不需要覆盖这两项。Python 供独立的 OnePush 通知进程使用，不再运行网关。
 
 > [!NOTE]
 > 走这条路意味着升级、开机自启与回滚都要你自己负责。Compose 只是一份小文件，却免费给你
@@ -12,37 +10,26 @@ Compose 的机器：用纯 `docker run` 复现那两份 compose 文件。这里�
 
 ## 1. 选择镜像
 
-本项目镜像包已公开，支持 amd64 和 arm64。无需登录即可拉取最新已验证的 `main` 构建：
-
-```sh
-IMAGE=ghcr.io/ange-katrina/scrcpygate:edge
-docker pull "$IMAGE"
-```
-
-需要固定部署版本时，把 `IMAGE` 设置为成功的
-[Builds 运行](https://github.com/Ange-Katrina/ScrcpyGate/actions/workflows/Builds.yml)
-摘要中的 `ghcr.io/ange-katrina/scrcpygate@sha256:<digest>`，再拉取该引用。
-`latest` 只在正式版本发布时创建，目前可能尚不存在。私有 fork 的镜像包则需要
-使用有拉取权限的账号登录镜像仓库。
-
-如需在网页创建管理员，请改用 `ReDawnGate` 分支源码构建，不要拉取已发布的镜像：
+请从 `ReDawnGate` 分支源码构建，不要用上游镜像代替。原生 ARM64 环境仍待验证。已有站点请先看[升级已有网关](guide.zh.md#升级已有网关)和[生命周期与升级](#5-生命周期与升级)。
 
 ```sh
 git clone --branch ReDawnGate --single-branch https://github.com/ReDawn2020/ScrcpyGate.git
 cd ScrcpyGate
 IMAGE=scrcpygate:local
-docker build -t "$IMAGE" .                       # 网络慢时加 --build-arg PIP_INDEX_URL=<镜像源>
+docker build -t "$IMAGE" .
+docker run --rm "$IMAGE" version
 ```
 
 请在同一个 Shell 中执行后续命令，以保留 `IMAGE` 的选择。
 
 ## 2. 准备数据目录
 
-容器以 `uid 100(app):gid 101(app)` 运行。你挂载的宿主目录必须可被这个用户写入，否则应用启动即
-`PermissionError: /app/data/.init-db.lock`，容器会反复重启：
+**全新安装**时，按镜像实际的运行用户和组创建可写的数据目录：
 
 ```sh
-mkdir -p ./data && sudo chown -R 100:101 ./data
+app_uid=$(docker run --rm --entrypoint id "$IMAGE" -u)
+app_gid=$(docker run --rm --entrypoint id "$IMAGE" -g)
+sudo install -d -m 700 -o "$app_uid" -g "$app_gid" ./data
 ```
 
 按下方**任一**网络模式启动后，打开[登录页](http://127.0.0.1:5000/login)。`ReDawnGate` 空库首次使用时，自设管理员用户名，输入并确认密码（默认至少 12 个字符），提交后自动登录。已有或迁移的账号照常登录。
@@ -53,7 +40,7 @@ mkdir -p ./data && sudo chown -R 100:101 ./data
 
 ## 3. bridge 网络 + 端口映射
 
-对应 [`compose.yaml`](../../compose.yaml)：
+此桥接示例只发布 HTTP 端口。使用 WebRTC 时还需核对 [`compose.yaml`](../../compose.yaml) 中的 UDP 映射和 [WebRTC 部署说明](../../rtc/README.md)。
 
 ```sh
 docker run -d --name scrcpygate --restart unless-stopped \
@@ -107,26 +94,26 @@ docker exec scrcpygate sh -c 'if [ -d /tmp/.android ]; then test ! -e /app/data/
 
 目标目录已存在时命令会拒绝覆盖，请先确认它是否已有所需身份。旧容器已删除时，需要从备份恢复密钥，
 或在设备上重新授权。复用宿主 ADB server 时不需要此迁移。
-新容器入口会配置 ALAS 加密密钥；已有加密数据应恢复原密钥，不能靠生成替代密钥解密。
-将公开 URL 改为 HTTPS 后，会自动启用 Secure Cookie；不要继续显式设置 `SESSION_COOKIE_SECURE=false`。
+全新安装时 Go 服务会在启动时配置本地加密密钥；已有加密数据应恢复原 [ALAS 和 OnePush 密钥](configuration.zh.md#alas-与-onepush-密钥)。`PUBLIC_BASE_URL` 使用 HTTPS 时自动启用 Secure Cookie。
+
+替换旧容器前，请先按[迁移清单](guide.zh.md#升级已有网关)停写并保留原镜像、数据快照、ADB 密钥和环境配置。如需导入旧版 `users.json` 或将更早的非空库升级到 v3，请先用旧部署完成。
 
 ```sh
-docker logs -f scrcpygate            # 跟踪日志（stdout 为 JSON）
+docker logs -f scrcpygate            # 跟踪日志
 docker restart scrcpygate            # 重启
 docker stop scrcpygate && docker rm scrcpygate   # 移除容器（数据仍在 ./data）
 ```
 
-升级的方式是「删旧容器、用新的 checkout 构建或按 digest 拉取后重建」—— `docker run` 没有
-`up -d --build` 的等价物，所以移除旧容器后重复上面那条 `docker run` 即可。状态都在 `./data` 里，
-只要挂载点不变就是安全的。
+用新源码构建镜像后，按原 `docker run` 命令启动，沿用原数据挂载、密钥和网络配置。如需回退，先停新网关，恢复**旧镜像和配套的原始快照**。不要让旧镜像直接打开升级后的在线数据库。
 
 ## 6. 不用 Compose 的管理
 
 容器内的 CLI 与 Compose 说明里的是同一套，只是命令前缀不同：
 
 ```sh
-docker exec scrcpygate python -m app.cli generate-alas-key
-docker exec scrcpygate python -m app.cli alas-token-status
+docker exec scrcpygate /app/bin/scrcpygate version
+docker exec scrcpygate /app/bin/scrcpygate healthcheck
+docker exec scrcpygate /app/bin/scrcpygate alas-token-status --check
 ```
 
 重置 `admin` 或唯一管理员时，按[重置管理员密码](configuration.zh.md#重置管理员密码)在 Bash 中读取新密码，将示例中的 `docker compose exec -T scrcpygate` 换为 `docker exec -i scrcpygate`，保留 `reset-admin --stdin`。不要用 `-t` 分配终端。
@@ -134,10 +121,8 @@ docker exec scrcpygate python -m app.cli alas-token-status
 仅在需要旧版随机临时密码时，逐次显式授权输出：
 
 ```sh
-docker exec -e SCRCPYGATE_SHOW_GENERATED_PASSWORD=true scrcpygate python -m app.cli reset-admin
+docker exec -e SCRCPYGATE_SHOW_GENERATED_PASSWORD=true scrcpygate /app/bin/scrcpygate reset-admin
 ```
-
-**仅限旧版发布镜像**：未预设密码时，使用 `admin` 和 `./data/initial_admin_password.txt`（权限 `0600`）里的初始密码登录并改密。该文件会在改密、重置或满 24 小时后的清理中删除。
 
 健康检查：`GET /healthz`。
 
@@ -147,8 +132,8 @@ docker exec -e SCRCPYGATE_SHOW_GENERATED_PASSWORD=true scrcpygate python -m app.
 | --- | --- |
 | `docker run -p …`（第 3 节） | 用 `compose.yaml` 的 `docker compose up -d` |
 | `docker run --net=host …`（第 4 节） | `docker compose -f compose.host.yaml up -d` |
-| 手工重建重跑（第 5 节） | `docker compose up -d --build`、`docker compose pull` |
-| `docker exec …`（第 6 节） | `docker compose exec scrcpygate …` |
+| 手工重建重跑（第 5 节，桥接模式） | `docker compose -f compose.build.yaml up -d --build --wait` |
+| `docker exec …`（第 6 节） | `docker compose exec scrcpygate /app/bin/scrcpygate <command>` |
 
 环境变量、卷与安全姿态（`cap_drop`、`no-new-privileges`、日志上限）都定义在 compose 文件里 ——
 如果上面这些 flag 不够用，直接读那两份文件并翻译对应条目。

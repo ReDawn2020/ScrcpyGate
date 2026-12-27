@@ -1,6 +1,6 @@
 # ReDawnGate：连接 ALAS++ 原生 WebUI
 
-`ReDawnGate` 分支的 Python 服务和 Go 预览服务只接入 **ALAS++ 原生 WebUI（ReDawnUI）**。先用原启动器或容器启动 ALAS++，再在 Gate 中连接，无需修改 Python 环境或挂载 ALAS 配置目录。已有站点请先看[升级与回退](#升级与回退)。
+`ReDawnGate` 的 Go 网关只接入 **ALAS++ 原生 WebUI（ReDawnUI）**。先用原启动器或容器启动 ALAS++，再在 Gate 中连接，无需修改 ALAS 的 Python 环境或挂载其配置目录。已有站点请先看[升级与回退](#升级与回退)。
 
 ## 首次接入
 
@@ -28,19 +28,10 @@ Gate 只连接填写的地址，不再尝试其他协议或端口。未写端口
 
 ## 从本分支运行 Gate
 
-仓库默认的远端 `:dev` 镜像不一定包含本分支。下列方式选一种即可。不要让两个 Gate 进程共用正在写入的数据目录、控制同一设备或同时消费推送队列。
+网关服务只使用 Go，独立的 OnePush 通知进程仍使用 Python。不要让两个 Gate 进程共用数据目录、控制同一设备或同时消费推送队列。
 
-- **Windows Go 预览**：在本分支仓库根目录执行 `powershell -NoProfile -File tools/build-preview.ps1`，将生成的 ZIP 解压到独立可写目录，运行 `start-preview.bat`。打开 `http://127.0.0.1:15000/login`。首次登录、ADB 与 OnePush 依赖见 [Go 预览说明](../../server/PREVIEW.md)。不要只复制可执行文件，需保留配套的 `static/` 等目录。
-- **Python 本地开发**：按[本地开发](guide.zh.md#本地开发)安装 Gate 依赖并使用独立的 `WEB_SCRCPY_DATA_DIR`。新目录若未配置密钥，在相同环境和数据目录下先运行 `python -m app.cli generate-alas-key`。已有加密数据须恢复原密钥，不能用新密钥替代。
-- **Linux Docker 默认 Python 服务**：在本分支源码根目录构建本地镜像。以下示例用于没有同名容器、端口未占用的新部署；已有站点先按下节备份并沿用原数据目录、权限和网络配置。
-
-```sh
-docker build -t scrcpygate:redawngate .
-sudo install -d -m 700 -o 100 -g 101 ./data
-SCRCPYGATE_IMAGE=scrcpygate:redawngate docker compose -f compose.yaml up -d --no-build --pull never --wait
-```
-
-默认 Gate 登录地址是 `http://127.0.0.1:5000/login`。首次登录方式见 [Docker Compose](guide.zh.md#docker-compose)。后续重建也要指定本地镜像名，或在站点的 `.env` 中固定 `SCRCPYGATE_IMAGE=scrcpygate:redawngate`。使用桥接网络时，确认两个服务在同一网络或 WebUI 另有可达地址。
+- **Linux Docker**：按[快速开始](guide.zh.md#快速开始)在本分支仓库根目录执行 `./deploy.sh --build-from-source`，默认登录地址是 `http://127.0.0.1:5000/login`。不要用上游镜像代替。原生 ARM64 环境仍待验证。使用桥接网络时，确认两个服务在同一网络或 WebUI 另有可达地址。
+- **Windows 隔离运行**：按[本地开发](guide.zh.md#本地开发)构建并解压完整 ZIP 到独立可写目录，运行 `start-preview.bat`。打开 `http://127.0.0.1:15000/login`。ADB 和 OnePush 依赖见[隔离运行说明](../../server/PREVIEW.md)。演练不要使用在线数据目录，也不要连接生产设备、ALAS 或推送队列。
 
 ## 管理员与任务可见性
 
@@ -60,18 +51,18 @@ SCRCPYGATE_IMAGE=scrcpygate:redawngate docker compose -f compose.yaml up -d --no
 ## 升级与回退
 
 1. **先停旧托管。** 如果旧版 Gate 的工具曾托管 ALAS，请在替换旧程序和部署脚本前，用原工具停止托管实例并取消自启。新版不会接管或停止该进程。不要让两个启动入口同时操作同一实例。
-2. **停写并备份。** 保存原版本、[Gate 数据和配置](guide.zh.md#备份与恢复)、`.env`、`.alas-token-encryption-key` 或匹配的外部密钥。另存 ALAS 的实例配置；Gate 的归档不含远端 ALAS 数据。限制备份访问权限。
-3. **更新 Gate。** 本地固定标签不会随 Git 推送自动更新。用本分支新提交构建目标架构的镜像，同时更新程序和静态资源；只重建原 Compose 项目的 Gate 服务，保留原卷、密钥、网络和端口。
+2. **停写并备份。** 保存原版本、[Gate 数据和配置](guide.zh.md#备份与恢复)、ADB 身份、`.env`、`.alas-token-encryption-key` 或匹配的外部密钥。另存 ALAS 的实例配置；Gate 的归档不含远端 ALAS 数据。限制备份访问权限。
+3. **更新 Gate。** 按[升级已有网关](guide.zh.md#升级已有网关)检查库版本。非空库必须是 v3；如需导入旧版 `users.json` 或升级更早的数据库，先用旧部署完成，再停服另存快照。用本分支新提交同时更新程序和静态资源，只重建原项目的 Gate 服务，保留原卷、密钥、网络和端口。
 4. **核对原连接与授权。** 已验证的 `alas_mode=redawn` 站点沿用原地址、密码和启用状态。旧库若缺少 `alas_mode` 或值不是 `redawn`，即使保留 `alas_enabled=true` 和 `alas_redawn_ready=true`，也按**未验证、已禁用**处理，不自动连接。旧令牌不会导入为 WebUI 密码。
 5. **核对同名实例后再连接。** Gate 保留用户、设备和按配置名保存的绑定，不会迁移 ALAS 实例。重新连接前请暂停相关用户访问，对照上游逐个核实同名实例的账号、设备授权、共享权限、退出后按需启动和 OnePush 模板及收件人。先解除或调整不匹配的关联，再按[首次接入](#首次接入)显式验证并连接。核对原账号、设备、任务目录和普通用户面板后再恢复访问。
 
 **设置导入**：旧版原生站点导出的设置仍可在同一地址恢复，旧协议的备用地址字段会被忽略。导入不会改变原生地址、凭据或验证状态。历史绑定名即使不符合原生实例命名规则也可查看，但不能用于启动实例，需重新核对并关联实际配置。
 
-**回退**：先停新 Gate，另存升级后的数据，再用**旧版程序、升级前的原始快照和匹配密钥**一起恢复。不能在新版切换回旧协议，也不要让旧版直接打开升级后的数据库。恢复 Gate 不会撤销已向 ALAS 提交的配置变更或启停动作。
+**回退**：先停新 Gate，另存升级后的数据，再用**旧版程序、升级前的原始快照和匹配密钥**一起恢复。`e29f44f` 是本轮迁移前的双后端代码基线，不一定是你的原版本。不能在新版切换回旧协议，也不要让旧版直接打开升级后的数据库。恢复 Gate 不会撤销已向 ALAS 提交的配置变更或启停动作。
 
 ### 分支同步记录
 
-从 `a4619e1` 合并 NEANC/ScrcpyGate `master` 至 `b6ea695` 时保留双方历史，以本分支为底逐项移植。保留 ReDawnUI 原生面板与权限隔离、Go/Python 两种后端和原部署入口。上游整套部署的固定设备绑定、首次克隆等待、镜像替换及移除代理不适用于此分支。后续同步从 `b6ea695` 往后比对；历史中包含上游提交不代表启用了所有上游功能。
+从 `a4619e1` 合并 NEANC/ScrcpyGate `master` 至 `b6ea695` 时保留双方历史，以本分支为底逐项移植。当时保留了 ReDawnUI 原生面板与权限隔离、双后端和原部署入口。上游整套部署的固定设备绑定、首次克隆等待、镜像替换及移除代理不适用于此分支。后续同步从 `b6ea695` 往后比对；历史中包含上游提交不代表启用了所有上游功能。
 
 - `3ba7587`、`2207226`：管理页把 WebUI 连接与单个实例状态分开。原生概览用一次 `instances.list`，目录失败不按绑定重复登录，也不把未检查的实例显示成断开。目录成功但指定实例不存在时仍报断开。只根据原生登录交互判定凭据问题。
 - `9f29c0b`：上游改密或启用认证后，已授权的原生面板收到 `4502` 会暂停重连。管理员在「ALAS → 连接设置」检查并保存凭据，再点击「刷新面板」。网络断开仍走原生重试，`4403` 仍用于权限变化。`dd302c3` 的旧弹窗误关问题在本分支由浮窗的打开状态和动画代次检查处理，独立页不共用弹窗。
@@ -104,26 +95,22 @@ SCRCPYGATE_IMAGE=scrcpygate:redawngate docker compose -f compose.yaml up -d --no
 ## 常见问题
 
 - **启动器能打开，但 Gate 连接失败**：从 Gate 所在网络核对端口。`GET /healthz` 应返回 `ok: true` 和 `ui: ReDawnUI`；反向代理还须允许 `/api/v1/ws` 的 WebSocket 升级。仅能访问首页并不代表登录和 `instances.list` 成功。检查 `ALAS_ALLOWED_HOSTS`、`ALAS_ALLOWED_CIDRS`、证书和密码，不要改用启动器私有认证。
-- **提示缺少密钥或解密失败**：先检查是否指向正确的数据目录，再恢复匹配的 `ALAS_TOKEN_ENCRYPTION_KEY` 或密钥文件。两种后端沿用原生密码 `v1:`、OnePush 配置 `p1:` 的加密格式。只读检查和轮换命令见[密钥管理](configuration.zh.md#alas-与-onepush-密钥)。
+- **提示缺少密钥或解密失败**：先检查是否指向正确的数据目录，再恢复匹配的 `ALAS_TOKEN_ENCRYPTION_KEY` 或密钥文件。Go 沿用原生密码 `v1:`、OnePush 配置 `p1:` 的加密格式。只读检查和轮换命令见[密钥管理](configuration.zh.md#alas-与-onepush-密钥)。
 - **管理员能看，普通用户不能看**：检查账号有效期、设备可见性、配置绑定、工作台开关和运行/编辑授权。若面板空白，检查 Gate 反代是否保留 `/alas/embed/` 下的请求路径、查询参数、Cookie 和 WebSocket；升级时同时更新服务端与静态资源。
 
 ## 开发维护
 
 对照版本：Gate 基线 `alasgate`（`c789a53`），ALAS `ReDawnUI`（`a3bc40254`），启动器 `Alas-Launcher`（`7124838`）。本分支不改后两者。协议变化时先核对 ALAS 的 `module/api/router.py`、`protocol.py` 和 `socket.py`。
 
-- **上游连接**：[Python 客户端](../../app/redawn.py) / [Go 客户端](../../server/internal/alas/redawn.go)。先识别健康端点，再建立 v1 WebSocket；需要认证时由服务端调用 `auth.login`。目录与状态共用短期 `instances.list` 快照，直接使用 `currentTask`。写入后使快照失效。
-- **管理接口**：[Python 路由](../../app/routers/admin_alas.py) / [Go 路由](../../server/internal/api/alas.go)。验证连接时显式提交 `mode=redawn`、WebUI 地址及所需的 `webui_password`，不要传旧版令牌字段。`POST /api/admin/alas/instances` 接收 `{name, source?}`，只允许管理员显式新建或复制。原生 `PUT /api/admin/alas/config` 仅接受同名配置和读取时的 `revision`，目标须停止或异常；检查返回体 `ok`，版本冲突时 `status_code` 为 `409`。
-- **浮窗**：[共享权限表](../../static/shared/redawn-policy.json) 和 [页面适配脚本](../../static/shared/redawn-embed.js) 必须随包发布。权限由 [Python 面板](../../app/redawn_panel.py) 和 [Go 面板](../../server/internal/api/redawn_panel_rpc.go) 执行，不能只隐藏按钮。增加 RPC 时同时核对请求实例、响应结构、事件过滤及读写权限；`schema.get` 须保留原任务顺序。
-- **可见性**：`GET/PUT /api/admin/alas/redawn-visibility` 使用全局和用户两层版本；数据库 `settings` 的 `redawn_task_rules:` 前缀键保存显式覆盖。维护 [Python 规则](../../app/redawn_visibility.py) 和 [Go 规则](../../server/internal/api/redawn_visibility.go) 时同步验证两端。不要把继承值写成用户覆盖。
-- **验证**：以下检查使用隔离环境和模拟上游，不要求运行实际 ALAS。按改动范围选用，Go 集成命令的最后一个参数为本地构建的 Gate 可执行文件路径。
+- **上游连接**：[Go 客户端](../../server/internal/alas/redawn.go) 先识别健康端点，再建立 v1 WebSocket；需要认证时由服务端调用 `auth.login`。目录与状态共用短期 `instances.list` 快照，直接使用 `currentTask`。写入后使快照失效。
+- **管理接口**：[Go 路由](../../server/internal/api/alas.go) 验证连接时显式提交 `mode=redawn`、WebUI 地址及所需的 `webui_password`，不要传旧版令牌字段。`POST /api/admin/alas/instances` 接收 `{name, source?}`，只允许管理员显式新建或复制。原生 `PUT /api/admin/alas/config` 仅接受同名配置和读取时的 `revision`，目标须停止或异常；检查返回体 `ok`，版本冲突时 `status_code` 为 `409`。
+- **浮窗**：[共享权限表](../../static/shared/redawn-policy.json) 和 [页面适配脚本](../../static/shared/redawn-embed.js) 必须随包发布。权限由 [Go 面板](../../server/internal/api/redawn_panel_rpc.go) 执行，不能只隐藏按钮。增加 RPC 时同时核对请求实例、响应结构、事件过滤及读写权限；`schema.get` 须保留原任务顺序。
+- **可见性**：`GET/PUT /api/admin/alas/redawn-visibility` 使用全局和用户两层版本；数据库 `settings` 的 `redawn_task_rules:` 前缀键保存显式覆盖。维护 [Go 规则](../../server/internal/api/redawn_visibility.go) 时，不要把继承值写成用户覆盖。
+- **验证**：以下检查使用隔离环境和模拟上游，不要求运行实际 ALAS。Python 脚本是测试客户端，`--go` 后填写本地构建的 Gate 可执行文件路径。
 
 ```sh
-python -m unittest tools.check_redawn_client tools.check_redawn_panel tools.check_runtime_setup
-python -m unittest tools.check_redawn_visibility tools.check_redawn_workbench
 node --test tools/check_redawn_embed.js
-python tools/check_initial_setup.py --python
 python tools/check_initial_setup.py --go /path/to/scrcpygate
 go -C server test -mod=readonly ./cmd/scrcpygate ./internal/alas ./internal/api -run 'Redawn|InitialAdminPreset'
-python tools/check_redawn_integration.py --python
 python tools/check_redawn_integration.py --go /path/to/scrcpygate
 ```

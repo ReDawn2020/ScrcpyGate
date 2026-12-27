@@ -17,7 +17,7 @@ Both Compose entrypoints load `.env` through an optional `env_file`. A missing f
 | Host port | `WEB_SCRCPY_PORT` | `5000` | Published host port in bridge mode. |
 | Data path | `WEB_SCRCPY_DATA_HOST` | `./data` | Host path for the Compose bind mount. |
 | Public URL | `PUBLIC_BASE_URL` | empty | Complete HTTP/HTTPS URL behind the reverse proxy. |
-| Image | `SCRCPYGATE_IMAGE` | `ghcr.io/ange-katrina/scrcpygate:dev` | A tag or digest may be used. |
+| Image | `SCRCPYGATE_IMAGE` | `scrcpygate:local` | [Build this branch](guide.md#quick-start) or supply a known compatible image. |
 | ADB | `ADB_AUTOCONNECT` | `true` | Allows the network ADB `adb connect` fallback. |
 | ADB | `ADB_SERVER_SOCKET` | empty | Reuses a host ADB server only with host networking. |
 | ADB | `ADB_PATH` | empty | Finds `adb` through `PATH` when empty. |
@@ -26,7 +26,6 @@ Both Compose entrypoints load `.env` through an optional `env_file`. A missing f
 | ALAS checks | `ALAS_HEALTH_CHECK_INTERVAL_SECONDS` | `86400` | Check interval. Values are clamped to 5 minutes–7 days. |
 | ALAS checks | `ALAS_HEALTH_CHECK_STARTUP_DELAY_SECONDS` | `60` | Delay before the first pass after application startup. |
 | Logging | `LOG_LEVEL` | `INFO` | Application log level. |
-| Documentation | `ENABLE_API_DOCS` | `false` | Enables the API documentation endpoints. |
 
 ## First administrator
 
@@ -42,11 +41,15 @@ In Bash on the host, open the active Compose project and check that it uses the 
 (
   IFS= read -rs -p 'New administrator password: ' new_pass || exit 1
   printf '\n'
-  printf '%s\n' "$new_pass" | docker compose exec -T scrcpygate python -m app.cli reset-admin --stdin
+  printf '%s\n' "$new_pass" | docker compose exec -T scrcpygate /app/bin/scrcpygate reset-admin --stdin
 )
 ```
 
-The command resets the administrator named `admin`, or the sole administrator if there is no such admin. It does not create accounts or choose between ambiguous targets. After a successful reset, old sessions for that account expire. Sign in with the new password. Go images also accept `/app/bin/scrcpygate reset-admin --stdin`. The legacy `./deploy.sh --reset-admin` still generates and prints a temporary password; keep that output out of logs.
+The command resets the administrator named `admin`, or the sole administrator if there is no such admin. It does not create accounts or choose between ambiguous targets. After a successful reset, old sessions for that account expire. Sign in with the new password. The legacy `./deploy.sh --reset-admin` still generates and prints a temporary password; keep that output out of logs.
+
+## Deployment checks
+
+Run `docker compose config --quiet` with the same Compose files as your deployment to validate the Compose configuration. For an installer-managed site, `./deploy.sh --check` checks the environment and service; `./deploy.sh --check-production` reviews production settings. After startup, `docker compose exec scrcpygate /app/bin/scrcpygate healthcheck` probes `/healthz`. It does not test ADB or the external proxy.
 
 ## Runtime settings in the admin console
 
@@ -114,11 +117,11 @@ Only enable `TRUST_PROXY` for trusted proxy addresses. Do not enable `ALLOW_NULL
 
 ## ALAS and OnePush keys
 
-Gate uses one local key to encrypt the ReDawnUI password (`v1:`) and OnePush settings (`p1:`) separately. This key is not the WebUI password. Both backends use the same formats and key without conversion. Back up the original key securely with its database. For decryption errors, restore that key rather than generating a replacement.
+Gate uses one local key to encrypt the ReDawnUI password (`v1:`) and OnePush settings (`p1:`) separately. This key is not the WebUI password. Go preserves the existing formats without conversion. Back up the original key securely with its database. For decryption errors, restore that key rather than generating a replacement.
 
-- In production, inject `ALAS_TOKEN_ENCRYPTION_KEY` from a secret manager (32 bytes in hex or URL-safe Base64). Otherwise Gate reads `ALAS_TOKEN_ENCRYPTION_KEY_FILE`, fixed at `/app/data/.alas-token-encryption-key` in the standard Compose file. To provision a fresh local Python data directory, use `python -m app.cli generate-alas-key`.
-- For a read-only check, use `python -m app.cli alas-token-status --check` or `scrcpygate alas-token-status --check` for Go. These commands report redacted key status, not WebUI availability.
-- Back up before rotating. Point the service and CLI at the same data directory, new current key and temporary `ALAS_TOKEN_ENCRYPTION_KEY_PREVIOUS` (old key). Run `python -m app.cli migrate-alas-token` or `scrcpygate migrate-alas-token`. Confirm `ok=true` and `needs_rotation=false`, check connectivity and notifications, then remove the previous key, restart and verify again. For an installer-managed Python container, use `./deploy.sh --migrate-alas-token`, remove the previous key, recreate the container, then run `./deploy.sh --token-status`.
+- In production, inject `ALAS_TOKEN_ENCRYPTION_KEY` from a secret manager (32 bytes in hex or URL-safe Base64). Otherwise Gate uses `ALAS_TOKEN_ENCRYPTION_KEY_FILE` (`/app/data/.alas-token-encryption-key` in standard Compose). On a fresh installation the Go service provisions a local key at startup.
+- For a read-only check, use `docker compose exec scrcpygate /app/bin/scrcpygate alas-token-status --check`. This reports redacted key status, not WebUI availability.
+- Back up before rotating. Configure the service and CLI with the same data directory, new current key and temporary `ALAS_TOKEN_ENCRYPTION_KEY_PREVIOUS` (old key). Recreate the container to apply changes, then run `docker compose exec scrcpygate /app/bin/scrcpygate migrate-alas-token`. Confirm `ok=true` and `needs_rotation=false`, check connectivity and notifications, then remove the previous key, recreate the container and verify again. Installer equivalents: `./deploy.sh --migrate-alas-token` and `./deploy.sh --token-status`.
 
 ## ALAS access and automatic actions
 

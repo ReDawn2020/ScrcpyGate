@@ -2,10 +2,7 @@
 
 [English](docker-run.md) · [简体中文](docker-run.zh.md) · [Back to README](../../README.md)
 
-The maintained deployment path is [Docker Compose](guide.md#docker-compose). This page is
-for hosts where Compose is unavailable or unwanted: it mirrors the two compose files with plain
-`docker run` commands. Everything here runs the **same image** and the **same `app.main:app`** —
-only networking and the lifecycle tooling differ.
+Use [Docker Compose](guide.md#docker-compose) where available. The `docker run` examples use the same Go image: the entrypoint is `/app/bin/scrcpygate` and the default command is `serve`. Leave both in place when starting the service. Python is used by the separate OnePush worker, not by the gateway.
 
 > [!NOTE]
 > If you take this path, upgrades, restarts at boot and rollbacks are yours to handle. Compose
@@ -14,39 +11,26 @@ only networking and the lifecycle tooling differ.
 
 ## 1. Select an image
 
-The published package is public and supports amd64 and arm64. Pull `edge`
-without signing in to try the latest verified `main` build:
-
-```sh
-IMAGE=ghcr.io/ange-katrina/scrcpygate:edge
-docker pull "$IMAGE"
-```
-
-For a repeatable deployment, set `IMAGE` to the immutable
-`ghcr.io/ange-katrina/scrcpygate@sha256:<digest>` reference from a successful
-[Builds run](https://github.com/Ange-Katrina/ScrcpyGate/actions/workflows/Builds.yml)
-and pull it. `latest` is created only by a stable version release, so it may not
-exist yet. A private fork's package requires a registry login with pull access.
-
-For web-based administrator setup, build the `ReDawnGate` branch instead of pulling a published image:
+Build the `ReDawnGate` branch rather than pulling an upstream image. Native ARM64 verification is pending. For an existing site, first read [Upgrading an existing Gate](guide.md#upgrading-an-existing-gate) and [Lifecycle and upgrades](#5-lifecycle-and-upgrades).
 
 ```sh
 git clone --branch ReDawnGate --single-branch https://github.com/ReDawn2020/ScrcpyGate.git
 cd ScrcpyGate
 IMAGE=scrcpygate:local
-docker build -t "$IMAGE" .                       # slow network: add --build-arg PIP_INDEX_URL=<mirror>
+docker build -t "$IMAGE" .
+docker run --rm "$IMAGE" version
 ```
 
 Use the same shell for the commands below so `IMAGE` retains your selection.
 
 ## 2. Prepare the data directory
 
-The container runs as `uid 100(app):gid 101(app)`. The host directory you mount must be writable
-by that user, otherwise the app exits at startup with a `PermissionError` on
-`/app/data/.init-db.lock` and the container restarts in a loop:
+For a **new** installation, give the image's runtime user write access to the data directory:
 
 ```sh
-mkdir -p ./data && sudo chown -R 100:101 ./data
+app_uid=$(docker run --rm --entrypoint id "$IMAGE" -u)
+app_gid=$(docker run --rm --entrypoint id "$IMAGE" -g)
+sudo install -d -m 700 -o "$app_uid" -g "$app_gid" ./data
 ```
 
 After starting **either** network mode below, open the [login page](http://127.0.0.1:5000/login). On a fresh `ReDawnGate` database, choose an administrator username and confirm your password (at least 12 characters by default) to sign in. Existing and migrated accounts keep their credentials.
@@ -57,7 +41,7 @@ To preconfigure `admin` instead, mount a secret and set `INITIAL_ADMIN_PASSWORD_
 
 ## 3. Bridge networking with a published port
 
-This mirrors [`compose.yaml`](../../compose.yaml):
+This bridge example publishes only the HTTP port. For WebRTC, also review the UDP mapping in [`compose.yaml`](../../compose.yaml) and the [WebRTC guide](../../rtc/README.md).
 
 ```sh
 docker run -d --name scrcpygate --restart unless-stopped \
@@ -118,20 +102,17 @@ docker exec scrcpygate sh -c 'if [ -d /tmp/.android ]; then test ! -e /app/data/
 An existing destination is never overwritten; check that it already holds the intended identity
 before continuing. If the old container was already deleted, restore those keys from a backup or
 authorize the new identity on the device. This migration is unnecessary when using the host's ADB server.
-For a fresh container the entrypoint provisions an ALAS encryption key; for retained encrypted data,
-restore its original key instead of generating a replacement. Changing the public URL to HTTPS
-enables Secure cookies automatically unless you explicitly override `SESSION_COOKIE_SECURE`.
+On a fresh installation, Go provisions a local encryption key at startup. For retained encrypted data, restore the original [ALAS and OnePush key](configuration.md#alas-and-onepush-keys). An HTTPS `PUBLIC_BASE_URL` enables Secure cookies.
+
+Before replacing the old container, follow the [migration checklist](guide.md#upgrading-an-existing-gate). Stop writers and keep the original image, data snapshot, ADB keys and environment. Import any legacy `users.json` and bring older populated databases to schema v3 with the old deployment first.
 
 ```sh
-docker logs -f scrcpygate            # follow logs (JSON on stdout)
+docker logs -f scrcpygate            # follow logs
 docker restart scrcpygate            # restart
 docker stop scrcpygate && docker rm scrcpygate   # remove the container (data stays in ./data)
 ```
 
-To upgrade, replace the container with a new one built from a newer checkout or pulled by digest —
-`docker run` has no `up -d --build` equivalent, so repeat the `docker run` command above after
-removing the old container. Because the state lives in `./data`, this is safe as long as you keep
-the same volume mount.
+Build the new checkout and repeat the original `docker run` command with the same data mount, keys and network settings. To roll back, stop the new gateway and restore the old image **and** its matching snapshot. Never point the older image at the upgraded live database.
 
 ## 6. Administration without Compose
 
@@ -139,8 +120,9 @@ The in-container CLI is the same one the Compose instructions use; only the comm
 differs:
 
 ```sh
-docker exec scrcpygate python -m app.cli generate-alas-key
-docker exec scrcpygate python -m app.cli alas-token-status
+docker exec scrcpygate /app/bin/scrcpygate version
+docker exec scrcpygate /app/bin/scrcpygate healthcheck
+docker exec scrcpygate /app/bin/scrcpygate alas-token-status --check
 ```
 
 To reset `admin` or the sole administrator, follow [Administrator recovery](configuration.md#administrator-recovery) in Bash. Replace `docker compose exec -T scrcpygate` with `docker exec -i scrcpygate` and keep `reset-admin --stdin`. Do not allocate a TTY.
@@ -148,10 +130,8 @@ To reset `admin` or the sole administrator, follow [Administrator recovery](conf
 Only authorize printed output when you need the legacy random temporary password:
 
 ```sh
-docker exec -e SCRCPYGATE_SHOW_GENERATED_PASSWORD=true scrcpygate python -m app.cli reset-admin
+docker exec -e SCRCPYGATE_SHOW_GENERATED_PASSWORD=true scrcpygate /app/bin/scrcpygate reset-admin
 ```
-
-**Older published images only:** Without a preset password, sign in as `admin` with the generated password in `./data/initial_admin_password.txt` (`0600`). Change it on first login. The file is removed on password change/reset or during cleanup after 24 hours.
 
 Health endpoint: `GET /healthz`.
 
@@ -161,8 +141,8 @@ Health endpoint: `GET /healthz`.
 | --- | --- |
 | `docker run -p …` (section 3) | `docker compose up -d` with `compose.yaml` |
 | `docker run --net=host …` (section 4) | `docker compose -f compose.host.yaml up -d` |
-| manual rebuild and re-run (section 5) | `docker compose up -d --build`, `docker compose pull` |
-| `docker exec …` (section 6) | `docker compose exec scrcpygate …` |
+| manual rebuild and re-run (section 5, bridge) | `docker compose -f compose.build.yaml up -d --build --wait` |
+| `docker exec …` (section 6) | `docker compose exec scrcpygate /app/bin/scrcpygate <command>` |
 
 Environment variables, volumes and the security posture (`cap_drop`, `no-new-privileges`,
 logging limits) are all defined in the compose files — if you need more than the flags shown

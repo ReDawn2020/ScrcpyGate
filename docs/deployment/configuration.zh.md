@@ -17,7 +17,7 @@ Compose 通过可选的 `env_file` 加载该文件，文件不存在时继续使
 | 宿主端口 | `WEB_SCRCPY_PORT` | `5000` | bridge 映射的宿主端口 |
 | 数据目录 | `WEB_SCRCPY_DATA_HOST` | `./data` | Compose bind mount 的宿主路径 |
 | 公网地址 | `PUBLIC_BASE_URL` | `http://127.0.0.1:5000`（Compose） | 反向代理后的完整 HTTP/HTTPS 地址 |
-| 镜像 | `SCRCPYGATE_IMAGE` | `ghcr.io/ange-katrina/scrcpygate:dev` | 可指定 tag 或 digest |
+| 镜像 | `SCRCPYGATE_IMAGE` | `scrcpygate:local` | [从本分支构建](guide.zh.md#快速开始)，或指定已确认兼容的镜像 |
 | ADB | `ADB_AUTOCONNECT` | `true` | 是否允许网路 ADB 自动执行 `adb connect` |
 | ADB | `ADB_SERVER_SOCKET` | 空 | 只在宿主网络模式下复用宿主 ADB server |
 | ADB | `ADB_PATH` | 空 | 留空时按 PATH 查找 `adb` |
@@ -26,7 +26,6 @@ Compose 通过可选的 `env_file` 加载该文件，文件不存在时继续使
 | ALAS 巡检 | `ALAS_HEALTH_CHECK_INTERVAL_SECONDS` | `86400` | 检查间隔，限制在 5 分钟到 7 天 |
 | ALAS 巡检 | `ALAS_HEALTH_CHECK_STARTUP_DELAY_SECONDS` | `60` | 应用启动后首次检查前的等待时间 |
 | 日志 | `LOG_LEVEL` | `INFO` | 应用日志级别 |
-| 文档 | `ENABLE_API_DOCS` | `false` | 是否启用 API 文档入口 |
 
 ## 首个管理员
 
@@ -42,11 +41,11 @@ Compose 通过可选的 `env_file` 加载该文件，文件不存在时继续使
 (
   IFS= read -rs -p '新管理员密码：' new_pass || exit 1
   printf '\n'
-  printf '%s\n' "$new_pass" | docker compose exec -T scrcpygate python -m app.cli reset-admin --stdin
+  printf '%s\n' "$new_pass" | docker compose exec -T scrcpygate /app/bin/scrcpygate reset-admin --stdin
 )
 ```
 
-优先重置名为 `admin` 的管理员，否则只重置唯一的管理员。没有可确定的目标时不会建号或改密。成功后该账号的旧会话失效，直接用新密码登录。Go 镜像也可用 `/app/bin/scrcpygate reset-admin --stdin`。旧版 `./deploy.sh --reset-admin` 仍生成并显示临时密码，不要把输出保存到日志。
+优先重置名为 `admin` 的管理员，否则只重置唯一的管理员。没有可确定的目标时不会建号或改密。成功后该账号的旧会话失效，直接用新密码登录。旧版 `./deploy.sh --reset-admin` 仍生成并显示临时密码，不要把输出保存到日志。
 
 ## 运行参数
 
@@ -62,14 +61,14 @@ Compose 通过可选的 `env_file` 加载该文件，文件不存在时继续使
 需要在多台主机上复用同一套初始值时，可按以下步骤部署。
 
 1. 将 [示例](../../config.example.yaml) 复制为 `./data/config.yaml`。自定义挂载目录时用实际宿主数据目录。只保留需要的分组和字段。
-2. 在项目 `.env` 中写入 `SCRCPYGATE_CONFIG_FILE=/app/data/config.yaml`，然后执行 `docker compose up -d`。路径以容器内为准。直接运行 Python 时请导出指向本地文件的同名环境变量。
+2. 在项目 `.env` 中写入 `SCRCPYGATE_CONFIG_FILE=/app/data/config.yaml`，然后执行 `docker compose up -d`。路径以容器内为准。直接运行 Go 网关时请导出指向本地文件的同名环境变量。
 3. 修改 YAML 后执行 `docker compose restart scrcpygate`。修改环境变量或移除配置路径后执行 `docker compose up -d` 以重建容器。
 4. 在后台检查继承来源和数值。已有覆盖需要点击“继承”并保存后，才会采用下一级设置。
 
 同一字段优先级从高到低为设备编码设置、全局后台设置、非空环境变量、YAML、Compose 默认值、应用默认值。设备码率仍受全局上限约束。
 YAML 使用下表的分组名和原始键名，区分大小写。数值和布尔值不要加引号。小写字段仅支持 YAML 和后台。
 仅允许以下运行参数。密钥、访问边界和端口请使用部署环境配置。显式指定的文件必须可读且不超过 64 KiB，未知键、重复键、别名和无效值会阻止启动。若保存的队列限制与新 YAML 冲突，请先恢复原文件，再通过后台调整限制。
-下表默认值按 Compose 部署列出。直接运行 Python 时队列软限制为 8，每用户连接上限为 12。队列软限制必须小于容量，启动等待不能超过流健康超时。
+下表默认值按 Compose 部署列出。队列软限制必须小于容量，启动等待不能超过流健康超时。
 
 ### `encoder`
 
@@ -173,16 +172,9 @@ YAML 使用下表的分组名和原始键名，区分大小写。数值和布尔
 
 ## 启动前检查
 
-使用包含这些功能的新镜像或源码。先检查 Compose，再检查应用参数。源码运行时请先导出环境变量。
+使用与部署时相同的 Compose 文件执行 `docker compose config --quiet`，核对 Compose 配置。脚本管理的站点可用 `./deploy.sh --check` 检查环境和服务，用 `./deploy.sh --check-production` 检查生产配置。
 
-```sh
-docker compose config --quiet
-docker compose run --rm --no-deps scrcpygate python -m app.deployment check
-# 源码部署
-python -m app.deployment check
-```
-
-检查会读取指定 YAML、密钥文件及已有数据库中的全局运行设置，不初始化数据库。退出码 0 表示检查通过，1 表示配置失败。PUBLIC_BASE_URL 为 HTTPS 时始终启用安全 Cookie，显式关闭时诊断会提示该选项已被覆盖。该检查不连接 ADB 或外部代理。在 **站点设置** 中可展开“部署诊断”检查协议、Cookie、代理信任范围数量和被环境变量覆盖的 YAML 键。
+启动后用 `docker compose exec scrcpygate /app/bin/scrcpygate healthcheck` 探测 `/healthz`。这不会验证 ADB 或外部代理。`PUBLIC_BASE_URL` 为 HTTPS 时始终启用安全 Cookie。
 
 升级前核对旧配置。布尔值使用 true/false、yes/no、on/off 或 1/0。无效的安全开关、运行参数越界、开启代理时使用无效网段或全网段都会阻止启动。旧配置中曾依靠自动截断的数值请改为表内允许范围。关闭代理信任时不会解析或使用代理列表进行鉴权。
 
@@ -210,11 +202,11 @@ secrets:
 
 ### ALAS 与 OnePush 密钥
 
-Gate 用同一把本地密钥分别加密 ReDawnUI 密码（`v1:`）和 OnePush 配置（`p1:`）。这不是 WebUI 密码。两种后端沿用相同的密文格式和密钥，无需转换。请随数据库安全备份原密钥，解密失败时应恢复原密钥，不要重新生成。
+Gate 用同一把本地密钥分别加密 ReDawnUI 密码（`v1:`）和 OnePush 配置（`p1:`）。这不是 WebUI 密码。Go 沿用原密文格式，无需转换。请随数据库安全备份原密钥，解密失败时应恢复原密钥，不要重新生成。
 
-- 生产环境通过密钥管理服务注入 `ALAS_TOKEN_ENCRYPTION_KEY`（32 字节，十六进制或 URL 安全 Base64 编码）。未注入时读取 `ALAS_TOKEN_ENCRYPTION_KEY_FILE`；标准 Compose 固定为 `/app/data/.alas-token-encryption-key`。新建的本地 Python 数据目录可用 `python -m app.cli generate-alas-key` 初始化密钥。
-- 只读检查：Python 用 `python -m app.cli alas-token-status --check`，Go 用 `scrcpygate alas-token-status --check`。命令只报告脱敏状态，不检查 WebUI 是否在线。
-- 轮换前先备份。让服务和命令行使用同一数据目录、新的当前密钥和临时的 `ALAS_TOKEN_ENCRYPTION_KEY_PREVIOUS`（旧密钥）。执行 `python -m app.cli migrate-alas-token` 或 `scrcpygate migrate-alas-token`，确认 `ok=true`、`needs_rotation=false`，复核连接和推送，再撤掉旧密钥并重启复查。使用部署脚本管理的 Python 容器时，可用 `./deploy.sh --migrate-alas-token`，撤掉旧密钥并重建容器后再运行 `./deploy.sh --token-status`。
+- 生产环境通过密钥管理服务注入 `ALAS_TOKEN_ENCRYPTION_KEY`（32 字节，十六进制或 URL 安全 Base64 编码）。未注入时使用 `ALAS_TOKEN_ENCRYPTION_KEY_FILE`，标准 Compose 路径为 `/app/data/.alas-token-encryption-key`。全新安装时 Go 服务会在启动时配置本地密钥。
+- 只读检查：`docker compose exec scrcpygate /app/bin/scrcpygate alas-token-status --check`。命令只报告脱敏状态，不检查 WebUI 是否在线。
+- 轮换前先备份。让服务和命令行使用同一数据目录、新的当前密钥和临时的 `ALAS_TOKEN_ENCRYPTION_KEY_PREVIOUS`（旧密钥）。重建容器使配置生效，再执行 `docker compose exec scrcpygate /app/bin/scrcpygate migrate-alas-token`。确认 `ok=true`、`needs_rotation=false`，复核连接和推送，再撤掉旧密钥并重建容器复查。对应的脚本命令是 `./deploy.sh --migrate-alas-token` 和 `./deploy.sh --token-status`。
 
 ## 反向代理最小配置
 

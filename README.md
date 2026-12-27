@@ -6,8 +6,6 @@
 
 **Share Android devices in a browser. Many viewers, one controller per device.**
 
-[![Builds](https://github.com/Ange-Katrina/ScrcpyGate/actions/workflows/Builds.yml/badge.svg?branch=dev)](https://github.com/Ange-Katrina/ScrcpyGate/actions/workflows/Builds.yml?query=branch%3Adev)
-[![Container](https://img.shields.io/badge/GHCR-amd64%20%7C%20arm64-2496ED.svg)](https://github.com/Ange-Katrina/ScrcpyGate/pkgs/container/scrcpygate)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 English · [简体中文](README.zh.md)
@@ -22,7 +20,7 @@ ScrcpyGate is a self-hosted [scrcpy](https://github.com/Genymobile/scrcpy) gatew
 
 *Captured from a running ScrcpyGate instance with simulated devices and test video. The displayed performance figures are illustrative.*
 
-[Isolated Go preview and rollback](server/PREVIEW.md) · The default deployment remains unchanged.
+`ReDawnGate` runs a Go gateway. Python is still used by the separate OnePush notification worker. [Upgrading an existing Gate](docs/deployment/guide.md#upgrading-an-existing-gate) · [Isolated Windows setup](server/PREVIEW.md)
 
 ## Quick start
 
@@ -40,7 +38,7 @@ docker compose version
 3. **Start viewing.** Select the device in the workbench and start the stream. Choose **Acquire control** to send touch or keyboard input.
 
 > [!NOTE]
-> Web setup requires the `ReDawnGate` source build above. `./deploy.sh --install` defaults to the published `dev` image; [older images](docs/deployment/guide.md#docker-compose) use `admin` and an initial password. Before sharing access, configure an [HTTPS proxy with WebSocket support](docs/deployment/guide.md#security-model) and keep ADB on a private network.
+> Build this branch from source rather than pulling an upstream image. Native ARM64 verification is still pending. Before sharing access, configure an [HTTPS proxy with WebSocket support](docs/deployment/guide.md#security-model) and keep ADB on a private network.
 
 ## Screenshots
 
@@ -57,7 +55,7 @@ docker compose version
 
 ## Connect ALAS
 
-Both the Python service and Go preview on `ReDawnGate` support only the **native ALAS++ WebUI (ReDawnUI)**. Skip this step if you do not use ALAS. Before upgrading an existing site, read the [migration and rollback notes](docs/deployment/guide.md#upgrading-an-existing-alas-site).
+`ReDawnGate` connects only to the **native ALAS++ WebUI (ReDawnUI)**. Skip this step if you do not use ALAS. Before upgrading an existing site, read the [migration and rollback notes](docs/deployment/guide.md#upgrading-an-existing-alas-site).
 
 Start ALAS++ with its launcher or container. In **ALAS management**, enter the WebUI URL reachable from Gate (e.g. `http://127.0.0.1:22267` on the same host) and the WebUI password, then click **Verify and connect**. Only loopback connections may use a WebUI without authentication.
 
@@ -100,7 +98,7 @@ a uniquely bound, probe-capable controller's feedback takes precedence over
 spectators' network reports. All viewers still count toward the budget and
 server queue/drop checks. See [configuration and rollback](docs/deployment/configuration.md#automatic-bitrate-feedback).
 Select a fixed network preset or follow the quality target to disable automatic
-bitrate on the next stream. Go raw streams and Python WebRTC keep keyframe requests enabled.
+bitrate on the next stream. Raw streams keep keyframe requests enabled.
 
 ## Docs
 
@@ -110,7 +108,7 @@ bitrate on the next stream. Go raw streams and Python WebRTC keep keyframe reque
 | Use the workbench | [Keyboard, mouse and rotation](docs/deployment/guide.md#workbench-controls) · [UI layout](docs/contributing/ui-layout.md) |
 | Configure access | [Environment and YAML settings](docs/deployment/configuration.md) · [Reverse proxy](docs/deployment/guide.md#security-model) |
 | Maintain a deployment | [Backups and recovery](docs/deployment/guide.md#backups-and-recovery) · [Updates](docs/deployment/guide.md#updates) · [Troubleshooting](docs/deployment/guide.md#troubleshooting) |
-| Contribute | [Local development](docs/deployment/guide.md#development-uvicorn) · [Contributing](CONTRIBUTING.md) · [CI and releases](docs/deployment/ci-cd.md) |
+| Contribute | [Local development](docs/deployment/guide.md#local-development) · [Contributing](CONTRIBUTING.md) · [CI and releases](docs/deployment/ci-cd.md) |
 
 > [!IMPORTANT]
 > Restoring a backup replaces the data directory. Keep `.env` and external secrets separately. Check the archive manifest for `config.yaml`, ADB identity and mirror history before restoring older backups.
@@ -119,4 +117,4 @@ bitrate on the next stream. Go raw streams and Python WebRTC keep keyframe reque
 
 Search [Issues](https://github.com/Ange-Katrina/ScrcpyGate/issues) or open a report with steps to reproduce the problem. Remove device addresses, account details and secrets first. Report vulnerabilities privately through the [security policy](SECURITY.md).
 
-Built with [scrcpy](https://github.com/Genymobile/scrcpy), [FastAPI](https://github.com/fastapi/fastapi) and [Lucide](https://lucide.dev/). ScrcpyGate is licensed under [Apache 2.0](LICENSE). See [third-party notices](THIRD_PARTY.md) for bundled components.
+Built with Go, [scrcpy](https://github.com/Genymobile/scrcpy) and [Lucide](https://lucide.dev/). ScrcpyGate is licensed under [Apache 2.0](LICENSE). See [third-party notices](THIRD_PARTY.md) for bundled components.
