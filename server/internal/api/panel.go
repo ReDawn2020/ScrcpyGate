@@ -280,8 +280,28 @@ func (s *Server) panelSocket(w http.ResponseWriter, r *http.Request, id string, 
 	}
 	defer s.live.unregister(reg)
 	dial, cancelDial := context.WithTimeout(r.Context(), 8*time.Second)
+	// The relay loop cannot observe revocation until the upstream health check,
+	// WebSocket handshake and login finish. Interrupt those operations too.
+	go func() {
+		select {
+		case <-reg.revoked:
+			cancelDial()
+		case <-dial.Done():
+		}
+	}()
 	remote, e := bridge.open(dial)
 	cancelDial()
+	if remote != nil {
+		defer remote.CloseNow()
+	}
+	// The dial may have succeeded concurrently, or mapped cancellation to an
+	// upstream error. Neither should authorize an upgrade after revocation.
+	select {
+	case <-reg.revoked:
+		fail(w, 403, "access revoked")
+		return
+	default:
+	}
 	if e != nil {
 		// An HTTP rejection looks like a retryable network failure to the browser.
 		// Recheck the Gate grant before sending a terminal close, never a session.
@@ -294,7 +314,6 @@ func (s *Server) panelSocket(w http.ResponseWriter, r *http.Request, id string, 
 		fail(w, 502, "ALAS unreachable")
 		return
 	}
-	defer remote.CloseNow()
 	if !valid() {
 		fail(w, 403, "access revoked")
 		return
