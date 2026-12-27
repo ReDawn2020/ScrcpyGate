@@ -1,10 +1,9 @@
-"""Encryption helpers for ALAS credentials stored in SQLite."""
+"""Encryption helpers for ReDawn and OnePush credentials stored in SQLite."""
 
 from __future__ import annotations
 
 import base64
 import binascii
-import hashlib
 import os
 import re
 import secrets
@@ -16,6 +15,7 @@ from pathlib import Path
 from .config import env_str
 from .config_defaults import DEFAULTS
 
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 
@@ -141,18 +141,16 @@ def _check_database_before_key_creation() -> None:
     try:
         with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
             rows = dict(conn.execute(
-                "SELECT key,value FROM settings WHERE key IN ('alas_token','push_onepush_config',?)",
+                "SELECT key,value FROM settings WHERE key IN ('push_onepush_config',?)",
                 (REDAWN_PASSWORD_SETTING,),
             ).fetchall())
     except sqlite3.Error as exc:
         raise AlasTokenError("database cannot be checked; no key was created") from exc
-    if str(rows.get("push_onepush_config") or "").startswith(PUSH_PREFIX):
+    # Neither protected setting has a plaintext format. Protect malformed records too.
+    if rows.get("push_onepush_config"):
         raise AlasTokenError("encrypted push configuration exists; restore its matching key before provisioning")
-    # ReDawn has no plaintext legacy format. Protect even malformed nonempty records.
     if rows.get(REDAWN_PASSWORD_SETTING):
         raise AlasTokenError("stored ReDawn credential exists; restore its matching key before provisioning")
-    if is_encrypted_token(str(rows.get("alas_token") or "")):
-        raise AlasTokenError("encrypted ALAS token exists; restore its matching key before provisioning")
 
 
 def provision_key_file() -> dict[str, object]:
@@ -251,99 +249,36 @@ def encrypt_push_config(value: str) -> str:
     return PUSH_PREFIX + base64.urlsafe_b64encode(nonce + ciphertext).decode("ascii").rstrip("=")
 
 
+def _decrypt(value: str, prefix: str, aad: bytes) -> tuple[str, str]:
+    """Authenticate a purpose-bound ciphertext and identify the key used for rotation."""
+    raw = str(value or "")
+    if not raw.startswith(prefix):
+        raise AlasTokenError("credential ciphertext is invalid")
+    try:
+        payload = _decode_urlsafe_base64(raw[len(prefix):])
+    except (ValueError, UnicodeError, binascii.Error) as exc:
+        raise AlasTokenError("credential ciphertext is invalid") from exc
+    if len(payload) < 28:  # 12-byte nonce and 16-byte authentication tag
+        raise AlasTokenError("credential ciphertext is invalid")
+    for name, key in _key_candidates():
+        try:
+            clear = AESGCM(key).decrypt(payload[:12], payload[12:], aad)
+            return clear.decode("utf-8"), name
+        except (InvalidTag, ValueError, UnicodeError):
+            continue
+    raise AlasTokenError("credential ciphertext cannot be authenticated")
+
+
+def decrypt_push_config_with_source(value: str) -> tuple[str, str]:
+    return _decrypt(value, PUSH_PREFIX, PUSH_AAD)
+
+
 def decrypt_push_config(value: str) -> str:
-    raw = str(value or "")
-    if not raw.startswith(PUSH_PREFIX):
-        raise AlasTokenError("push configuration ciphertext is invalid")
-    try:
-        payload = _decode_urlsafe_base64(raw[len(PUSH_PREFIX):])
-    except (ValueError, UnicodeError, binascii.Error) as exc:
-        raise AlasTokenError("push configuration ciphertext is invalid") from exc
-    if len(payload) <= 12:
-        raise AlasTokenError("push configuration ciphertext is invalid")
-    for _name, key in _key_candidates():
-        try:
-            return AESGCM(key).decrypt(payload[:12], payload[12:], PUSH_AAD).decode("utf-8")
-        except (ValueError, UnicodeError):
-            continue
-    raise AlasTokenError("push configuration ciphertext cannot be authenticated")
+    return decrypt_push_config_with_source(value)[0]
 
 
-def is_encrypted_token(value: str) -> bool:
-    return str(value or "").startswith(TOKEN_PREFIX)
-
-
-def key_diagnostics() -> dict[str, object]:
-    """Describe the key material this process can see — never the key itself.
-
-    Used by startup warnings and the CLI status command so an operator can tell
-    *which* key source is in play when a stored token cannot be decrypted
-    (env var vs key file vs nothing, and whether a rotation key is present).
-    """
-    diagnostics: dict[str, object] = {
-        "injected": injected_key_present(),
-        "previous_injected": bool(os.environ.get(TOKEN_PREVIOUS_KEY_ENV, "").strip()),
-        "key_file": "",
-        "key_file_exists": False,
-    }
-    try:
-        path = _token_key_file_path()
-    except Exception:  # noqa: BLE001 - diagnostics must never raise
-        return diagnostics
-    diagnostics["key_file"] = str(path)
-    try:
-        diagnostics["key_file_exists"] = bool(path.is_file())
-    except OSError:
-        diagnostics["key_file_exists"] = False
-    return diagnostics
-
-
-def token_summary(value: str) -> dict[str, object]:
-    """Redacted fingerprint of a stored token (ciphertext hash, never plaintext).
-
-    Lets an operator match "the token in this database" against a backup or a
-    key without ever printing the credential.
-    """
-    raw = str(value or "")
-    if not raw:
-        return {"present": False}
-    return {
-        "present": True,
-        "encrypted": is_encrypted_token(raw),
-        "length": len(raw),
-        "fingerprint": hashlib.sha256(raw.encode("utf-8", "replace")).hexdigest()[:12],
-    }
-
-
-def decrypt_token(value: str, *, allow_legacy: bool = False) -> tuple[str, str]:
-    """Decrypt a stored token, requiring an explicit opt-in for legacy data.
-
-    Legacy plaintext values are accepted only by the one-time storage
-    migration path.  Normal runtime callers must never receive plaintext
-    credentials from an un-migrated database or configuration file.
-    """
-    raw = str(value or "")
-    if not raw:
+def decrypt_token(value: str) -> tuple[str, str]:
+    """Read a native ReDawn credential; nonempty values must be authenticated v1."""
+    if not value:
         return "", TOKEN_KEY_ENV
-    if not is_encrypted_token(raw):
-        if not allow_legacy:
-            raise AlasTokenError("legacy ALAS token requires migration")
-        return raw, "legacy"
-    encoded = raw[len(TOKEN_PREFIX):]
-    try:
-        payload = _decode_urlsafe_base64(encoded)
-    except (ValueError, UnicodeError, binascii.Error) as exc:
-        raise AlasTokenError("ALAS token ciphertext is invalid") from exc
-    if len(payload) <= 12:
-        raise AlasTokenError("ALAS token ciphertext is invalid")
-    nonce, ciphertext = payload[:12], payload[12:]
-    candidates = _key_candidates()
-    if not candidates:
-        raise AlasTokenError(f"{TOKEN_KEY_ENV} is not configured")
-    for name, key in candidates:
-        try:
-            plaintext = AESGCM(key).decrypt(nonce, ciphertext, TOKEN_AAD)
-            return plaintext.decode("utf-8"), name
-        except Exception:
-            continue
-    raise AlasTokenError("ALAS token ciphertext cannot be authenticated")
+    return _decrypt(value, TOKEN_PREFIX, TOKEN_AAD)

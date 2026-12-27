@@ -1,11 +1,8 @@
 package alas
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -26,55 +23,41 @@ const allowedNetworks = "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,::1
 var errTarget = errors.New("invalid ALAS target")
 
 type Client struct {
-	Base   string
-	token  string
-	redawn bool
+	Base  string
+	token string
 }
 type Payload = map[string]any
 
-// Candidates normalizes bare hosts and the existing domain fallback ports.
-func Candidates(raw string) []string {
+// NormalizeURL resolves one WebUI origin. A login must never try alternate ports or schemes.
+func NormalizeURL(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || strings.ContainsAny(raw, "?#\\") {
-		return nil
+		return ""
 	}
-	explicit := strings.Contains(raw, "://")
-	if !explicit {
+	if !strings.Contains(raw, "://") {
 		raw = "http://" + raw
 	}
 	u, e := url.Parse(raw)
 	if e != nil || u.Hostname() == "" || u.User != nil || u.Path != "" && u.Path != "/" || u.Scheme != "http" && u.Scheme != "https" || strings.Contains(u.Hostname(), "%") {
-		return nil
+		return ""
 	}
 	host := strings.ToLower(u.Hostname())
-	base := func(scheme, port string) string { return scheme + "://" + net.JoinHostPort(host, port) }
-	if p := u.Port(); p != "" {
-		n, e := strconv.Atoi(p)
+	port := u.Port()
+	switch {
+	case port != "":
+		n, e := strconv.Atoi(port)
 		if e != nil || n < 1 || n > 65535 {
-			return nil
+			return ""
 		}
-		return []string{base(u.Scheme, p)}
+		port = strconv.Itoa(n)
+	case !strings.Contains(host, ".") || net.ParseIP(host) != nil:
+		port = "22267"
+	case u.Scheme == "https":
+		port = "443"
+	default:
+		port = "80"
 	}
-	local := base(u.Scheme, "22267")
-	if !strings.Contains(host, ".") || net.ParseIP(host) != nil {
-		return []string{local}
-	}
-	if !explicit {
-		return []string{base("http", "80"), base("https", "443"), local}
-	}
-	if u.Scheme == "https" {
-		return []string{base("https", "443"), local}
-	}
-	return []string{base("http", "80"), local}
-}
-
-// NewClient keeps the credential private and bound to a normalized endpoint.
-func NewClient(raw, token string) (Client, error) {
-	candidates := Candidates(raw)
-	if len(candidates) == 0 || len(token) > 512 || strings.IndexFunc(token, func(r rune) bool { return r < 33 || r > 126 }) >= 0 {
-		return Client{}, errTarget
-	}
-	return Client{Base: candidates[0], token: token}, nil
+	return u.Scheme + "://" + net.JoinHostPort(host, port)
 }
 
 // allowed validates every resolved address before opening a pinned connection.
@@ -112,7 +95,7 @@ func allowed(host string, ips []netip.Addr) bool {
 	return true
 }
 
-// Transport pins both authentication probes to the same validated address, retaining the TLS hostname.
+// Transport pins the health check and WebSocket upgrade to one peer, retaining the TLS hostname.
 func (c Client) Transport(ctx context.Context) (*http.Transport, error) {
 	u, e := url.Parse(c.Base)
 	if e != nil || u.Hostname() == "" {
@@ -176,184 +159,20 @@ func upstreamLimit() int64 {
 	return max(64<<10, min(64<<20, limit))
 }
 
-// request does one bounded round trip without environment proxies or redirects.
-func (c Client) request(ctx context.Context, tr *http.Transport, method, op string, params url.Values, data any) (Payload, int) {
-	timeout := 3 * time.Second
-	if method != "GET" || op == "config" {
-		timeout = 8 * time.Second
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	endpoint := c.Base + "/api/gyre/" + op
-	if len(params) > 0 {
-		endpoint += "?" + params.Encode()
-	}
-	var body io.Reader
-	if data != nil {
-		b, e := json.Marshal(data)
-		if e != nil {
-			return nil, 400
-		}
-		body = bytes.NewReader(b)
-	}
-	req, e := http.NewRequestWithContext(ctx, method, endpoint, body)
-	if e != nil {
-		return nil, 400
-	}
-	if c.token != "" {
-		req.Header.Set("X-Alas-Gyre-Token", c.token)
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, e := tr.RoundTrip(req)
-	if e != nil {
-		return nil, 502
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, resp.StatusCode
-	}
-	limit := upstreamLimit()
-	b, e := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if e != nil || int64(len(b)) > limit {
-		return nil, 502
-	}
-	var result Payload
-	decoder := json.NewDecoder(bytes.NewReader(b))
-	decoder.UseNumber()
-	if !json.Valid(b) || decoder.Decode(&result) != nil || result == nil {
-		return nil, 502
-	}
-	return result, resp.StatusCode
-}
-
-// Probe only submits a credential after the endpoint has rejected anonymous access.
-func (c Client) Probe(ctx context.Context, legacy bool) Payload {
-	if c.IsRedawn() {
-		return c.probeRedawn(ctx)
-	}
-	out := Payload{"base_url": c.Base, "ok": false, "token_configured": c.token != "", "state": "unreachable", "companion_version": Version()}
-	tr, e := c.Transport(ctx)
-	if e != nil {
-		if errors.Is(e, errTarget) {
-			out["state"] = "invalid_url"
-		}
-		return out
-	}
-	op := "health"
-	anon := Client{Base: c.Base}
-	data, status := anon.request(ctx, tr, "GET", op, nil, nil)
-	if status == 404 && legacy {
-		op = "status"
-		data, status = anon.request(ctx, tr, "GET", op, nil, nil)
-	}
-	out["status_code"] = status
-	switch {
-	case data != nil:
-		out["state"] = "unprotected"
-	case status != 401 && status != 403:
-		if status != 502 {
-			out["state"] = "http_error"
-		}
-	case c.token == "":
-		out["state"] = "token_missing"
-	default:
-		// A challenged endpoint has already received the credential. Never continue to a different port.
-		out["state"] = "invalid_response"
-		data, status = c.request(ctx, tr, "GET", op, nil, nil)
-		out["status_code"] = status
-		if status == 401 || status == 403 {
-			out["state"] = "token_invalid"
-			return out
-		}
-		if data == nil || op == "health" && (data["ok"] != true || data["overlay"] != true) || op == "status" && data["status"] == nil {
-			return out
-		}
-		v, _ := data["version"].(string)
-		if v == "" {
-			v, _ = data["gyre_overlay_version"].(string)
-		}
-		out["runtime_version"] = v[:min(len(v), 40)]
-		out["ok"] = true
-		out["state"] = "connected"
-	}
-	return out
-}
-
-// Do restricts management operations to the known Runtime API.
+// Do runs a management operation without a delayed permission callback.
 func (c Client) Do(ctx context.Context, op, name, target string, data any) (Payload, int) {
 	return c.Authorized(ctx, op, name, target, data, nil)
 }
 
-// Authorized rechecks delayed actions after DNS resolution and before writing to the Runtime.
-func (c Client) Authorized(ctx context.Context, op, name, target string, data any, allowed func() bool) (Payload, int) {
-	if c.IsRedawn() {
-		return c.redawnDo(ctx, op, name, target, data, allowed)
-	}
-	if c.token == "" {
-		return nil, 400
-	}
-	params := url.Values{}
-	if op != "configs" {
-		if name == "" || Name(name) != name {
-			return nil, 400
-		}
-		params.Set("config", name)
-	}
-	method := "GET"
-	switch op {
-	case "config":
-		if data != nil {
-			if target == "" || Name(target) != target {
-				return nil, 400
-			}
-			params.Set("target", target)
-			method = "PUT"
-			data = Payload{"data": data}
-		}
-	case "config-fields":
-		if data != nil {
-			method = "PUT"
-		}
-	case "config-fields/validate":
-		method = "POST"
-	case "configs", "status":
-	case "start", "stop", "restart":
-		method = "POST"
-	default:
-		return nil, 400
-	}
-	tr, e := c.Transport(ctx)
-	if e != nil {
-		return nil, 502
-	}
-	if allowed != nil && !allowed() {
-		return nil, 403
-	}
-	obj, status := c.request(ctx, tr, method, op, params, data)
-	if obj != nil && obj["ok"] == false {
-		return nil, 502
-	}
-	if v, ok := obj["config"].(string); ok && v != name && v != target {
-		return nil, 502
-	}
-	return obj, status
-}
-
-// Catalog filters invalid and repeated remote filenames before displaying them.
+// Catalog exposes only names from the validated native instance list.
 func (c Client) Catalog(ctx context.Context) ([]string, bool) {
-	out := []string{}
-	data, _ := c.Do(ctx, "configs", "", "", nil)
-	names, ok := data["configs"].([]any)
-	seen := map[string]bool{}
-	for _, v := range names {
-		n, _ := v.(string)
-		n = Name(n)
-		if n != "" && !seen[n] {
-			seen[n] = true
-			out = append(out, n)
-		}
+	if c.Base == "" {
+		return []string{}, false
 	}
-	return out, ok
+	rows, err := c.instances(ctx, false)
+	names := make([]string, 0, len(rows))
+	for _, row := range rows {
+		names = append(names, textField(row, "name"))
+	}
+	return names, err == nil
 }

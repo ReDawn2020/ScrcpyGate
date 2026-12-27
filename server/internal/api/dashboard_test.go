@@ -3,8 +3,6 @@ package api
 import (
 	"encoding/json"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/audit"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -102,28 +100,39 @@ func TestDashboardAndAudit(t *testing.T) {
 	}
 }
 
+// A pre-native binding is still readable, but cannot be sent as a scheduler target.
+func TestRetiredBindingSnapshot(t *testing.T) {
+	s, db := fixture(t)
+	sid, key := adminSession(t, s)
+	if _, err := db.Exec(`INSERT INTO devices(id,name,address,created_at) VALUES('old','demo','10.0.0.7:5555','today');
+		INSERT INTO user_alas_configs(username,device_id,config_name,config_key,can_run,updated_at) VALUES('admin','old','a.b','a.b',1,0)`); err != nil {
+		t.Fatal(err)
+	}
+	query := "?device_id=" + db.PublicID("old") + "&config=a.b"
+	for _, path := range []string{"/api/workbench/snapshot", "/api/alas/status", "/api/admin/alas"} {
+		w := call(s, "GET", path+query, "", sid, "")
+		if w.Code != 200 || !strings.Contains(w.Body.String(), `"status":"disabled"`) || !strings.Contains(w.Body.String(), "a.b") {
+			t.Fatalf("%s: status %d or missing disabled binding", path, w.Code)
+		}
+	}
+	if w := call(s, "POST", "/api/alas/toggle", `{"config":"a.b","action":"start"}`, sid, key); w.Code != 400 {
+		t.Fatal("non-native target accepted", w.Code)
+	}
+}
+
 // TestDisabledAlasIsHiddenAndCanBeEnabledDynamically checks workbench visibility and runtime gating.
 func TestDisabledAlasIsHiddenAndCanBeEnabledDynamically(t *testing.T) {
 	s, db := fixture(t)
 	sid, _ := adminSession(t, s)
 	var requests atomic.Int32
-	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	setupRedawn(t, s, func(method string, params M) any {
 		requests.Add(1)
-		if r.URL.Path == "/api/gyre/configs" {
-			_, _ = w.Write([]byte(`{"configs":["demo"]}`))
-			return
+		if method != "instances.list" {
+			t.Error("unexpected dashboard RPC", method)
 		}
-		http.NotFound(w, r)
-	}))
-	defer runtime.Close()
-	if err := db.Provision(); err != nil {
-		t.Fatal(err)
-	}
-	token, err := db.Seal("v1:", "demo-token")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Save(map[string]string{"alas_base_url": runtime.URL, "alas_token": token}); err != nil {
+		return []M{{"name": "demo", "status": "running"}}
+	})
+	if err := db.Save(map[string]string{"alas_enabled": "false"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -136,7 +145,13 @@ func TestDisabledAlasIsHiddenAndCanBeEnabledDynamically(t *testing.T) {
 		t.Fatal(got.Code, requests.Load(), got.Body)
 	}
 
-	if err := db.Save(map[string]string{"alas_enabled": "true"}); err != nil {
+	if err := db.Save(map[string]string{"alas_enabled": "true", "alas_redawn_ready": "false"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := call(s, "GET", "/api/admin/overview/alas?runtime=1", "", sid, ""); got.Code != 200 || requests.Load() != 0 {
+		t.Fatal("unverified connection used", got.Code, requests.Load(), got.Body)
+	}
+	if err := db.Save(map[string]string{"alas_redawn_ready": "true"}); err != nil {
 		t.Fatal(err)
 	}
 	workbench = call(s, "GET", "/api/workbench/snapshot", "", sid, "")

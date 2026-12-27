@@ -1484,6 +1484,9 @@
       var devicePermissions = (results[2] && results[2].permissions) || [];
       var settings = admin.settings || {};
       var status = admin.status || {};
+      // Only a verified native connection may expose controls, including passwordless localhost.
+      var verified = settings.mode === 'redawn' && settings.token_set === true;
+      var enabled = verified && settings.enabled === true;
       var assignments = perm.assignments || admin.assignments || [];
       var users = (perm.users || []).map(function (u) {
         var deviceIds = u.role === 'admin' ? null : devicePermissions.filter(function (row) {
@@ -1515,11 +1518,12 @@
         var current = byPublicId.get(String(d.device_id)) || d;
         return { id: d.device_id, deviceId: d.device_id, name: d.name, ...deviceConnection(current) };
       });
-      var runtimeConfigs = (status.runtime_configs || []).map(function (name) { return String(name); });
+      var instances = new Set(enabled ? (status.runtime_configs || []).map(String) : []);
       function openUrl(name, deviceId) {
+        if (!enabled || !instances.has(name)) return '';
         var query = ['config=' + encodeURIComponent(name)];
         if (deviceId) query.push('device_id=' + encodeURIComponent(deviceId));
-        if (settings.mode === 'redawn') query.push('standalone=1');
+        query.push('standalone=1');
         return '/alas/embed/?' + query.join('&');
       }
       // 逐配置状态:每行显示各自状态,而不是共享同一个总体状态。
@@ -1531,7 +1535,7 @@
         var own = statusByConfig[name];
         if (!own && status.config === name) own = status;
         if (!own) return { status: 'unknown', task: '', error: '' };
-        var updating = settings.mode === 'redawn' && ['starting', 'stopping', 'updating'].indexOf(own.status) >= 0;
+        var updating = ['starting', 'stopping', 'updating'].indexOf(own.status) >= 0;
         return { status: updating ? own.status : dashboardAlasEntry(own, null, null).code, task: own.task || '', error: own.error || '' };
       }
       var configSeen = Object.create(null);
@@ -1545,20 +1549,18 @@
           configId: a.config_name,
           name: a.config_name,
           displayName: a.config_name,
-          task: own.task || (settings.mode === 'redawn' ? '—' : '自动化任务'),
-          inRuntime: runtimeConfigs.indexOf(a.config_name) >= 0,
+          task: own.task || '—',
+          inCatalog: instances.has(a.config_name),
           device: a.device_id || '',
           deviceId: a.device_id || '',
           bound: true,
-          runtime: own.status,
           status: own.status,
-          stopReason: own.error,
+          error: own.error,
           openUrl: openUrl(a.config_name, a.device_id || '')
         });
       });
-      // 目录始终并入 Runtime 配置:未建立关联的显示"未分配",
-      // 管理员面板的自动授权清单也因此始终覆盖全部 Runtime 配置。
-      runtimeConfigs.forEach(function (name) {
+      // 目录包含所有原生实例，尚未建立关联的实例也可由管理员维护。
+      instances.forEach(function (name) {
         if (configSeen[name]) return;
         configSeen[name] = true;
         var own = configStatusOf(name);
@@ -1567,14 +1569,13 @@
           configId: name,
           name: name,
           displayName: name,
-          task: own.task || (settings.mode === 'redawn' ? '—' : '自动化任务'),
-          inRuntime: true,
+          task: own.task || '—',
+          inCatalog: true,
           bound: false,
           device: '',
           deviceId: '',
-          runtime: own.status,
           status: own.status,
-          stopReason: own.error,
+          error: own.error,
           openUrl: openUrl(name, '')
         });
       });
@@ -1605,10 +1606,9 @@
       });
       var statusLabel = status.status || '—';
       // A verified native WebUI with an empty catalog has no instance status.
-      var emptyWebui = settings.mode === 'redawn' && settings.enabled && settings.token_set &&
-        !runtimeConfigs.length && status.status === 'unknown' && status.ok !== false && !status.error;
-      var connection = status.connection_state || (emptyWebui ? 'connected' : alasConnState(status.status));
-      var summary = '服务' + (settings.enabled ? '已启用' : '未启用') + ' · 绑定 ' + configs.length + ' 个配置';
+      var emptyWebui = enabled && !instances.size && status.status === 'unknown' && status.ok !== false && !status.error;
+      var connection = verified ? status.connection_state || (emptyWebui ? 'connected' : alasConnState(status.status)) : 'unchecked';
+      var summary = '服务' + (enabled ? '已启用' : '未启用') + ' · 绑定 ' + configs.length + ' 个配置';
       return {
         ok: true,
         users: users,
@@ -1616,26 +1616,14 @@
         configs: configs,
         relations: relations,
         assignments: relations,
-         serviceEnabled: settings.enabled === true,
-         enabled: settings.enabled === true,
-         workbenchAlasVisible: settingBoolean(
-           settings.workbench_alas_visible !== undefined
-             ? settings.workbench_alas_visible
-             : settings.workbenchAlasVisible,
-           true
-         ),
-         mode: settings.mode || (settings.base_url || settings.token_set || settings.enabled ? 'gyre' : 'redawn'),
-         openUrl: settings.mode === 'redawn' && settings.enabled && settings.token_set ? '/alas/embed/?standalone=1' : '',
-         runtimeUrl: settings.base_url || '',
-         redawnUrl: settings.redawn_url || '',
-         gyreUrl: settings.gyre_url || '',
+        serviceEnabled: enabled,
+        workbenchAlasVisible: settingBoolean(settings.workbench_alas_visible, true),
+        openUrl: enabled ? '/alas/embed/?standalone=1' : '',
+        webuiUrl: settings.mode === 'redawn' ? settings.redawn_url || settings.base_url || '' : '',
+        verified: verified,
+        credentialKey: settings.token_key || null,
         connState: connection,
         connection: { state: connection, status: status.status },
-        tokenConfigured: settings.token_set === true,
-        hasToken: settings.token_set === true,
-        // 服务端 ALAS Token 加密密钥状态（仅布尔与来源）：缺失时页面提前提示，
-        // 而不是等保存 Token 时收到 400。旧服务端没有该字段时为 null，页面不提示。
-        tokenKey: settings.token_key || settings.tokenKey || null,
         lastCheckText: status.checked_at ? fmtTs(status.checked_at) : '—',
         syncedAt: status.checked_at ? fmtTs(status.checked_at) : '—',
         statusLabel: statusLabel,
@@ -6894,15 +6882,12 @@
     return adaptAlasOverview({ refresh: !!(opts && opts.query && opts.query.refresh) });
   }
 
-  // A connection test and a save must address the same upstream with the
-  // same credential. Never forward a token as a WebUI password or vice versa.
+  // Test and save the same WebUI address. A blank field never replaces a saved password.
   function alasConnectionPayload(body) {
-    var req = {};
-    if (body.mode) req.mode = body.mode;
-    if (body.runtimeUrl !== undefined) req.base_url = body.runtimeUrl;
-    if (body.mode === 'redawn') {
-      if (body.webui_password) req.webui_password = body.webui_password;
-    } else if (body.token) req.api_token = body.token;
+    if (body.mode !== 'redawn') throw unsupportedError('WebUI 连接失败');
+    var req = { mode: 'redawn' };
+    if (body.base_url !== undefined) req.base_url = body.base_url;
+    if (body.webui_password) req.webui_password = body.webui_password;
     return req;
   }
 
@@ -6913,7 +6898,7 @@
     var workbenchVisible = body.workbenchAlasVisible;
     if (workbenchVisible === undefined) workbenchVisible = body.workbench_alas_visible;
     if (workbenchVisible !== undefined) req.workbench_alas_visible = settingBoolean(workbenchVisible, true);
-    if (body.clearToken) req.clear_token = true;
+    if (body.clear_token) req.clear_token = true;
     return apiPut('/api/admin/alas', req).then(function (r) {
       return requireSuccessful(r, '连接设置保存失败') || { ok: true };
     });
@@ -6922,11 +6907,12 @@
   function handlerAlasConfigAction(opts) {
     var params = (opts && opts.params) || {};
     var body = (opts && opts.body) || {};
+    if (body.action !== 'start' && body.action !== 'stop') return handlerUnsupported('ALAS 配置操作失败');
     var configName = body.configId || params.id || body.config_name;
     return apiPost('/api/admin/alas/toggle', {
       config_name: configName,
       device_id: body.deviceId || body.device_id || '',
-      action: body.action || 'toggle'
+      action: body.action
     }).then(function (r) { return requireSuccessful(r, 'ALAS 配置操作失败'); });
   }
 
@@ -7010,20 +6996,12 @@
       var d = (payload && payload.data && typeof payload.data === 'object') ? payload.data : (payload || {});
       return {
         state: d.state || (d.ok ? 'connected' : 'unreachable'),
-        status: d.state || '',
-        checkedAt: new Date().toLocaleString(),
-        runtimeVersion: d.runtime_version || '',
-        companionVersion: d.companion_version || '',
-        tokenConfigured: d.token_configured === true,
-        baseUrl: d.base_url || ''
+        checkedAt: new Date().toLocaleString()
       };
     }).catch(function (error) {
-      var status = error && error.detail && error.detail.status;
       return {
         state: error && error.code === 'TIMEOUT' ? 'timeout' : 'unreachable',
-        status: String(status || ''),
-        checkedAt: new Date().toLocaleString(),
-        tokenConfigured: false
+        checkedAt: new Date().toLocaleString()
       };
     });
   }
@@ -7048,11 +7026,11 @@
           name: c.config_name,
           config_name: c.config_name,
           displayName: c.config_name,
-          task: '自动化任务',
+          task: c.task || '—',
           can_run: c.can_run === true,
           can_edit: c.can_edit === true,
           is_default: c.is_default === true,
-          // 管理员没有绑定时后端会回退到 Runtime 配置目录，这不是绑定关系；
+          // 管理员没有绑定时后端会回退到原生实例目录，这不是绑定关系；
           // 顶部 ALAS 状态项据此判断「未绑定不显示」。
           admin_fallback: c.admin_fallback === true,
           state: 'stopped',
@@ -7089,10 +7067,11 @@
 
   function handlerAlasToggle(opts) {
     var body = (opts && opts.body) || {};
+    if (body.action !== 'start' && body.action !== 'stop') return handlerUnsupported('ALAS 操作失败');
     return apiPost('/api/alas/toggle', {
       config_name: body.config_name || body.config_id,
       device_id: body.device_id,
-      action: body.action || 'toggle'
+      action: body.action
     }).then(function (r) { return requireSuccessful(r, 'ALAS 操作失败'); });
   }
 
@@ -7399,12 +7378,11 @@
     return apiPost('/api/admin/login-guard/unlock', { key: body.key });
   }
 
-  /* 账户到期策略：只读写 /api/admin/settings 里的两个字段，其余设置保持不变。 */
+  /* 账户到期策略：只读写提醒提前天数，其余设置保持不变。 */
   function accountPolicyPayload(payload) {
     var settings = (payload && payload.settings) || payload || {};
     return {
-      expiryReminderDays: settings.expiryReminderDays == null ? 3 : Number(settings.expiryReminderDays),
-      stopAlasOnExpiry: settings.stopAlasOnExpiry === true || settings.stopAlasOnExpiry === 'true'
+      expiryReminderDays: settings.expiryReminderDays == null ? 3 : Number(settings.expiryReminderDays)
     };
   }
 
@@ -7416,7 +7394,6 @@
     var body = (opts && opts.body) || {};
     var request = {};
     if (body.expiryReminderDays !== undefined) request.expiryReminderDays = Number(body.expiryReminderDays);
-    if (body.stopAlasOnExpiry !== undefined) request.stopAlasOnExpiry = !!body.stopAlasOnExpiry;
     if (!Object.keys(request).length) return handlerUnsupported('没有需要保存的账户策略');
     return apiPut('/api/admin/settings', request).then(function (payload) { return accountPolicyPayload(payload); });
   }
@@ -7902,7 +7879,7 @@
     'quality.presets.create': function (opts) { return handlerQualityPresets('create', opts); },
     'quality.presets.update': function (opts) { return handlerQualityPresets('update', opts); },
     'quality.presets.delete': function (opts) { return handlerQualityPresets('delete', opts); },
-    // 设备 ↔ Runtime 配置配对（只读）：用户页「选设备自动带出配置 / 选配置自动带出设备」用。
+    // 设备 ↔ 原生实例配对（只读）：用户页「选设备自动带出配置 / 选配置自动带出设备」用。
     'alas.configMatches': function () { return apiGet('/api/admin/alas/config-matches'); },
     'alas.configs': handlerAlasConfigs,
     'alas.status': handlerAlasStatus,
@@ -7951,8 +7928,18 @@
     },
     'logs.integrity': handlerLogsIntegrity,
     'alas.setup': function (opts) {
-      return apiRequest('/api/admin/alas/setup', { method: opts.body ? 'POST' : 'GET', body: opts.body,
-        force: true, cache: false, coalesce: false, timeout: opts.body && ['install', 'start'].indexOf(opts.body.action) >= 0 ? 110000 : 25000 });
+      var body;
+      if (opts.body) {
+        var action = opts.body.action;
+        if (opts.body.mode !== 'redawn' || (action !== 'connect' && action !== 'skip')) return handlerUnsupported('WebUI 连接失败');
+        body = { mode: 'redawn', action: action };
+        if (action === 'connect') {
+          body.url = opts.body.url;
+          if (opts.body.webui_password) body.webui_password = opts.body.webui_password;
+        }
+      }
+      return apiRequest('/api/admin/alas/setup', { method: body ? 'POST' : 'GET', body: body,
+        force: true, cache: false, coalesce: false, timeout: 25000 });
     },
     'alas.overview': handlerAlasOverview,
     'alas.redawnVisibility': function (opts) {
@@ -7977,7 +7964,7 @@
     'alas.grid.status': function () {
       return apiRequest('/api/admin/overview/alas', { force: true, cache: false });
     },
-    // 打开 ALAS 管理页时扫一次：按 ALAS 配置里的模拟器 ADB 地址补齐缺失的管理员关联。
+    // 仅在管理员明确操作时，按模拟器 ADB 地址补齐缺失的管理员关联。
     'alas.autoBind': function () {
       return apiPost('/api/admin/alas/auto-bind', {}).then(function (payload) { return payload || { ok: true }; });
     },

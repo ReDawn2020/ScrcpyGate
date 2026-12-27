@@ -421,9 +421,8 @@ async def revoke_expired_user_connections(
     registry: UserConnectionRegistry = account_connections,
     code: int = ACCOUNT_EXPIRED_CLOSE_CODE,
     reason: str = ACCOUNT_EXPIRED_CLOSE_REASON,
-    after_revoke: Callable[[tuple[str, ...]], object] | None = None,
 ) -> int:
-    """Revoke registered connections before offering any optional follow-up."""
+    """Close registered connections for accounts whose access has expired."""
 
     def query_in_worker() -> tuple[str, ...] | Awaitable[ExpiredUsernames]:
         result = expired_usernames_query()
@@ -434,15 +433,7 @@ async def revoke_expired_user_connections(
     result = await asyncio.to_thread(query_in_worker)
     if inspect.isawaitable(result):
         result = await result
-    usernames = tuple(result or ())
-    closed = await registry.close_many(usernames, code=code, reason=reason)
-    if usernames and after_revoke is not None:
-        try:
-            # This callback only submits work; it never calls the Runtime.
-            after_revoke(usernames)
-        except Exception:
-            log.exception("ACCOUNT_EXPIRATION_FOLLOWUP_ENQUEUE_FAILED")
-    return closed
+    return await registry.close_many(tuple(result or ()), code=code, reason=reason)
 
 
 async def account_expiration_monitor(
@@ -453,7 +444,6 @@ async def account_expiration_monitor(
     code: int = ACCOUNT_EXPIRED_CLOSE_CODE,
     reason: str = ACCOUNT_EXPIRED_CLOSE_REASON,
     maintenance: Callable[[], object] | None = None,
-    after_revoke: Callable[[tuple[str, ...]], object] | None = None,
 ) -> None:
     """Periodically revoke WebSockets belonging to expired accounts.
 
@@ -470,7 +460,6 @@ async def account_expiration_monitor(
                 registry=registry,
                 code=code,
                 reason=reason,
-                after_revoke=after_revoke,
             )
         except asyncio.CancelledError:
             raise

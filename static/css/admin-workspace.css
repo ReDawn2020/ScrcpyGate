@@ -99,8 +99,6 @@
 .page-devices .dev-maintenance { padding-top:4px; }
 .page-devices .dev-card.admin-disclosure > summary { padding:12px 16px; flex-wrap:nowrap; }
 .page-devices .dev-card.admin-disclosure > summary > div { display:grid; gap:2px; min-width:0; overflow-wrap:anywhere; }
-.page-alas .alas-features-hint { max-width:80ch; line-height:1.7; }
-.page-alas .alas-visibility-warning { color:var(--admin-text); }
 
 /* Quality: a compact save dock, with change details available on demand. */
 .page-quality .quality-actions .change-box { flex:1 1 260px; }

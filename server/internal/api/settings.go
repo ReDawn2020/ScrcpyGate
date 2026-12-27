@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-var siteKeys = map[string]string{"systemName": "ui_system_name", "language": "ui_language", "themeMode": "ui_theme_mode", "expiryReminderDays": "expiry_reminder_days", "stopAlasOnExpiry": "stop_alas_on_expiry", "logRetentionDays": "log_retention_days", "runtimeRetentionDays": "runtime_retention_days", "accessLogEnabled": "access_log_enabled", "accessRetentionDays": "access_retention_days", "geoMode": "geo_mode", "geoAllowedCountries": "geo_allowed_countries", "geoUnknownAction": "geo_unknown_action", "geoAllowCidrs": "geo_allow_cidrs"}
-var siteDefaults = M{"systemName": "ScrcpyGate", "language": "", "themeMode": "system", "expiryReminderDays": 3, "stopAlasOnExpiry": false, "logRetentionDays": 30, "runtimeRetentionDays": 30, "accessLogEnabled": false, "accessRetentionDays": 7, "geoMode": "off", "geoAllowedCountries": "CN", "geoUnknownAction": "deny", "geoAllowCidrs": ""}
+var siteKeys = map[string]string{"systemName": "ui_system_name", "language": "ui_language", "themeMode": "ui_theme_mode", "expiryReminderDays": "expiry_reminder_days", "logRetentionDays": "log_retention_days", "runtimeRetentionDays": "runtime_retention_days", "accessLogEnabled": "access_log_enabled", "accessRetentionDays": "access_retention_days", "geoMode": "geo_mode", "geoAllowedCountries": "geo_allowed_countries", "geoUnknownAction": "geo_unknown_action", "geoAllowCidrs": "geo_allow_cidrs"}
+var siteDefaults = M{"systemName": "ScrcpyGate", "language": "", "themeMode": "system", "expiryReminderDays": 3, "logRetentionDays": 30, "runtimeRetentionDays": 30, "accessLogEnabled": false, "accessRetentionDays": 7, "geoMode": "off", "geoAllowedCountries": "CN", "geoUnknownAction": "deny", "geoAllowCidrs": ""}
 
 // siteValues converts stored strings to the types consumed by the administration form.
 func (s *Server) siteValues() M {
@@ -103,7 +103,7 @@ func siteUpdates(input M) (map[string]string, bool) {
 		case "expiryReminderDays":
 			n, e := strconv.Atoi(raw)
 			valid = e == nil && n >= 0 && n <= 90
-		case "accessLogEnabled", "stopAlasOnExpiry":
+		case "accessLogEnabled":
 			b, e := strconv.ParseBool(raw)
 			raw = strconv.FormatBool(b)
 			valid = e == nil
@@ -207,7 +207,7 @@ func (s *Server) importSections(payload M, changes map[string]string) (M, bool) 
 		if !ok {
 			return nil, false
 		}
-		if len(data) == 0 {
+		if len(data) == 0 && key != "alas" {
 			continue
 		}
 		values := map[string]string{}
@@ -218,48 +218,36 @@ func (s *Server) importSections(payload M, changes map[string]string) (M, bool) 
 			values, ok = menuUpdates(s.workbenchMenu(true), data)
 		case "alas":
 			v, e := s.runtimeSettings()
-			if e != nil {
+			if e != nil || data["mode"] != "redawn" {
 				return nil, false
 			}
 			for k, raw := range data {
 				switch k {
-				case "token", "api_token", "clear_token", "webui_password", redawnSecretKey, "alas_redawn_ready", "alas_token":
-					return nil, false
-				case "mode", "gyre_url", "redawn_url":
-					// These fields describe the export. Only connection setup can
-					// switch modes or change a stored native or inactive address.
-					if raw != v.public()[k] {
-						return nil, false
-					}
-				case "base_url":
+				case "mode", "token_set", "gyre_url":
+					// Old native backups include an inactive URL. Never restore it or the verification flag.
+				case "base_url", "redawn_url":
 					addr, valid := raw.(string)
 					if !valid {
 						return nil, false
 					}
-					if addr == "" {
-						addr = alas.DefaultURL
-					}
-					if v.mode == "redawn" {
-						c, e := alas.NewRedawnClient(addr, "")
-						if e != nil || c.Base != v.client.Base {
-							return nil, false
-						}
-						continue
-					}
-					c, e := alas.NewClient(addr, "")
-					if e != nil || c.Base != v.client.Base && v.gyreSet {
+					c, e := alas.NewRedawnClient(addr, "")
+					if e != nil || c.Base != v.client.Base {
 						return nil, false
 					}
-					values["alas_base_url"] = c.Base
 				case "enabled", "workbench_alas_visible":
 					b, valid := raw.(bool)
 					if !valid {
 						return nil, false
 					}
 					if k == "enabled" {
+						if b && (!v.redawnReady || v.keyFailed) {
+							return nil, false
+						}
 						k = "alas_enabled"
 					}
 					values[k] = strconv.FormatBool(b)
+				default:
+					return nil, false
 				}
 			}
 		}

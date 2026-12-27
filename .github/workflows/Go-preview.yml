@@ -45,13 +45,11 @@ jobs:
           SG_PYTHON_INTEROP: '1'
           SG_RTC_INTEROP: '1'
           WEB_SCRCPY_DATA_DIR: ${{ runner.temp }}/sg-go-tests
-          SG_BUNDLE_ZIP: ${{ runner.temp }}/alas-runtime.zip
         run: |
           python -m pip install -r requirements-dev.txt
           mkdir -p "$WEB_SCRCPY_DATA_DIR"
           python -m tools.export_panel --check
           python -m tools.export_runtime --check
-          go -C server run ./cmd/alas-package > "$SG_BUNDLE_ZIP"
           python -m unittest discover -s tools -p 'check_*.py'
           node --test tools/check_*.js
           for module in server rtc; do
@@ -60,6 +58,11 @@ jobs:
             go -C "$module" test -mod=readonly -race -count=1 -cover ./...
             go -C "$module" vet -mod=readonly ./...
           done
+      - name: Exercise native ReDawnUI on both backends
+        run: |
+          python tools/check_redawn_integration.py --python
+          go -C server build -mod=readonly -o "$RUNNER_TEMP/scrcpygate" ./cmd/scrcpygate
+          python tools/check_redawn_integration.py --go "$RUNNER_TEMP/scrcpygate"
   container:
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -89,19 +92,9 @@ jobs:
               compose exec -T bridge python -c 'import os, onepush, workers.onepush.sender; assert os.geteuid() != 0'
               compose exec -T bridge test -s /app/app/codec/codec-probe.jar
               compose exec -T bridge test -x /app/bin/sg-bridge
-              compose cp bridge:/app/build/alas-runtime.zip "$RUNNER_TEMP/alas-runtime.zip"
+              compose exec -T bridge test -s /app/static/shared/redawn-embed.js
+              compose exec -T bridge test -s /app/static/shared/redawn-policy.json
             fi
             compose stop "$mode"
           done
           docker run --rm sg-go-preview:local python -m app.cli geo-status | python3 -c 'import json, sys; assert json.load(sys.stdin)["ok"]'
-          python3 - "$RUNNER_TEMP/alas-runtime.zip" <<'PY'
-          import hashlib, json, pathlib, sys, zipfile
-          source = pathlib.Path("server/internal/alas/bundle")
-          with zipfile.ZipFile(sys.argv[1]) as bundle:
-              hashes = json.loads(bundle.read("manifest.json"))["sha256"]
-              assert set(bundle.namelist()) == set(hashes) | {"manifest.json"}
-              assert {"launcher.py", "overlay/sitecustomize.py", "overlay/scrcpygate_runtime.py"} <= hashes.keys()
-              for name, digest in hashes.items():
-                  data = bundle.read(name)
-                  assert hashlib.sha256(data).hexdigest() == digest and data == (source / name).read_bytes()
-          PY

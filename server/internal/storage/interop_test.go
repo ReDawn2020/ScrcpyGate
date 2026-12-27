@@ -29,7 +29,7 @@ func TestPythonRoundTrip(t *testing.T) {
 	}
 	sid := python(`from app import storage as s, alas_secrets as a
 s.init_db()
-s.set_settings({"alas_token":a.encrypt_token("sample"),"push_onepush_config":a.encrypt_push_config("test"),
+s.set_settings({"push_onepush_config":a.encrypt_push_config("test"),
                 a.REDAWN_PASSWORD_SETTING:a.encrypt_token(" 原生 WebUI ")})
 print(s.create_session("admin")["sid"])`)
 	db, e := Open(dir)
@@ -41,7 +41,7 @@ print(s.create_session("admin")["sid"])`)
 	if e = db.QueryRow("SELECT password_hash FROM users JOIN sessions USING(username) WHERE sid=?", Digest(sid)).Scan(&hash); e != nil || !CheckPassword("admin-reference-test", hash) {
 		t.Fatal("legacy session", e)
 	}
-	for k, prefix := range map[string]string{"alas_token": "v1:", "push_onepush_config": "p1:", redawnPasswordSetting: "v1:"} {
+	for k, prefix := range map[string]string{"push_onepush_config": "p1:", redawnPasswordSetting: "v1:"} {
 		value, e := db.Unseal(prefix, db.Setting(k, ""))
 		if e != nil {
 			t.Fatal(e)
@@ -61,9 +61,8 @@ print(s.create_session("admin")["sid"])`)
 	python(`from app import storage as s, alas_secrets as a
 s.init_db()
 assert s.authenticate("admin","new-test-password")
-values=s.get_settings(["alas_token","push_onepush_config",a.REDAWN_PASSWORD_SETTING])
+values=s.get_settings(["push_onepush_config",a.REDAWN_PASSWORD_SETTING])
 assert a.decrypt_token(values[a.REDAWN_PASSWORD_SETTING])[0]==" 原生 WebUI 2"
-assert a.decrypt_token(values["alas_token"])[0]=="sample2"
 assert a.decrypt_push_config(values["push_onepush_config"])=="test2"`)
 }
 

@@ -18,15 +18,9 @@ RUN set -eu; \
       cp "$dir/LICENSE" "/licenses/$name"; \
     done
 
-# Generate the public companion on the build host. This command imports only the Go standard library.
+FROM rtc-build AS go-build
 WORKDIR /src/server
 COPY server/go.mod server/go.sum ./
-COPY server/cmd/alas-package/ cmd/alas-package/
-COPY server/internal/alas/package.go internal/alas/
-COPY server/internal/alas/bundle/ internal/alas/bundle/
-RUN GOPROXY=off go run ./cmd/alas-package > /src/alas-runtime.zip
-
-FROM rtc-build AS go-build
 RUN go mod download && go mod verify
 COPY server/cmd/scrcpygate/ cmd/scrcpygate/
 COPY server/internal/ internal/
@@ -57,7 +51,6 @@ COPY --from=go-build /src/scrcpygate /app/bin/scrcpygate
 COPY --from=go-build /go-licenses/ /app/licenses/server/
 COPY --from=rtc-build /src/build/rtc/ /app/bin/
 COPY --from=rtc-build /licenses/ /app/licenses/rtc/
-COPY --from=rtc-build /src/alas-runtime.zip /app/build/alas-runtime.zip
 COPY app/__init__.py app/alas_network.py app/alas_response.py app/
 COPY app/codec/codec-probe.jar app/codec/
 COPY server/cmd/scrcpygate/cli.py app/cli.py
@@ -101,7 +94,6 @@ RUN python -m venv /app/venv && \
     fi
 
 COPY --from=rtc-build /src/build/rtc/ /app/bin/
-COPY --from=rtc-build /src/alas-runtime.zip /app/build/alas-runtime.zip
 COPY --from=rtc-build /licenses/ /app/licenses/rtc/
 COPY app/ app/
 COPY workers/onepush/ workers/onepush/

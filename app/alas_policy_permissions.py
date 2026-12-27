@@ -1,78 +1,42 @@
-"""Pure query and static-resource permission helpers for ALAS Embed."""
+"""Entry selectors and the authenticated scope of a native panel request."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from dataclasses import dataclass
 
 
 CONFIG_QUERY_KEYS = ("config", "name", "config_name")
-# ``sg_ctx`` is the current gateway context key; keep the historical spelling
-# during rollout so cached URLs cannot leak a context selector upstream.
+# A URL containing any of these selectors is not a context-free asset request.
 SCRCPYGATE_CONTEXT_QUERY_KEYS = frozenset({"device_id", "sg_ctx", "scrcpygate_context"})
-STATIC_PATH_PREFIXES = ("static", "assets", "pywebio_static")
 
 
-def iter_query_items(query_items) -> list[tuple[str, object]]:
-    """Return repeated query items from QueryParams, dicts, or plain pairs."""
-    if hasattr(query_items, "multi_items"):
-        return list(query_items.multi_items())
-    if isinstance(query_items, dict):
-        items: list[tuple[str, object]] = []
-        for key, value in query_items.items():
-            if isinstance(value, (list, tuple)):
-                items.extend((key, item) for item in value)
-            else:
-                items.append((key, value))
-        return items
-    if isinstance(query_items, Iterable):
-        return list(query_items or [])
-    return []
+@dataclass(frozen=True)
+class ProxyDecision:
+    allowed: bool
+    status_code: int = 200
+    config_name: str = ""
+    filtered: bool = False
+    reason: str = ""
+    can_run: bool = True
+    can_edit: bool = True
+    device_context: str = ""
+    gateway_context: str = ""
 
 
-def config_query_values(query_items) -> list[str]:
-    """Return all non-empty config selector values using case-insensitive keys."""
-    return [
-        str(value).strip()
-        for key, value in iter_query_items(query_items)
-        if str(key).lower() in CONFIG_QUERY_KEYS and str(value or "").strip()
-    ]
+def config_query_values(query) -> list[str]:
+    """Keep duplicate and empty selectors so they cannot become implicit access."""
+    return [value.strip() for key, value in query.multi_items() if key.lower() in CONFIG_QUERY_KEYS]
 
 
-def bound_config_query_items(query_items, decision) -> list[tuple[str, object]]:
-    """Forward one canonical config selector for filtered or pinned sessions."""
-    params: list[tuple[str, object]] = []
-    inserted_config = False
-    pin_config = bool(decision.filtered or decision.pin_config)
-    for key, value in iter_query_items(query_items):
-        lowered_key = str(key).lower()
-        if lowered_key in SCRCPYGATE_CONTEXT_QUERY_KEYS:
+def valid_context_selectors(query, gateway_record=None) -> bool:
+    """A context-free URL must not override a tab's device or gateway cookie."""
+    for key in query:
+        if key.lower() not in SCRCPYGATE_CONTEXT_QUERY_KEYS:
             continue
-        if pin_config and lowered_key in CONFIG_QUERY_KEYS:
-            if decision.config_name and not inserted_config:
-                params.append(("config", decision.config_name))
-                inserted_config = True
+        if len(query.getlist(key)) != 1 or not query[key].strip():
+            return False
+        if key == "device_id":
             continue
-        params.append((key, value))
-    if pin_config and decision.config_name and not inserted_config:
-        params.append(("config", decision.config_name))
-    return params
-
-
-def is_readonly_static_request(method: str, path: str) -> bool:
-    """Return whether a request is a context-free, read-only Runtime asset."""
-    if str(method or "GET").upper() not in {"GET", "HEAD"}:
-        return False
-    normalized = str(path or "").replace("\\", "/").lstrip("/")
-    first_segment = normalized.split("/", 1)[0].lower()
-    return normalized.lower() == "favicon.ico" or first_segment in STATIC_PATH_PREFIXES
-
-
-__all__ = [
-    "CONFIG_QUERY_KEYS",
-    "SCRCPYGATE_CONTEXT_QUERY_KEYS",
-    "STATIC_PATH_PREFIXES",
-    "iter_query_items",
-    "config_query_values",
-    "bound_config_query_items",
-    "is_readonly_static_request",
-]
+        if key != "sg_ctx" or not gateway_record or query[key] != gateway_record.context_id:
+            return False
+    return True

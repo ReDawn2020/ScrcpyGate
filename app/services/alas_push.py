@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import hashlib
 import json
 import logging
@@ -24,22 +23,18 @@ def _onepush_text(data: dict) -> str:
 
 
 def _write_onepush(
-    mode: str, name: str, data: dict, value: str, *, before_open: Callable[[], bool] | None = None,
+    name: str, data: dict, value: str, *, before_open: Callable[[], bool] | None = None,
 ) -> bool:
-    if mode == "redawn":
-        # Use the original untrimmed value for optimistic concurrency. Never
-        # send the entire instance or unrelated fields back to ReDawn.
-        if not alas.redawn_writable(name):
-            return False
-        result, _, error = alas.request_api(
-            "onepush", method="PUT", params={"config": name},
-            body={"expected": _onepush_text(data), "value": value}, timeout=6.0, expected_mode=mode,
-            before_open=before_open,
-        )
-        return not error and isinstance(result, dict) and result.get("ok") is True
-    updated = copy.deepcopy(data)
-    updated["Alas"]["Error"]["OnePushConfig"] = value
-    return bool(alas.save_config(name, name, updated, False, expected_mode=mode).get("ok"))
+    # Use the original untrimmed value for optimistic concurrency. Never
+    # send the entire instance or unrelated fields back to ReDawn.
+    if not alas.redawn_writable(name):
+        return False
+    result, _, error = alas.request_api(
+        "onepush", method="PUT", params={"config": name},
+        body={"expected": _onepush_text(data), "value": value}, timeout=6.0,
+        before_open=before_open,
+    )
+    return not error and isinstance(result, dict) and result.get("ok") is True
 
 
 def _parse(text: str) -> dict:
@@ -106,15 +101,14 @@ def clear_managed_config(config_name: str) -> dict:
     last_hash = storage.get_setting(key)
     if not last_hash:
         return {"status": "skipped", "reason": "not_managed"}
-    mode = alas.current_mode()
-    result = alas.get_config(config_name, expected_mode=mode)
+    result = alas.get_config(config_name)
     if not result.get("ok") or not isinstance(result.get("data"), dict):
         return {"status": "error", "reason": "runtime_unavailable"}
     target_data = result["data"]
     current = _onepush_text(target_data).strip()
     if hashlib.sha256(current.encode()).hexdigest() != last_hash:
         return {"status": "skipped", "reason": "manual_config_preserved"}
-    if not _write_onepush(mode, config_name, target_data, "provider: null"):
+    if not _write_onepush(config_name, target_data, "provider: null"):
         return {"status": "error", "reason": "runtime_rejected"}
     storage.set_settings({key: "", f"alas_push_recipient_user:{config_name}": ""})
     log_event(log, "ALAS_PUSH_CONFIG_REMOVED", config=config_name)
@@ -145,8 +139,7 @@ def apply_to_binding(username: str, config_name: str) -> dict:
         return {"status": "skipped", "reason": "no_template_or_source"}
     import yaml
 
-    mode = alas.current_mode()
-    target_result = alas.get_config(config_name, expected_mode=mode)
+    target_result = alas.get_config(config_name)
     if not target_result.get("ok"):
         return {"status": "error", "reason": "runtime_unavailable"}
     target_data = target_result.get("data")
@@ -157,7 +150,7 @@ def apply_to_binding(username: str, config_name: str) -> dict:
     managed = bool(last_hash and hashlib.sha256(current.encode()).hexdigest() == last_hash)
     if current and current != "provider: null" and not managed:
         return {"status": "skipped", "reason": "manual_config_preserved"}
-    source_result = alas.get_config(source, expected_mode=mode)
+    source_result = alas.get_config(source)
     if not source_result.get("ok") or not isinstance(source_result.get("data"), dict):
         return {"status": "error", "reason": "runtime_unavailable"}
     parsed = _parse(_onepush_text(source_result["data"]))
@@ -169,7 +162,7 @@ def apply_to_binding(username: str, config_name: str) -> dict:
 
     if not allowed():
         return {"status": "skipped", "reason": "binding_changed"}
-    if not _write_onepush(mode, config_name, target_data, rendered, before_open=allowed):
+    if not _write_onepush(config_name, target_data, rendered, before_open=allowed):
         return {"status": "error", "reason": "runtime_rejected"}
     storage.set_settings({
         f"alas_push_managed:{config_name}": hashlib.sha256(rendered.encode()).hexdigest(),

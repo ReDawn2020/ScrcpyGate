@@ -347,7 +347,7 @@ func (s *Server) redawnVisibility(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v, err := s.runtimeSettings()
-	if err != nil || !v.activeClient().IsRedawn() {
+	if err != nil || !v.configured() {
 		fail(w, 503, "ReDawnUI unavailable")
 		return
 	}

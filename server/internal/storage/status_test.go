@@ -19,6 +19,17 @@ func TestRotation(t *testing.T) {
 	t.Setenv(keyEnv, "")
 	t.Setenv(keyEnv+"_PREVIOUS", "")
 	t.Setenv(keyEnv+"_FILE", filepath.Join(dir, ".alas-token-encryption-key"))
+	if s.Setting("alas_mode", "absent") != "absent" || s.Setting("alas_token", "absent") != "absent" {
+		t.Fatal("fresh database unexpectedly initialized a runtime or retired credential")
+	}
+	// A retired, unreadable setting must not participate in provisioning or rotation.
+	const retired = "v1:sample-retired"
+	if err := s.Save(map[string]string{"alas_token": retired}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, ".env"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Provision(); err != nil {
 		t.Fatal("fresh Compose mount", err)
 	}
@@ -29,34 +40,47 @@ func TestRotation(t *testing.T) {
 			t.Fatal(m, err)
 		}
 		b, _ := json.Marshal(m)
-		if strings.Contains(string(b), "sample-") {
-			t.Fatal("private values in status")
+		if strings.Contains(string(b), "sample-") || strings.Contains(string(b), "legacy_env") {
+			t.Fatal("private values or obsolete fields in status")
 		}
 	}
 	check("empty", false)
 	old := Token(32)
 	t.Setenv(keyEnv, old)
-	token, _ := s.Seal("v1:", "sample-token")
-	push, _ := s.Seal("p1:", "sample-push")
-	if err := s.Save(map[string]string{"alas_token": token, "push_onepush_config": push}); err != nil {
+	redawn, err := s.Seal("v1:", "sample-redawn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	push, err := s.Seal("p1:", "sample-push")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save(map[string]string{redawnPasswordSetting: redawn, "push_onepush_config": push}); err != nil {
 		t.Fatal(err)
 	}
 	check("current", false)
 	t.Setenv(keyEnv+"_PREVIOUS", old)
 	t.Setenv(keyEnv, Token(32))
 	check("previous", true)
-	current, _ := s.Seal("v1:", "sample-token")
-	if err := s.Save(map[string]string{"alas_token": current}); err != nil {
+	current, err := s.Seal("v1:", "sample-redawn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save(map[string]string{redawnPasswordSetting: current}); err != nil {
 		t.Fatal(err)
 	}
 	check("current", true)
-	if err := s.Save(map[string]string{"alas_token": token}); err != nil {
+	if err := s.Save(map[string]string{redawnPasswordSetting: ""}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Save(map[string]string{"push_onepush_config": "p1:invalid"}); err != nil {
+	check("previous", true) // A push-only site must also rotate before retiring the previous key.
+	if err := s.Save(map[string]string{redawnPasswordSetting: redawn, "push_onepush_config": "p1:invalid"}); err != nil {
 		t.Fatal(err)
 	}
-	if s.RotateCredentials() == nil || s.Setting("alas_token", "") != token {
+	if m, err := s.rotationStatus(); err == nil || m["state"] != "push_unreadable" || m["decryptable"] != false {
+		t.Fatal("unreadable push configuration not detected")
+	}
+	if s.RotateCredentials() == nil || s.Setting(redawnPasswordSetting, "") != redawn {
 		t.Fatal("partial rotation")
 	}
 	if err := s.Save(map[string]string{"push_onepush_config": push}); err != nil {
@@ -67,20 +91,14 @@ func TestRotation(t *testing.T) {
 	}
 	t.Setenv(keyEnv+"_PREVIOUS", "")
 	check("current", false)
-	for k, want := range map[string]string{"alas_token": "sample-token", "push_onepush_config": "sample-push"} {
-		v := s.Setting(k, "")
-		if clear, e := s.Unseal(v[:3], v); e != nil || clear != want {
-			t.Fatal("rotation lost a setting", k)
-		}
+	if clear, e := s.Unseal("v1:", s.Setting(redawnPasswordSetting, "")); e != nil || clear != "sample-redawn" {
+		t.Fatal("rotation lost the native credential")
 	}
-	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("ALAS_GYRE_TOKEN=sample-legacy\n"), 0600); err != nil {
-		t.Fatal(err)
+	if clear, e := s.Unseal("p1:", s.Setting("push_onepush_config", "")); e != nil || clear != "sample-push" {
+		t.Fatal("rotation lost the push configuration")
 	}
-	if status, err := s.rotationStatus(); err == nil || status["legacy_env_token_present"] != true || status["ok"] != false {
-		t.Fatal(status)
-	}
-	if s.RotateCredentials() == nil {
-		t.Fatal("pending legacy token ignored")
+	if s.Setting("alas_token", "") != retired || s.Setting("alas_mode", "absent") != "absent" {
+		t.Fatal("rotation changed an unrelated setting")
 	}
 }
 

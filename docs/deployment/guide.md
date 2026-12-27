@@ -70,77 +70,54 @@ rate and bitrate vary with screen activity and device capabilities. A still scre
 can produce very few frames. A resolution tier such as 720p preserves the device's
 aspect ratio.
 
+For multiple devices, see [Multi-window mirroring (Chinese)](multiview.zh.md).
+
 ## Connect ALAS
 
-**ALAS++ users:** Choose ReDawn (the first-run default), verify your running WebUI's address and password, then bind users to devices and instances. Skip the Runtime helper, package and token steps below. See [ReDawnGate (Chinese)](redawngate.zh.md).
+This branch connects only to a running **native ALAS++ WebUI (ReDawnUI)**. Mirroring works without ALAS. Use the ALAS++ launcher or container to install, update and start the WebUI.
 
-### First visit to ALAS management
+### Upgrading an existing ALAS site
 
-An unconfigured site shows the setup wizard on the first administrator visit. Installing ScrcpyGate, opening the page and refreshing it do not scan, install or start anything. **Skip for now** dismisses the wizard site-wide. Reopen it under **Connection settings → Setup wizard**. For an existing Runtime, choose **Gyre → Enter manually**. The URL and token are saved only after verification.
+1. **Before replacing the old release**, use its own management tools to stop any ALAS instance it managed and disable automatic startup. The new release cannot manage those processes. Stop writers and [back up Gate data](#backups-and-recovery), the old release, `.env`, matching keys and the separate ALAS configuration.
+2. Existing verified native connections keep their URL and password. If the database lacks `alas_mode` or its value is not `redawn`, the connection is **disabled and unverified**, even if old enabled and ready flags remain. Gate does not connect automatically or use a legacy token as a WebUI password.
+3. Bindings still refer to instances by name. Before reconnecting, check each name against the actual account, device grants, shared users, start-on-exit preferences and OnePush templates and recipients. Remove mismatched bindings under **Users & ownership**, then [verify and connect](#verify-and-connect).
+4. To roll back, stop the new Gate and restore the **old release, pre-upgrade data snapshot and matching keys** together. Gate backups do not include remote ALAS data. See also [ReDawnGate (Chinese)](redawngate.zh.md).
 
-On Linux with ALAS and its dependencies already installed, use the helper as an alternative to the manual steps below. Run it as the ALAS user with a trusted directory. Stop the original instance first and check which tasks may resume on startup.
+### Choose a WebUI URL
 
-```sh
-# Optional directory search
-./deploy.sh --runtime scan
-# Replace the sample path and leave this terminal open
-./deploy.sh --runtime assist --root /opt/ALAS
-```
+Start ALAS++ and choose an address reachable from **Gate's network**. Enter only the scheme, host and actual port. Omit paths and credentials.
 
-The helper waits for requests for ten minutes. Click **Check this host → Install Runtime → Start ALAS → Confirm connection** separately. Installation verifies the bundled companion in a private sibling directory and leaves ALAS stopped. Starting ALAS leaves the connection settings unchanged. Exiting preserves completed steps. Without a helper, detection only checks `127.0.0.1:22267` from the ScrcpyGate network namespace.
-
-- The default container is `scrcpygate`. For a native server use `--gate local` with the same Python environment, account and data directory. Use `--python /opt/ALAS/.venv/bin/python` for a custom ALAS interpreter.
-- For bridge networking, supply a reachable private host interface such as `--host 192.168.1.20`. Restrict inbound access and check outbound allowlists. Keep ALAS WebUI off the public internet.
-- For upstream host-network Compose use `--service ALAS` with a prebuilt image and no unmanaged container for that service. The helper does not install ALAS or its dependencies.
-- Replace `assist` with `status`, `stop` or `rollback` using the same options to inspect, stop or archive the managed instance. Protect archives containing plaintext tokens. Disable the connection separately in the admin panel.
-
-### 1. Prepare the Runtime on the ALAS host
-
-Existing Runtime addresses, tokens and bindings remain valid. The offline package contains no credentials or ALAS installation. Its module runs under the existing ALAS interpreter and shares the native WebUI process and port. It supports the authenticated `/api/gyre` endpoints without the desktop client.
-
-1. Download the package from **ALAS management** and extract it beside ALAS. The image contains the prebuilt ZIP. For a Python source installation, create `build` at the repository root, then use Go 1.27 and a POSIX shell or PowerShell 7.4+ to run `go -C server run ./cmd/alas-package > build/alas-runtime.zip`.
-2. Set `ALAS_PYTHON` to the existing ALAS interpreter. Run `start.cmd init D:/ALAS` on Windows or `sh start.sh init /srv/ALAS` on Linux. Initialization writes private `config.json` only. The default is `127.0.0.1:22267`. Use `--host` for a protected LAN interface. For Compose, adapt the bundled override to the existing service.
-3. Stop the original WebUI before running `start.cmd start` or `sh start.sh start`. Verify the address and `api_token` in the setup wizard. Restrict direct panel access and use HTTPS or a secure tunnel across untrusted networks.
-4. For upgrades, back up the old entrypoint and settings, verify `manifest.json` in a fresh directory, then securely copy `config.json`. Stop the old process before starting the replacement. If verification fails, stop the replacement and restore the previous entrypoint.
-
-### 2. Choose an address reachable from ScrcpyGate
-
-Replace the example host and port below with your own. Enter only the scheme, host and port. ScrcpyGate appends the API path.
-
-| Deployment | Example Runtime URL |
+| Deployment | Example WebUI URL |
 | --- | --- |
-| ALAS runs on another LAN machine or on the host of a bridge container | `http://192.168.1.20:22267` with the Runtime listening on a reachable private interface |
-| Both containers share a Docker network and the Runtime service is named `alas` | `http://alas:22267` using the internal service port |
-| ScrcpyGate uses host networking and the Runtime runs on that host | `http://127.0.0.1:22267` |
+| Both services run on the same host, directly or with host networking | `http://127.0.0.1:22267` |
+| Both containers share a Docker network and the ALAS service is named `alas` | `http://alas:22267` using the internal service port |
+| ALAS runs on another LAN machine or on the host of a bridge container | `http://192.168.1.20:22267` with the WebUI listening on a reachable private interface |
 
-In bridge mode, `127.0.0.1` refers to the ScrcpyGate container itself. Restrict access to the Runtime port and use trusted HTTPS across untrusted networks. Keep the token out of the URL.
+In bridge mode, `127.0.0.1` refers to the Gate container itself. **Only loopback connections may skip authentication.** For all other connections, enable password authentication in the WebUI. Restrict inbound access and keep the WebUI off the public internet. Use trusted HTTPS or a secure tunnel across untrusted networks.
 
-### 3. Save and verify the connection
+### Verify and connect
 
-As an administrator, open **ALAS management → Connection settings** (`/alas`). Enable the ALAS service and turn on **Show ALAS in the workbench** if you want the shortcut.
+1. Open **ALAS management** (`/alas`) as an administrator. In the setup wizard, enter the **WebUI URL** and **WebUI password**, then click **Verify and connect**. Gate saves and enables the connection only after successful verification. If you choose **Skip for now**, reopen the wizard under **Connection settings → Setup wizard**.
+2. Alternatively, enter the URL and password in **Connection settings**. Turn on **Enable the ALAS service** and, if wanted, **Show ALAS in the workbench**. **Test connection** does not save anything. Confirm with **Save settings**.
+3. Refresh **Config directory** and check the instance names, status and current tasks. Connecting or refreshing does not create instances.
 
-![ALAS connection settings with an example address and the token omitted](../assets/screenshots/en-US-alas.png)
+Saved passwords are never displayed. A blank field reuses a saved password only for the same verified address. Re-enter it after changing the scheme, host or port. **Clear credentials** disables the connection and clears the saved password and verification status. Even a passwordless loopback connection must then be verified again.
 
-Enter the **Runtime URL** and **API Token**, then click **Test connection**. After a successful check, click **Save settings**, refresh the configuration catalog and confirm that the expected names appear.
+### Grant access to a regular user
 
-> [!IMPORTANT]
-> Testing uses the address and token in the form without saving them. A blank field reuses a saved Gyre token only for the same address. Enter the token again when changing addresses. The remote API token and the local ScrcpyGate encryption key serve different purposes.
+In **Users & ownership**, select a user and click **Add binding**. Choose a device and ALAS instance. Verify device viewing permission, review **Run and edit** and the default selection, then click **Create binding**. Each configuration binds to one device. Multiple users can share it, with separate permissions and defaults. Editing the shared configuration affects everyone using it. Administrators do not need a personal binding.
 
-### 4. Grant access to a regular user
+Sharing preserves the existing OnePush recipient. Review personal notification targets. Account expiry or deactivation revokes access without stopping ALAS. Periodic checks only report issues and are independent of [start on exit](configuration.md#alas-access-and-automatic-actions).
 
-In **Users & ownership**, select a user and click **Add binding**. Choose a device and Runtime configuration. Verify device viewing permission, review **Run and edit** and the default selection, then click **Create binding**. Multiple users can share a configuration on the same device. Permissions and defaults are per user. Changes to the shared configuration affect everyone using it. Administrators can access ALAS without creating a user binding for themselves.
-
-Sharing preserves the existing OnePush recipient. Review personal notification targets on older configurations. Back up data before upgrading. If you roll back to a single-owner version, restore the pre-upgrade backup because the older startup migration removes shared grants.
-
-Sign in as the user, select the linked device and open ALAS in the workbench. Check the configuration name and task status. If only administrators see the configuration, verify ownership, device viewing permission and workbench visibility.
+Sign in as the user, select the linked device and open the native panel in the workbench. Confirm that only the selected authorized instance is accessible. If only administrators see it, verify ownership, device viewing permission and workbench visibility.
 
 ### Connection troubleshooting
 
 | Symptom | What to check |
 | --- | --- |
-| Timeout or unreachable Runtime | Check the listener, port and firewall from the ScrcpyGate network. For a denied destination, review `ALAS_ALLOWED_HOSTS` and `ALAS_ALLOWED_CIDRS`. For a fixed LAN address, restrict the network list with a value such as `ALAS_ALLOWED_CIDRS=192.168.1.20/32`. Recreate the container after editing `.env`. |
-| Missing or invalid token | Save the API token used by the running Runtime and test again. For a decryption error, restore the `.alas-token-encryption-key` that belongs with the database. |
-| Web page loads but the catalog is empty | Check that the companion launcher started the correct ALAS instance and that any reverse proxy forwards `/api/gyre/status` and `/api/gyre/configs`. |
+| Timeout or unreachable WebUI | Check the listener, port and firewall from Gate's network. For a denied destination, review `ALAS_ALLOWED_HOSTS` and `ALAS_ALLOWED_CIDRS`. For a fixed LAN address, restrict the network list with a value such as `ALAS_ALLOWED_CIDRS=192.168.1.20/32`. Recreate the container after editing `.env`. |
+| Invalid password or decryption error | Use the WebUI password, not your Gate login. For decryption errors, restore the [encryption key](configuration.md#alas-and-onepush-keys) that belongs with the database. |
+| The web page loads but the directory request fails | Check that the WebUI's `/healthz` returns `ok: true` and `ui: ReDawnUI` and that any reverse proxy supports WebSocket upgrades at `/api/v1/ws`. |
 
 ## Other installation options
 
@@ -274,6 +251,8 @@ writer and does not stop or start the service itself, even on a copy failure.
 Check the restored configuration and device access before discarding the old copy.
 
 ### Updates
+
+If you built `ReDawnGate` from source, review [Upgrading an existing ALAS site](#upgrading-an-existing-alas-site) and rebuild this branch using your original deployment method. The published `dev` image may not contain this branch.
 
 For an existing, running installation, review the [published images](https://github.com/Ange-Katrina/ScrcpyGate/pkgs/container/scrcpygate)
 and [backup notes](#backups-and-recovery) first. To follow the saved update source, run

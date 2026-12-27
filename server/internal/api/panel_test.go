@@ -2,75 +2,23 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"github.com/coder/websocket"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
 )
 
-// nativeFixture serves a real HTML page and PyWebIO-style socket without accepting ScrcpyGate credentials.
+// nativeFixture creates the viewer and device grant shared by the panel and gallery tests.
 func nativeFixture(t *testing.T) (*Server, string, string) {
 	t.Helper()
 	s, db := fixture(t)
 	sid, _ := addViewer(t, s)
-	native := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("config") != "Demo" || r.URL.Query().Has("device_id") || r.URL.Query().Has("sg_ctx") {
-			t.Error("wrong context", r.URL)
-		}
-		for _, h := range []string{"Cookie", "Authorization", "X-Alas-Gyre-Token", "X-CSRF-Token"} {
-			if r.Header.Get(h) != "" {
-				t.Error("credential forwarded", h)
-			}
-		}
-		if r.Method == "OPTIONS" {
-			w.WriteHeader(204)
-			return
-		}
-		if r.Method != "GET" && r.Method != "HEAD" {
-			var data map[string]string
-			if json.NewDecoder(r.Body).Decode(&data) != nil || data["config"] != "Demo" {
-				t.Error("missing confirmed selection")
-			}
-			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprint(w, `{"ok":true,"config":"Demo"}`)
-			return
-		}
-		if r.URL.Path == "/ws" {
-			c, e := websocket.Accept(w, r, nil)
-			if e != nil {
-				t.Error(e)
-				return
-			}
-			defer c.CloseNow()
-			ctx := r.Context()
-			c.Write(ctx, websocket.MessageText, []byte(`[{"command":"output","spec":{"callback_id":"next","label":"Overview"}}]`))
-			_, msg, e := c.Read(ctx)
-			if e != nil {
-				return
-			}
-			if !strings.Contains(string(msg), `"task_id":"next"`) {
-				t.Error("unregistered event")
-			}
-			c.Write(ctx, websocket.MessageText, []byte("pong"))
-			c.Read(ctx)
-			return
-		}
-		if r.URL.Path != "/" {
-			t.Error("unexpected request", r.URL.Path)
-		}
-		w.Header().Set("Content-Type", "text/html")
-		w.Header().Set("Set-Cookie", "foreign=value")
-		fmt.Fprint(w, `<html><head><script src="/js/main.js"></script></head><body>10.1.2.3:5555</body></html>`)
-	}))
-	t.Cleanup(native.Close)
-	if e := db.Save(map[string]string{"alas_enabled": "true", "alas_base_url": native.URL}); e != nil {
-		t.Fatal(e)
-	}
 	if _, e := db.Exec("INSERT INTO devices(id,name,address,created_at) VALUES ('tablet','test','emulator-5554','today')"); e != nil {
 		t.Fatal(e)
 	}
@@ -81,75 +29,122 @@ func nativeFixture(t *testing.T) (*Server, string, string) {
 	return s, sid, db.PublicID(id)
 }
 
-// TestNativeMethods permits only authorized GUI selection, with no general API tunnel.
+func configurePanel(t *testing.T, s *Server, base string) {
+	t.Helper()
+	if err := s.db.Save(map[string]string{"alas_enabled": "true", "alas_mode": "redawn", "alas_redawn_url": base, "alas_redawn_ready": "true"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Serve a local ReDawnUI distribution and a native loopback RPC session.
+func serveNativePanel(t *testing.T, s *Server) {
+	t.Helper()
+	native := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RawQuery != "" || r.Method != "GET" && r.Method != "HEAD" {
+			t.Error("unexpected upstream request", r.Method, r.URL)
+		}
+		for _, h := range []string{"Cookie", "Authorization", "X-CSRF-Token"} {
+			if r.Header.Get(h) != "" {
+				t.Error("credential forwarded", h)
+			}
+		}
+		switch r.URL.Path {
+		case "/":
+			w.Header().Set("Content-Type", "text/html")
+			w.Header().Set("Set-Cookie", "foreign=value")
+			fmt.Fprint(w, `<html><head><script type="module" src="./assets/main.js"></script></head></html>`)
+		case "/assets/main.js":
+			w.Header().Set("Content-Type", "text/javascript")
+			fmt.Fprint(w, `export default 1`)
+		case "/healthz":
+			fmt.Fprint(w, `{"ok":true,"ui":"ReDawnUI"}`)
+		case "/api/v1/ws":
+			c, e := websocket.Accept(w, r, nil)
+			if e != nil {
+				t.Error(e)
+				return
+			}
+			defer c.CloseNow()
+			ctx := r.Context()
+			wsjson.Write(ctx, c, M{"v": 1, "type": "event", "topic": "session", "data": M{"authRequired": false, "internal": "private"}})
+			var msg M
+			if wsjson.Read(ctx, c, &msg) != nil || msg["method"] != "instances.list" || msg["id"] != "list" {
+				t.Error("expected authorized instance list request", msg)
+				return
+			}
+			wsjson.Write(ctx, c, M{"v": 1, "type": "response", "id": msg["id"], "ok": true, "result": []M{{"name": "Demo", "serial": "private"}, {"name": "Other"}}})
+			c.Read(ctx)
+		default:
+			t.Error("unexpected request", r.URL.Path)
+		}
+	}))
+	t.Cleanup(native.Close)
+	configurePanel(t, s, native.URL)
+}
+
+// Apart from gallery uploads, only the authorized socket can carry commands.
 func TestNativeMethods(t *testing.T) {
 	s, sid, pub := nativeFixture(t)
-	user, _ := s.guard.Session(sid)
+	serveNativePanel(t, s)
 	admin, key := adminSession(t, s)
-	for _, path := range []string{"/alas/embed/proxy", "/alas/embed/proxy/"} {
-		target := path + "?device_id=" + pub + "&config=Demo"
-		if w := call(s, "OPTIONS", target, "", sid, ""); w.Code != 204 {
-			t.Fatal("options", w.Code)
-		}
-		for _, method := range []string{"PUT", "PATCH", "POST", "DELETE"} {
-			if w := call(s, method, target, "{}", sid, user.CSRF); w.Code != 403 {
-				t.Fatal("view only", method, w.Code)
-			}
-			if w := call(s, method, target, "{}", admin, ""); w.Code != 400 {
-				t.Fatal("csrf", method, w.Code)
-			}
-			for _, invalid := range []string{`{"config":"Other"}`, `{"action":"manage"}`, `{"task_id":"no"}`} {
-				if w := call(s, method, target, invalid, admin, key); w.Code != 403 {
-					t.Fatal(invalid, w.Code)
-				}
-			}
-			if w := call(s, method, target, `{"config":"Demo","theme":"dark"}`, admin, key); w.Code != 200 || !strings.Contains(w.Body.String(), `"ok":true`) {
-				t.Fatal(method, w.Code, w.Body)
+	const proxy = "/alas/embed/proxy/"
+	target := proxy + "?device_id=" + pub + "&config=Demo"
+	if w := call(s, "HEAD", target, "", sid, ""); w.Code != 200 || w.Body.Len() != 0 {
+		t.Fatal("head", w.Code)
+	}
+	if w := call(s, "GET", proxy, "", admin, ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"admin":true,"config":""`) {
+		t.Fatal("administrator landing page", w.Code)
+	}
+	for _, path := range []string{target, proxy + "assets/main.js", proxy + "api/v1/ws"} {
+		for _, method := range []string{"OPTIONS", "PUT", "PATCH", "POST", "DELETE"} {
+			if w := call(s, method, path, `{}`, admin, key); w.Code != 405 {
+				t.Fatal("unexpected proxy method", method, path, w.Code)
 			}
 		}
+	}
+	if err := s.db.Save(map[string]string{"alas_redawn_ready": "false"}); err != nil {
+		t.Fatal(err)
+	}
+	if w := call(s, "GET", target, "", sid, ""); w.Code != 503 {
+		t.Fatal("unverified upstream", w.Code)
 	}
 }
 
 // TestNativeProxy confirms HTTP containment and duplex WS forwarding with live permission checks.
 func TestNativeProxy(t *testing.T) {
 	s, sid, pub := nativeFixture(t)
+	serveNativePanel(t, s)
 	q := "?device_id=" + pub + "&config=Demo"
 	const proxy = "/alas/embed/proxy/"
-	for _, path := range []string{"/alas/embed/" + q, proxy + q} {
-		w := call(s, "GET", path, "", sid, "")
-		if w.Code != 200 || !strings.Contains(w.Body.String(), proxy) || w.Header().Get("Set-Cookie") != "" || strings.Contains(w.Body.String(), "5555") {
-			t.Fatal(path, w.Code, w.Header())
-		}
+	if w := call(s, "GET", "/alas/embed/"+q, "", sid, ""); w.Code != 200 || !strings.Contains(w.Body.String(), proxy) {
+		t.Fatal("panel shell", w.Code)
 	}
-	for _, path := range []string{proxy + "api/gyre/config" + q, proxy + "%2e%2e/api/" + q, proxy + q + "&name=Other", proxy + "?config=Demo", proxy + q + "&config=Other"} {
+	if w := call(s, "GET", proxy+q, "", sid, ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"visible_tasks":`) || w.Header().Get("Set-Cookie") != "" {
+		t.Fatal("projected native document", w.Code, w.Header())
+	}
+	for _, path := range []string{proxy + "api/v1/config" + q, proxy + "api/v1/ws" + q, proxy + "js/main.js" + q, proxy + "%2e%2e/api/" + q, proxy + q + "&name=Other", proxy + "?config=Demo", proxy + q + "&config=Other"} {
 		if w := call(s, "GET", path, "", sid, ""); w.Code != 403 && w.Code != 400 {
 			t.Fatal("allowed", path, w.Code)
-		}
-	}
-	admin, key := adminSession(t, s)
-	for _, suffix := range []string{"features", "visibility"} {
-		route := "/api/admin/alas/" + suffix
-		if w := call(s, "GET", route, "", admin, ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"hardcoded":true`) {
-			t.Fatal(route, w.Code)
-		}
-		if w := call(s, "PUT", route, "{}", admin, key); w.Code != 409 {
-			t.Fatal(route, w.Code)
 		}
 	}
 	server := httptest.NewServer(s)
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
 	defer cancel()
-	c, _, e := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+proxy+"ws"+q, &websocket.DialOptions{HTTPHeader: http.Header{"Cookie": {"wsid=" + sid}, "Origin": {server.URL}}})
+	c, _, e := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+proxy+"api/v1/ws"+q, &websocket.DialOptions{HTTPHeader: http.Header{"Cookie": {"wsid=" + sid}, "Origin": {server.URL}}})
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer c.CloseNow()
-	if _, b, e := c.Read(ctx); e != nil || !strings.Contains(string(b), "next") {
+	if _, b, e := c.Read(ctx); e != nil || !strings.Contains(string(b), `"authRequired":false`) || strings.Contains(string(b), "private") {
 		t.Fatal(e, string(b))
 	}
-	c.Write(ctx, websocket.MessageText, []byte(`{"event":"callback","task_id":"next","data":1}`))
-	if _, b, e := c.Read(ctx); e != nil || string(b) != "pong" {
+	wsjson.Write(ctx, c, M{"v": 1, "type": "request", "id": "run", "method": "scheduler.start", "params": M{"instance": "Demo"}})
+	if _, b, e := c.Read(ctx); e != nil || !strings.Contains(string(b), "FORBIDDEN") {
+		t.Fatal("view-only command not rejected locally", e, string(b))
+	}
+	wsjson.Write(ctx, c, M{"v": 1, "type": "request", "id": "list", "method": "instances.list"})
+	if _, b, e := c.Read(ctx); e != nil || !strings.Contains(string(b), `"name":"Demo"`) || strings.Contains(string(b), "Other") || strings.Contains(string(b), "private") {
 		t.Fatal(e, string(b))
 	}
 	off := false
@@ -166,6 +161,7 @@ func TestNativeGateway(t *testing.T) {
 	const origin = "https://panel.example"
 	t.Setenv("ALAS_EMBED_ORIGIN", origin)
 	s, sid, pub := nativeFixture(t)
+	serveNativePanel(t, s)
 	path := "/alas/embed/?config=Demo&device_id=" + pub
 	w := call(s, "GET", path, "", sid, "")
 	ticket := regexp.MustCompile(`https://panel.example/alas/gateway/?\?ticket=[A-Za-z0-9_-]+`).FindString(w.Body.String())
@@ -187,26 +183,17 @@ func TestNativeGateway(t *testing.T) {
 	}
 	dest := origin + w.Header().Get("Location")
 	cookie := w.Result().Cookies()[0]
-	if !cookie.HttpOnly || !cookie.Secure || get(ticket, nil).Code != 401 || get(dest, nil).Code != 401 || get(dest, cookie).Code != 200 {
+	if !cookie.HttpOnly || !cookie.Secure || strings.Contains(dest, "ticket=") || get(ticket, nil).Code != 401 || get(dest, nil).Code != 401 || get(dest, cookie).Code != 200 {
 		t.Fatal("isolation or replay failed")
 	}
-	write := func(from string) int {
-		req := httptest.NewRequest("POST", dest, strings.NewReader("{}"))
-		req.Header.Set("Origin", from)
-		req.Header.Set("Content-Type", "application/json")
-		req.AddCookie(cookie)
-		out := httptest.NewRecorder()
-		s.ServeHTTP(out, req)
-		return out.Code
-	}
-	if write("") != 403 || write("https://localhost") != 403 || write(origin) != 403 {
-		t.Fatal("write permission or origin")
+	if get(strings.Replace(dest, "config=Demo", "config=Other", 1), cookie).Code != 403 {
+		t.Fatal("tab changed its selection")
 	}
 	id := "tablet"
 	if status, detail := s.saveGrant(grant{User: "viewer", Name: "Demo", Device: &id, View: true, Edit: true}); status != 200 {
 		t.Fatal(status, detail)
 	}
-	if code := write(origin); code != 401 {
+	if code := get(dest, cookie).Code; code != 401 {
 		t.Fatal("stale permission", code)
 	}
 	w = call(s, "GET", path, "", sid, "")
@@ -216,8 +203,21 @@ func TestNativeGateway(t *testing.T) {
 		t.Fatal("new ticket", w.Code)
 	}
 	dest, cookie = origin+w.Header().Get("Location"), w.Result().Cookies()[0]
-	if write(origin) != 200 || write("") != 403 {
-		t.Fatal("authorized panel form")
+	if w = get(dest, cookie); w.Code != 200 || !strings.Contains(w.Body.String(), `"edit":true`) {
+		t.Fatal("fresh editor grant", w.Code)
+	}
+	// Editing an instance does not confer access to the installation-wide gallery.
+	upload := origin + "/alas/embed/proxy/" + galleryRoot + "?sg_ctx=" + strings.TrimPrefix(cookie.Name, "scrcpygate_alas_sid_")
+	for _, from := range []string{"", "https://localhost", origin} {
+		req := httptest.NewRequest("POST", upload, strings.NewReader("abc"))
+		req.Header.Set("Origin", from)
+		req.Header.Set("Authorization", "Bearer media-grant")
+		req.AddCookie(cookie)
+		out := httptest.NewRecorder()
+		s.ServeHTTP(out, req)
+		if out.Code != 403 {
+			t.Fatal("gateway gallery upload", from, out.Code)
+		}
 	}
 	if get("https://panel.example:443/api/me", &http.Cookie{Name: "wsid", Value: sid}).Code != 404 {
 		t.Fatal("gateway default port changed scope")

@@ -2,49 +2,15 @@ package api
 
 import (
 	"context"
-	"github.com/Ange-Katrina/ScrcpyGate/server/internal/alas"
-	"github.com/Ange-Katrina/ScrcpyGate/server/internal/audit"
-	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
-)
 
-// emulatorSerial recognizes all three shipped ALAS schemas before considering a unique custom emulator section.
-func emulatorSerial(doc M) string {
-	if data, ok := doc["data"].(M); ok {
-		doc = data
-	}
-	serial := func(raw any) string {
-		block, _ := raw.(M)
-		s, _ := block["Serial"].(string)
-		return strings.TrimSpace(s)
-	}
-	for _, keys := range [][2]string{{"Alas", "Emulator"}, {"Fpy", "FpyEmulator"}, {"Maa", "MaaEmulator"}} {
-		node, _ := doc[keys[0]].(M)
-		if s := serial(node[keys[1]]); s != "" {
-			return s
-		}
-	}
-	found := ""
-	for _, group := range doc {
-		node, _ := group.(M)
-		for key, item := range node {
-			if strings.HasSuffix(strings.ToLower(key), "emulator") {
-				if s := serial(item); s != "" {
-					if found != "" && found != s {
-						return ""
-					}
-					found = s
-				}
-			}
-		}
-	}
-	return found
-}
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/audit"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
+)
 
 // adbEndpoint requires an explicit port and never matches loopback, wildcard or USB serials.
 func adbEndpoint(raw string) (string, string) {
@@ -117,23 +83,13 @@ func (s *Server) alasMatches(w http.ResponseWriter, r *http.Request) {
 	for _, a := range bound {
 		linked[strings.ToLower(a.Name)] = a.Device
 	}
-	truncated := false
 	for _, name := range catalog.names {
-		// Native instances.list already contains the serial; do not fetch
-		// an entire (potentially sensitive) configuration for each instance.
+		// instances.list includes the serial; matching never reads the full configuration.
 		serial, _ := catalog.instances[name]["serial"].(string)
-		if !v.client.IsRedawn() {
-			data, code := v.client.Do(ctx, "config", name, "", nil)
-			truncated = code != 200 || data == nil
-			serial = emulatorSerial(data)
-		}
 		addr, state := adbEndpoint(serial)
 		item := M{"config_name": name, "address": addr}
 		candidates := byEndpoint[addr]
 		switch {
-		case truncated:
-			state = "runtime_error"
-			item["detail"] = "ALAS unavailable"
 		case state != "":
 		case len(candidates) == 0:
 			state = "no_device"
@@ -177,176 +133,44 @@ func (s *Server) alasMatches(w http.ResponseWriter, r *http.Request) {
 			item["reason"] = state
 			skipped = append(skipped, item)
 		}
-		if truncated {
-			break
-		}
 	}
 	out = M{"ok": true, "configs": len(catalog.names), "devices": count}
 	if save {
 		out["admin"], out["created"], out["skipped"] = u.Name, created, skipped
 	} else {
-		out["matches"], out["truncated"] = matches, truncated
+		out["matches"], out["truncated"] = matches, false
 	}
 	reply(w, 200, out)
 }
 
-// configFields forwards only the scoped field contract to runtimes that support revision-checked task edits.
-func (s *Server) configFields(w http.ResponseWriter, r *http.Request) {
-	q, e := url.ParseQuery(r.URL.RawQuery)
-	name := alas.Name(q.Get("config"))
-	if e != nil || len(q) != 2 || len(q["config"]) != 1 || len(q["device_id"]) != 1 || name == "" || q.Get("device_id") == "" {
-		fail(w, 400, "select device and configuration")
-		return
-	}
-	u := current(r)
-	id, e := s.db.ResolveDevice(q.Get("device_id"))
-	if e != nil {
-		fail(w, 404, "device not found")
-		return
-	}
-	write := r.Method != "GET"
-	validate := r.Method == "POST"
-	op := "config-fields"
-	var data M
-	if write {
-		if !body(w, r, &data) {
-			return
-		}
-		_, changes := data["changes"].(M)
-		_, revision := data["revision"].(string)
-		if !changes || !revision || len(data) != 2 {
-			fail(w, 400, "invalid edit")
-			return
-		}
-		if validate {
-			op += "/validate"
-		}
-	}
-	v, e := s.runtimeSettings()
-	if e != nil {
-		fail(w, 502, "ALAS unavailable")
-		return
-	}
-	a, ok := s.chooseBinding(u, id, name)
-	allowed := func() bool {
-		active, err := s.runtimeSettings()
-		latest, found := s.chooseBinding(u, id, name)
-		return err == nil && active.activeClient() == v.activeClient() && found && latest == a && s.sessionValid(u) && s.canDevice(u.Name, id, false)
-	}
-	if !ok || !u.Active() || write && !a.Edit || !allowed() {
-		fail(w, 403, "configuration denied")
-		return
-	}
-	if v.client.IsRedawn() {
-		fail(w, 501, "Edit ReDawnUI task parameters in the ALAS panel")
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
-	defer cancel()
-	var payload any
-	if write {
-		payload = data
-	}
-	doc, status := v.activeClient().Authorized(ctx, op, a.Name, "", payload, allowed)
-	switch status {
-	case 409:
-		fail(w, 409, "configuration changed or running")
-		return
-	case 413:
-		fail(w, 413, "edit too large")
-		return
-	case 403:
-		fail(w, 403, "configuration denied")
-		return
-	case 400:
-		if write {
-			fail(w, 400, "invalid edit")
-			return
-		}
-	}
-	rev, valid := doc["revision"].(string)
-	if status != 200 || !valid || doc["ok"] != true || doc["config"] != a.Name {
-		fail(w, 502, "ALAS field API unavailable")
-		return
-	}
-	if !allowed() {
-		fail(w, 403, "configuration denied")
-		return
-	}
-	out := M{"config": a.Name, "revision": rev, "can_edit": a.Edit}
-	if validate {
-		if doc["valid"] != true || rev != data["revision"] {
-			fail(w, 502, "validation unavailable")
-			return
-		}
-		out["valid"] = true
-	} else if write {
-		u.action = "alas_fields_update"
-	} else {
-		fields, _ := doc["fields"].([]any)
-		if len(fields) == 0 {
-			fail(w, 502, "no fields")
-			return
-		}
-		out["fields"], out["status"] = fields, doc["status"]
-	}
-	reply(w, 200, out)
-}
-
-// checkRuntimeHealth keeps a failed catalog from erasing the previous running baseline.
-func (s *Server) checkRuntimeHealth(ctx context.Context, v runtimeSettings, previous map[string]string) map[string]string {
+// checkRuntimeHealth takes one fresh catalog snapshot and reports failures without controlling schedulers.
+func (s *Server) checkRuntimeHealth(ctx context.Context, v runtimeSettings) map[string]string {
 	catalog := v.catalog(ctx, true)
 	if !catalog.ok {
-		if v.client.IsRedawn() && ctx.Err() == nil && s.events != nil {
+		if ctx.Err() == nil && s.events != nil {
 			s.events.Write(audit.Event{User: "system", Action: "alas_health_check", Reason: "runtime_unavailable", Status: 503, Method: "SYSTEM"})
 		}
-		return previous
+		return nil
 	}
-	states := map[string]string{}
+	states := make(map[string]string, len(catalog.names))
 	for _, name := range catalog.names {
 		if ctx.Err() != nil {
-			return previous
+			return nil
 		}
-		st := v.overviewStatus(ctx, name, catalog)
-		state, _ := st["status"].(string)
+		state, _ := catalog.instances[name]["status"].(string)
 		state = strings.ToLower(state)
 		states[name] = state
 		switch state {
-		case "idle", "unknown", "stopped":
-			if v.client.IsRedawn() || previous[name] != "running" {
-				continue
-			}
 		case "error", "crashed", "failed", "startup_failed", "disconnected", "unreachable":
-		default:
-			continue
-		}
-		// Native health checks report issues, never trigger scheduler actions.
-		if v.client.IsRedawn() {
-			if s.events != nil && ctx.Err() == nil {
+			if s.events != nil {
 				s.events.Write(audit.Event{User: "system", Action: "alas_health_check", Target: name, Reason: state, Status: 503, Method: "SYSTEM"})
 			}
-			continue
-		}
-		allowed := func() bool {
-			active, e := s.runtimeSettings()
-			if e != nil || v.client != active.activeClient() || ctx.Err() != nil {
-				return false
-			}
-			var permit bool
-			e = s.db.QueryRow(`SELECT NOT EXISTS(SELECT 1 FROM user_alas_configs WHERE config_key=?) OR EXISTS(
-    SELECT 1 FROM user_alas_configs b JOIN users u USING(username) WHERE b.config_key=? AND u.enabled=1
-    AND (u.expires_at IS NULL OR u.expires_at>unixepoch()) AND u.must_change_password=0 AND (u.role='admin' OR (b.can_run=1 AND EXISTS(
-    SELECT 1 FROM user_devices g JOIN devices d ON d.id=g.device_id WHERE g.username=u.username AND g.device_id=b.device_id AND g.can_view=1 AND d.enabled=1))))`, strings.ToLower(name), strings.ToLower(name)).Scan(&permit)
-			return e == nil && permit
-		}
-		if allowed() && v.control(ctx, "restart", name, allowed)["ok"] == true {
-			s.guardEvent("system", name, "alas_health_restart")
 		}
 	}
 	return states
 }
 
-// monitorHealth runs independently so a slow remote cannot block expiry or exit handling.
+// monitorHealth runs independently so a slow remote cannot block exit handling.
 func (s *Server) monitorHealth(ctx context.Context) {
 	if !s.cfg.Bool("ALAS_HEALTH_CHECK_ENABLED", false) {
 		return
@@ -355,20 +179,13 @@ func (s *Server) monitorHealth(ctx context.Context) {
 	interval := time.Duration(max(300, min(604800, s.cfg.Int("ALAS_HEALTH_CHECK_INTERVAL_SECONDS", 86400)))) * time.Second
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
-	var last alas.Client
-	var previous map[string]string
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-			v, e := s.runtimeSettings()
-			if e != nil || !v.configured() || v.client != last {
-				previous = nil
-			}
-			if e == nil && v.configured() {
-				last = v.client
-				previous = s.checkRuntimeHealth(ctx, v, previous)
+			if v, err := s.runtimeSettings(); err == nil && v.configured() {
+				s.checkRuntimeHealth(ctx, v)
 			}
 			timer.Reset(interval)
 		}

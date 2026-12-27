@@ -74,9 +74,6 @@ func (s *Server) redawnAssetLogin(r *http.Request, u *request) bool {
 			return false
 		}
 	}
-	if s.db.Setting("alas_mode", "") != "redawn" {
-		return false
-	}
 	for _, cookie := range r.Cookies() {
 		ctx, ok := strings.CutPrefix(cookie.Name, "scrcpygate_alas_sid_")
 		if !ok || ctx == "" || len(ctx) > 64 {

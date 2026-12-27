@@ -18,8 +18,13 @@ func nativeFixture(t *testing.T, secret string, handle func(string, Payload) any
 	t.Helper()
 	t.Setenv("ALAS_ALLOWED_CIDRS", "127.0.0.0/8,::1/128")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Alas-Gyre-Token") != "" || r.Header.Get("Authorization") != "" || r.URL.RawQuery != "" {
+		if r.Header.Get("Authorization") != "" || r.URL.RawQuery != "" {
 			t.Error("credentials must not be sent in HTTP requests")
+		}
+		for _, values := range r.Header {
+			if secret != "" && slices.Contains(values, secret) {
+				t.Error("credential in HTTP headers")
+			}
 		}
 		switch r.URL.Path {
 		case "/healthz":
@@ -89,10 +94,10 @@ func TestRedawnAuthAndRedirect(t *testing.T) {
 	})
 	for value, state := range map[string]string{secret: "connected", "wrong": "token_invalid", "": "token_missing"} {
 		other, err := NewRedawnClient(c.Base, value)
-		if err != nil || !other.IsRedawn() || (other == c) != (value == secret) {
+		if err != nil || (other == c) != (value == secret) {
 			t.Fatal("bad client identity")
 		}
-		probe := other.Probe(t.Context(), false)
+		probe := other.Probe(t.Context())
 		out, _ := json.Marshal(probe)
 		if probe["state"] != state || probe["auth_required"] != true || strings.Contains(string(out), secret) {
 			t.Fatal("unexpected or unsafe probe response", state)
@@ -108,7 +113,7 @@ func TestRedawnAuthAndRedirect(t *testing.T) {
 	}))
 	defer srv.Close()
 	c, _ = NewRedawnClient(srv.URL, secret)
-	if c.Probe(t.Context(), false)["ok"] == true || redirected.Load() {
+	if c.Probe(t.Context())["ok"] == true || redirected.Load() {
 		t.Fatal("followed a redirect")
 	}
 }

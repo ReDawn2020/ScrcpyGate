@@ -2,7 +2,6 @@
 
 import argparse
 import http.cookiejar
-import io
 import json
 import os
 from pathlib import Path
@@ -13,11 +12,10 @@ import tempfile
 import time
 from urllib.error import URLError
 from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener
-import zipfile
 
 
 def check(port, password, *, setup=False):
-    """Exercise the installed pages, authenticated dashboard and offline package."""
+    """Exercise the installed pages, authenticated dashboard and ALAS settings."""
     base = f"http://127.0.0.1:{port}"
     client = build_opener(ProxyHandler({}), HTTPCookieProcessor(http.cookiejar.CookieJar()))
     headers = {"Origin": base, "Content-Type": "application/json"}
@@ -57,11 +55,10 @@ def check(port, password, *, setup=False):
     assert "database" in json.loads(request("/api/admin/geo/status"))
     assert "entries" in json.loads(request("/api/admin/runtime-logs"))
     assert "snapshot" in json.loads(request("/api/admin/logs/storage"))
-    bundle = request("/api/admin/alas/runtime-package", {})
-    with zipfile.ZipFile(io.BytesIO(bundle)) as z:
-        assert z.testzip() is None and any(name.endswith("sitecustomize.py") for name in z.namelist())
+    alas = json.loads(request("/api/admin/alas"))
+    assert alas["ok"] and "settings" in alas and "status" in alas
     request("/api/auth/logout", {})
-    print("Go preview OK: health, login, admin, PoW, settings, GeoIP, logs, offline ALAS package, logout")
+    print("Go preview OK: health, login, admin, PoW, settings, GeoIP, logs, ALAS settings, logout")
 
 
 def main():

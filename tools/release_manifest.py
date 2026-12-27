@@ -31,7 +31,6 @@ ROOT_FILES = (
     "compose.yaml",
     "config.example.yaml",
     "deploy.sh",
-    "deploy/runtime.py",
     "docker-entrypoint.sh",
     "requirements.txt",
     "scrcpy-server",

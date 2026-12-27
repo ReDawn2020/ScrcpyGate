@@ -22,7 +22,7 @@ from ..account_access import (
 from ..adb_monitor import adb_monitor
 from ..devices import devices_payload, sessions_payload
 from ..mirror_manager import manager
-from ..runtime import auto_stop_minutes, runtime_for
+from ..runtime import auto_stop_minutes
 from ..http_helpers import parse_body, public_error_detail, user_payload, video_option_error_message
 from ..services.audit_service import audit_request
 from ..services.reauth import confirm_password
@@ -509,11 +509,10 @@ async def workbench_snapshot(request: Request):
     device_ref = str(request.query_params.get("device_id") or "").strip()
     selected_device_id = await asyncio.to_thread(alas_device_for_user, user, device_ref) if device_ref else None
     alas_settings = await asyncio.to_thread(alas.public_settings)
-    alas_mode = alas_settings["mode"]
     alas_enabled = alas_settings["enabled"]
     alas_result = {
         "ok": False,
-        "mode": alas_mode,
+        "mode": "redawn",
         "configured": False,
         "status": "not_selected" if not selected_device_id else "unbound",
         "config": "",
@@ -533,13 +532,7 @@ async def workbench_snapshot(request: Request):
             device_id=selected_device_id,
         )
         if binding:
-            alas_result = await cached_public_alas_status(
-                user,
-                binding,
-                selected_device_id,
-                runtime=runtime_for(request),
-                mode=alas_mode,
-            )
+            alas_result = await cached_public_alas_status(user, binding)
         else:
             alas_result["error"] = i18n.translate("server.error.alas_config_not_bound")
     admin_devices = []

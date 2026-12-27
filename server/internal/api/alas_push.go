@@ -31,20 +31,17 @@ func (s *Server) templateSource() pushSource {
 	return source
 }
 
-// pushBlock requires the ALAS error section before touching the configuration.
-func pushBlock(ctx context.Context, c alas.Client, name string) (M, M, string) {
+// pushBlock keeps the exact field value for the conditional patch and trims only for comparison.
+func pushBlock(ctx context.Context, c alas.Client, name string) (M, string) {
 	result, _ := c.Do(ctx, "config", name, "", nil)
-	data, ok := result["data"].(M)
-	if !ok {
-		data = result
-	}
+	data, _ := result["data"].(M)
 	section, _ := data["Alas"].(M)
 	block, _ := section["Error"].(M)
 	raw, ok := block["OnePushConfig"].(string)
 	if !ok && block["OnePushConfig"] != nil {
-		return nil, nil, ""
+		return nil, ""
 	}
-	return data, block, strings.TrimSpace(raw)
+	return block, strings.TrimSpace(raw)
 }
 
 // render merges YAML documents and replaces an existing recipient without storing the remote template.
@@ -52,7 +49,7 @@ func (source pushSource) render(ctx context.Context, c alas.Client, qq string) (
 	if !recipientPath.MatchString(source.Path) {
 		return "", false
 	}
-	_, block, raw := pushBlock(ctx, c, source.Name)
+	block, raw := pushBlock(ctx, c, source.Name)
 	if block == nil || len(raw) > 8192 {
 		return "", false
 	}
@@ -195,10 +192,10 @@ func (s *Server) syncTemplate(ctx context.Context, user, name string, remove boo
 		return skip("no_template_or_source")
 	}
 	v, e := s.runtimeSettings()
-	if e != nil {
+	if e != nil || !v.configured() {
 		return failed("runtime_unavailable")
 	}
-	c := v.activeClient()
+	c := v.client
 	rendered := "provider: null"
 	if !remove {
 		var ok bool
@@ -207,7 +204,7 @@ func (s *Server) syncTemplate(ctx context.Context, user, name string, remove boo
 			return failed("invalid_runtime_config")
 		}
 	}
-	data, block, current := pushBlock(ctx, c, name)
+	block, current := pushBlock(ctx, c, name)
 	if block == nil {
 		return failed("runtime_unavailable")
 	}
@@ -215,7 +212,7 @@ func (s *Server) syncTemplate(ctx context.Context, user, name string, remove boo
 		return skip("manual_config_preserved")
 	}
 	state := v.readStatus(ctx, name, true)
-	if state["ok"] != true || state["status"] == "running" || c.IsRedawn() && state["status"] != "stopped" && state["status"] != "error" {
+	if state["ok"] != true || state["status"] != "stopped" && state["status"] != "error" {
 		return failed("runtime_rejected")
 	}
 	allowed := func() bool {
@@ -229,16 +226,8 @@ func (s *Server) syncTemplate(ctx context.Context, user, name string, remove boo
 	if !allowed() {
 		return skip("binding_changed")
 	}
-	op, target := "config", name
-	if c.IsRedawn() {
-		// The native compare-and-set must use the exact upstream value,
-		// including whitespace, not the trimmed value used for our digest.
-		op, target = "onepush", ""
-		data = alas.Payload{"expected": block["OnePushConfig"], "value": rendered}
-	} else {
-		block["OnePushConfig"] = rendered
-	}
-	if result, _ := c.Authorized(ctx, op, name, target, data, allowed); result == nil {
+	data := alas.Payload{"expected": block["OnePushConfig"], "value": rendered}
+	if result, _ := c.Authorized(ctx, "onepush", name, "", data, allowed); result == nil {
 		return failed("runtime_rejected")
 	}
 	digest, status := storage.Digest(rendered), "applied"

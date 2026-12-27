@@ -12,18 +12,6 @@ unset COMPOSE_ENV_FILES COMPOSE_DISABLE_ENV_FILE
 # runtime file permissions.
 umask 077
 
-
-runtime_manager() {
-  command -v python3 >/dev/null 2>&1 || { echo "需要宿主机 Python 3.9+" >&2; return 1; }
-  python3 -I "$SCRIPT_DIR/deploy/runtime.py" "$@"
-}
-
-if [ "${1:-}" = --runtime ]; then
-  shift
-  runtime_manager "$@"
-  exit $?
-fi
-
 DEPLOY_LOCK_DIR="$SCRIPT_DIR/.scrcpygate-deploy.lock"
 DEPLOY_LOCK_OWNER_FILE="$DEPLOY_LOCK_DIR/owner"
 DEPLOY_LOCK_HELD=false
@@ -368,12 +356,8 @@ SCRCPYGATE_UPDATE_IMAGE，避免更新通道被猜测。源码安装必须显式
   ./deploy.sh --geo-off           强制把地域策略改回关闭（误锁时唯一的自救出口）
 
 凭据与候选制品:
-  ./deploy.sh --runtime scan       手动查找本机 ALAS
-  ./deploy.sh --runtime assist --root /opt/ALAS   在后台确认安装 Runtime
-  ./deploy.sh --runtime --help     查看 Runtime 管理选项
-  ./deploy.sh --token-status       输出脱敏的 ALAS Token 迁移状态
-  ./deploy.sh --migrate-alas-token 执行迁移/轮换并输出脱敏状态
-  ./deploy.sh --clear-alas-token   清空换不回密钥的 ALAS Token（之后在 ALAS 设置里重新填写）
+  ./deploy.sh --token-status       输出脱敏的 ReDawnUI 和 OnePush 凭据加密状态
+  ./deploy.sh --migrate-alas-token 用当前密钥重新加密凭据并输出脱敏状态
   ./deploy.sh --candidate-manifest [文件] 生成清洁 checkout 的文件哈希与镜像 digest
 
 备份与恢复:
@@ -494,7 +478,6 @@ while [ "$#" -gt 0 ]; do
       ;;
     --token-status) ACTION=token_status ;;
     --migrate-alas-token) ACTION=migrate_alas_token ;;
-    --clear-alas-token) ACTION=clear_alas_token ;;
     --candidate-manifest)
       ACTION=candidate_manifest
       if [ "$#" -gt 1 ]; then
@@ -618,24 +601,15 @@ reject_persisted_secrets() {
         ALAS_TOKEN_ENCRYPTION_KEY)
           die "ALAS_TOKEN_ENCRYPTION_KEY must be injected through the external environment; secrets must not be stored in .env"
           ;;
+        ALAS_GYRE_TOKEN)
+          die "请从 .env 移除已停用的明文凭据 ALAS_GYRE_TOKEN；此项不再用于连接"
+          ;;
         *)
           die "$secret_name must be injected through the external environment; secrets must not be stored in .env"
           ;;
       esac
     fi
   done
-}
-
-reject_legacy_data_token() {
-  data_path=$(configured_data_path_from_disk 2>/dev/null || true)
-  [ -n "$data_path" ] || return 0
-  legacy_file="$data_path/.env"
-  if [ -L "$legacy_file" ]; then
-    die "数据目录中的 legacy .env 不能是符号链接；请先完成 ALAS Token 迁移"
-  fi
-  [ -f "$legacy_file" ] || return 0
-  [ -z "$(dotenv_value_from_file "$legacy_file" ALAS_GYRE_TOKEN)" ] \
-    || die "数据目录中的 legacy ALAS_GYRE_TOKEN 尚未清除；请先完成 ALAS Token 迁移"
 }
 
 ensure_env_file() {
@@ -881,7 +855,6 @@ validate_production_boundary() {
   [ -f .env ] || die "生产边界校验需要 .env；不会自动创建或修改配置"
   load_settings
   reject_persisted_secrets
-  reject_legacy_data_token
 
   case "$PUBLIC_BASE_URL" in
     https://*) ;;
@@ -919,7 +892,7 @@ validate_production_boundary() {
     || die "docker-entrypoint.sh 未统一使用 SCRCPYGATE_WS_MAX_SIZE"
   validate_env_file_permissions
 
-  [ -n "$ALAS_ALLOWED_CIDRS" ] || die "生产边界要求 ALAS_ALLOWED_CIDRS 使用 Runtime 固定地址"
+  [ -n "$ALAS_ALLOWED_CIDRS" ] || die "生产边界要求 ALAS_ALLOWED_CIDRS 使用 ReDawnUI 固定地址"
   [ -z "$ALAS_ALLOWED_HOSTS" ] || die "固定 IP 模式下 ALAS_ALLOWED_HOSTS 必须为空"
   valid_private_single_host_cidrs "$ALAS_ALLOWED_CIDRS" \
     || die "ALAS_ALLOWED_CIDRS 必须只包含内网固定 /32 或 /128 地址"
@@ -2461,8 +2434,8 @@ generate_persisted_alas_token_key() {
   printf '%s\n' "$generated_key"
 }
 
-existing_database_needs_alas_key() {
-  # Inspect only the stored format, without bootstrapping or exposing a token.
+require_safe_key_generation() {
+  # Even a malformed, nonempty credential requires the original key.
   # SQLite mode=ro keeps the database read-only, but WAL readers may need to
   # create sidecars. Run as the app user on the writable data mount, not root.
   # Docker failures must never be confused with an empty credential.
@@ -2471,49 +2444,21 @@ existing_database_needs_alas_key() {
 import sqlite3, sys
 try:
     conn = sqlite3.connect("file:/app/data/webscrcpy.db?mode=ro", uri=True)
-    rows = dict(conn.execute("SELECT key,value FROM settings WHERE key IN (?,?,?)", ("alas_token", "push_onepush_config", "alas_redawn_password")).fetchall())
-    push_encrypted = str(rows.get("push_onepush_config") or "").startswith("p1:")
-    redawn_stored = bool(rows.get("alas_redawn_password"))
-    needs_key = str(rows.get("alas_token") or "").startswith("v1:")
+    stored = {row[0] for row in conn.execute(
+        "SELECT key FROM settings WHERE key IN (?,?) AND length(CAST(value AS BLOB)) > 0",
+        ("push_onepush_config", "alas_redawn_password"),
+    )}
     conn.close()
 except Exception:
     sys.exit(2)
-print("push_encrypted" if push_encrypted else "redawn_stored" if redawn_stored else "encrypted" if needs_key else "clear")
-' 2>/dev/null) || return 2
+print("push_stored" if "push_onepush_config" in stored else "redawn_stored" if stored else "clear")
+' 2>/dev/null) || key_probe_result=failed
   case "$key_probe_result" in
-    encrypted) return 0 ;;
-    push_encrypted) return 3 ;;
-    redawn_stored) return 4 ;;
-    clear) return 1 ;;
-    *) return 2 ;;
+    clear) return 0 ;;
+    push_stored) die "数据库含 OnePush 通知配置但密钥文件缺失。请恢复配套密钥或注入原密钥" ;;
+    redawn_stored) die "数据库含 ReDawnUI 密码但密钥文件缺失。请恢复配套密钥或注入原密钥" ;;
+    *) die "无法只读检查旧数据库，未生成新密钥；请检查数据库和本地镜像后重试" ;;
   esac
-}
-
-confirm_reset_alas_token_without_key() {
-  if ! is_interactive; then
-    die "旧数据库含加密 ALAS Token，但密钥文件缺失。请恢复配套密钥或注入原密钥；确认无法找回时，可执行 --clear-alas-token 后重装并重新填写 Token。非交互安装不会自动重置"
-  fi
-  warn_msg "旧数据库含加密 ALAS Token，但密钥文件缺失；优先恢复原密钥可以保留现有 Token"
-  warn_msg "强行重置只清空保存的 ALAS Token（含旧配置中的 Token），并生成新密钥；账号、密码、设备和其他配置保留。安装后需重新填写 ALAS Token"
-  if ! prompt_confirm_no "是否强行重置 ALAS Token 并继续安装？"; then
-    die "已取消重置，原 Token 保留；请恢复配套密钥后重新安装"
-  fi
-  if [ -e "$DATA_DIR/.alas-token-encryption-key" ] || [ -L "$DATA_DIR/.alas-token-encryption-key" ]; then
-    die "密钥文件状态已变化，未清空 Token；请重新安装以检查当前密钥"
-  fi
-  # Target the data directory just inspected, not a possibly stale running
-  # container. Do not initialize the database or replay startup side effects.
-  if ! docker run --rm --network none --read-only \
-    -v "$DATA_DIR:/app/data" --entrypoint python "$(runtime_image_ref)" -c '
-from app import storage, storage_core
-with storage_core.StartupLock():
-    storage.clear_alas_token()
-    if storage.get_setting("alas_token") or storage._legacy_env_has_alas_token():
-        raise SystemExit(1)
-' >/dev/null 2>&1; then
-    die "ALAS Token 重置失败，未生成新密钥；请检查数据目录后重试"
-  fi
-  success_msg "已重置 ALAS Token，正在生成新密钥；安装后请在 ALAS 设置中重新填写 Token"
 }
 
 ensure_alas_token_key() {
@@ -2526,51 +2471,43 @@ ensure_alas_token_key() {
 
   key_file="$DATA_DIR/.alas-token-encryption-key"
   if [ -L "$key_file" ]; then
-    die "ALAS Token 密钥文件不能是符号链接；请恢复与数据库配套的普通密钥文件"
+    die "凭据密钥文件不能是符号链接；请恢复与数据库配套的普通密钥文件"
   fi
   if [ -e "$key_file" ]; then
-    [ -f "$key_file" ] || die "ALAS Token 密钥路径不是普通文件"
-    key_file_value=$(cat "$key_file" 2>/dev/null) || die "无法读取 ALAS Token 密钥文件"
+    [ -f "$key_file" ] || die "凭据密钥路径不是普通文件"
+    key_file_value=$(cat "$key_file" 2>/dev/null) || die "无法读取凭据密钥文件"
     valid_token_encryption_key_value "$key_file_value" \
-      || die "ALAS Token 密钥文件无效；请恢复匹配的密钥备份，不要删除后重新生成"
+      || die "凭据密钥文件无效；请恢复匹配的密钥备份，不要删除后重新生成"
     chmod 600 "$key_file" 2>/dev/null \
-      || die "无法限制 ALAS Token 密钥文件权限（需要仅文件所有者可读）"
-    success_msg "已复用服务器侧 ALAS Token 加密密钥"
+      || die "无法限制凭据密钥文件权限（需要仅文件所有者可读）"
+    success_msg "已复用服务器侧凭据加密密钥"
     return 0
   fi
 
   if [ -e "$DATA_DIR/webscrcpy.db" ]; then
     ensure_data_permissions
-    key_probe_status=0
-    existing_database_needs_alas_key || key_probe_status=$?
-    case "$key_probe_status" in
-      0) confirm_reset_alas_token_without_key ;;
-      3) die "数据库含加密通知配置但密钥文件缺失。请恢复配套密钥；ALAS Token 重置不会清除通知配置" ;;
-      4) die "数据库含 ReDawn 密码但密钥文件缺失。请恢复配套密钥；ALAS Token 重置不会清除 ReDawn 密码" ;;
-      1) ;;
-      *) die "无法只读检查旧数据库，未生成新密钥；请检查数据库和本地镜像后重试" ;;
-    esac
+    require_safe_key_generation
   fi
 
   TOKEN_KEY_TMP_FILE=$(mktemp "$DATA_DIR/.alas-token-encryption-key.XXXXXX") \
-    || { TOKEN_KEY_TMP_FILE=""; die "无法创建 ALAS Token 密钥临时文件"; }
+    || { TOKEN_KEY_TMP_FILE=""; die "无法创建凭据密钥临时文件"; }
   chmod 600 "$TOKEN_KEY_TMP_FILE" 2>/dev/null \
-    || { rm -f "$TOKEN_KEY_TMP_FILE"; TOKEN_KEY_TMP_FILE=""; die "无法限制 ALAS Token 密钥临时文件权限"; }
+    || { rm -f "$TOKEN_KEY_TMP_FILE"; TOKEN_KEY_TMP_FILE=""; die "无法限制凭据密钥临时文件权限"; }
   generated_key=$(generate_persisted_alas_token_key) \
-    || { rm -f "$TOKEN_KEY_TMP_FILE"; TOKEN_KEY_TMP_FILE=""; die "无法生成 ALAS Token 加密密钥"; }
+    || { rm -f "$TOKEN_KEY_TMP_FILE"; TOKEN_KEY_TMP_FILE=""; die "无法生成凭据加密密钥"; }
   if ! printf '%s\n' "$generated_key" > "$TOKEN_KEY_TMP_FILE"; then
     rm -f "$TOKEN_KEY_TMP_FILE"
     TOKEN_KEY_TMP_FILE=""
-    die "无法写入 ALAS Token 密钥文件"
+    die "无法写入凭据密钥文件"
   fi
   if ! mv "$TOKEN_KEY_TMP_FILE" "$key_file"; then
     rm -f "$TOKEN_KEY_TMP_FILE"
     TOKEN_KEY_TMP_FILE=""
-    die "无法保存 ALAS Token 密钥文件"
+    die "无法保存凭据密钥文件"
   fi
   TOKEN_KEY_TMP_FILE=""
   generated_key=""
-  success_msg "已生成服务器侧 ALAS Token 加密密钥（仅保存于受保护数据目录）"
+  success_msg "已生成服务器侧凭据加密密钥（仅保存于受保护数据目录）"
 }
 
 has_global_ipv6() {
@@ -2844,7 +2781,7 @@ ensure_data_permissions() {
   # A pre-existing data directory can be writable by the container user while
   # a newly provisioned key file is still root-owned (0600).  Check the key
   # separately so a directory-level success cannot leave the runtime unable to
-  # decrypt or update the web-managed Runtime Token.
+  # decrypt or update ReDawnUI and OnePush credentials.
   data_permissions_need_fix=false
   if ! docker run --rm -v "$DATA_DIR:/app/data" --entrypoint sh "$runtime_image" -c 'test -w /app/data' >/dev/null 2>&1; then
     data_permissions_need_fix=true
@@ -2881,9 +2818,9 @@ ensure_data_permissions() {
     docker run --rm --user 0 -v "$DATA_DIR:/app/data" --entrypoint chown "$runtime_image" -R "${app_uid}:${app_gid}" /app/data \
       || die "无法让容器写入数据目录"
   elif [ "$key_permissions_need_fix" = true ]; then
-    log "正在修复 ALAS Token 密钥文件权限（容器 UID ${app_uid}:${app_gid}）..."
+    log "正在修复凭据密钥文件权限（容器 UID ${app_uid}:${app_gid}）..."
     docker run --rm --user 0 -v "$DATA_DIR:/app/data" --entrypoint chown "$runtime_image" "${app_uid}:${app_gid}" /app/data/.alas-token-encryption-key \
-      || die "无法让容器读取 ALAS Token 密钥文件"
+      || die "无法让容器读取凭据密钥文件"
   fi
 }
 
@@ -4408,7 +4345,7 @@ check_production_boundary() {
   panel_line "Gateway" "已关闭（ALAS_EMBED_ORIGIN 为空；不显示具体值）"
   panel_line "公开 Origin" "已配置 HTTPS（具体主机按默认策略隐藏）"
   panel_line "代理信任" "已启用并限制为配置的 IP/CIDR"
-  panel_line "ALAS Runtime" "仅允许固定主机路由（不显示地址）"
+  panel_line "ReDawnUI" "仅允许固定主机路由（不显示地址）"
   panel_line "密钥" "格式有效（未显示内容）"
   print_rule
 }
@@ -4537,7 +4474,6 @@ redacted_token_status() {
   TOKEN_STATUS_JSON=$status_json "$status_python" - <<'PY'
 import json
 import os
-import sys
 
 try:
     status = json.loads(os.environ["TOKEN_STATUS_JSON"])
@@ -4556,15 +4492,12 @@ allowed = (
     "current_key_valid",
     "previous_key_configured",
     "previous_key_valid",
-    "legacy_env_token_present",
-    "legacy_env_migrated",
 )
 safe = {key: status.get(key) for key in allowed}
 current_ready = bool(status.get("ok")) \
     and status.get("current_key_configured") is True \
     and status.get("current_key_valid") is True \
     and not bool(status.get("needs_rotation")) \
-    and not bool(status.get("legacy_env_token_present")) \
     and status.get("key_source") in (None, "current")
 safe["current_key_ready"] = current_ready
 safe["previous_key_retired"] = not bool(status.get("previous_key_configured"))
@@ -4607,65 +4540,46 @@ token_status_service() {
   prepare_readonly_deployment
   token_output=$(token_cli alas-token-status --check) || {
     token_output=""
-    die "ALAS Token 状态检查失败；未显示凭据"
+    die "凭据加密状态检查失败；未显示凭据"
   }
   if ! token_line=$(parse_single_output_line "$token_output"); then
     token_output=""
-    die "ALAS Token 状态返回了无法识别的多行输出"
+    die "凭据加密状态返回了无法识别的多行输出"
   fi
   token_output=""
   if ! safe_status=$(redacted_token_status "$token_line"); then
     token_line=""
-    die "ALAS Token 状态输出无效；未显示凭据"
+    die "凭据加密状态输出无效；未显示凭据"
   fi
   token_line=""
-  panel_top "ALAS Token 迁移状态"
+  panel_top "ReDawnUI 和 OnePush 凭据加密状态"
   panel_line "状态" "$safe_status"
   print_rule
   [ "$(token_status_ready "$safe_status")" = true ] \
-    || die "ALAS Token 尚未完成 current key 迁移；未显示凭据"
+    || die "凭据尚未完全迁移至当前密钥，或旧密钥仍被注入；未显示凭据"
 }
 
 migrate_alas_token_service() {
   prepare_readonly_deployment
   token_output=$(token_cli migrate-alas-token) || {
     token_output=""
-    die "ALAS Token 迁移失败；服务应保持维护状态且未显示凭据"
+    die "凭据重新加密失败；服务应保持维护状态且未显示凭据"
   }
   if ! token_line=$(parse_single_output_line "$token_output"); then
     token_output=""
-    die "ALAS Token 迁移返回了无法识别的多行输出"
+    die "凭据重新加密返回了无法识别的多行输出"
   fi
   token_output=""
   if ! safe_status=$(redacted_token_status "$token_line"); then
     token_line=""
-    die "ALAS Token 迁移状态输出无效；未显示凭据"
+    die "凭据重新加密状态输出无效；未显示凭据"
   fi
   token_line=""
-  panel_top "ALAS Token 迁移完成"
-  panel_line "状态" "$safe_status"
-  panel_line "下一步" "确认新 Runtime Token 返回 200 后，再撤销旧 Token；应用不再注入 previous key"
-  print_rule
   [ "$(token_current_ready "$safe_status")" = true ] \
-    || die "ALAS Token 迁移尚未达到 current key 状态；未显示凭据"
-}
-
-clear_alas_token_service() {
-  # 恢复出口：存不出来的密文（密钥换了/丢了）会一直让 ALAS 报错，清空后可在界面重填。
-  # 只打印脱敏摘要（是否清掉、原值指纹），绝不出示凭据本身。
-  prepare_readonly_deployment
-  token_output=$(token_cli clear-alas-token) || {
-    token_output=""
-    die "清空 ALAS Token 失败；未显示凭据"
-  }
-  if ! token_line=$(parse_single_output_line "$token_output"); then
-    token_output=""
-    die "清空 ALAS Token 返回了无法识别的多行输出"
-  fi
-  token_output=""
-  panel_top "ALAS Token 已清空"
-  panel_line "结果" "$token_line"
-  panel_line "下一步" "在「ALAS 设置」里重新填写 Runtime Token（会用当前密钥重新加密）"
+    || die "凭据尚未迁移至当前密钥；未显示凭据"
+  panel_top "ReDawnUI 和 OnePush 凭据重新加密完成"
+  panel_line "状态" "$safe_status"
+  panel_line "下一步" "确认已配置的连接和通知正常后，停止注入旧密钥，重建容器并运行 --token-status"
   print_rule
 }
 
@@ -4855,7 +4769,7 @@ uninstall_service() {
   if [ -z "$EXISTING_SCRCPYGATE_STATE" ]; then
     if [ "$PURGE" != true ]; then
       success_msg "未检测到服务容器；已有数据、密钥、.env 和镜像均保留"
-      warn_msg "保留数据重装可能沿用旧账号和 ALAS Token；全新安装请使用卸载菜单的彻底清理或 --uninstall --purge"
+      warn_msg "保留数据重装可能沿用旧账号和已保存的凭据；全新安装请使用卸载菜单的彻底清理或 --uninstall --purge"
       return 0
     fi
     resolve_uninstall_data_dir
@@ -4873,8 +4787,8 @@ uninstall_service() {
   if [ "$PURGE" = true ] && is_interactive; then
     panel_top "彻底清理 ScrcpyGate（不可恢复）"
     panel_line "数据目录" "$UNINSTALL_DATA_DIR"
-    panel_line "清理范围" "账号、密码、设备、权限、ALAS Token/密钥、ADB 授权、本地镜像和 .env"
-    warn_msg "外置数据目录和项目备份不会自动删除；只有 ALAS 密钥丢失时，可取消并在安装时仅重置 ALAS Token"
+    panel_line "清理范围" "账号、密码、设备、权限、凭据和密钥、ADB 授权、本地镜像和 .env"
+    warn_msg "外置数据目录和项目备份不会自动删除；如仅丢失密钥，请取消清理并恢复与数据库匹配的密钥"
     if ! confirm_permanent_data_deletion; then
       warn_msg "确认路径不匹配或已取消，未修改任何文件或容器"
       return 0
@@ -5070,9 +4984,9 @@ management_panel() {
   management_row "数据备份" 12 "创建备份" "$C_GREEN" 14 "备份列表" "$C_CYAN" 13 "从备份恢复" "$C_YELLOW"
   management_row "系统诊断" 20 "环境检查" "$C_CYAN" 21 "冲突排查" "$C_YELLOW" 22 "生产边界校验" "$C_CYAN"
   management_row "维护帮助" 19 "命令帮助" "$C_CYAN" 23 "候选清单" "$C_CYAN" 25 "磁盘占用与清理" "$C_YELLOW"
-  management_row "ALAS管理" 26 "安装助手" "$C_CYAN" 15 "令牌状态" "$C_CYAN" 16 "导入或轮换令牌" "$C_YELLOW"
+  management_row "凭据管理" 15 "密钥状态" "$C_CYAN" 16 "重新加密" "$C_YELLOW"
   print_rule
-  management_row "危险操作" 24 "卸载服务" "$C_RED" 17 "清空 ALAS 令牌" "$C_RED"
+  management_row "危险操作" 24 "卸载服务" "$C_RED"
   printf '\n  %s[ 0]%s 退出    输入编号后按 Enter\n' "$C_GRAY" "$C_RESET"
 }
 
@@ -5082,7 +4996,7 @@ show_menu() {
     load_menu_settings
 
     management_panel
-    printf '%s>%s 请选择 [0-26]: ' "$C_YELLOW" "$C_RESET"
+    printf '%s>%s 请选择 [0-16,18-25]: ' "$C_YELLOW" "$C_RESET"
     IFS= read -r choice || exit 1
     choice=$(printf '%s' "$choice" | tr -d '\r')
     case "$choice" in
@@ -5143,15 +5057,7 @@ show_menu() {
       14) list_backups_service; pause_menu ;;
       15) run_menu_action token_status_service || true; pause_menu ;;
       16)
-        if prompt_confirm_no "确认导入/轮换 ALAS 令牌？"; then run_menu_action migrate_alas_token_service || true; fi
-        pause_menu
-        ;;
-      17)
-        if prompt_confirm_no "确认清空 ALAS 令牌？（除非你有对应密钥备份，否则无法恢复）"; then
-          run_menu_action clear_alas_token_service || true
-        else
-          warn_msg "已取消"
-        fi
+        if prompt_confirm_no "确认用当前密钥重新加密 ReDawnUI 和 OnePush 凭据？"; then run_menu_action migrate_alas_token_service || true; fi
         pause_menu
         ;;
       18) run_menu_action check_system_dependencies || true; pause_menu ;;
@@ -5173,18 +5079,8 @@ show_menu() {
         pause_menu
         ;;
       25) run_menu_action disk_maintenance_menu || true; pause_menu ;;
-      26)
-        printf '1. 检测本机  2. 开启后台安装助手  0. 返回 > '
-        IFS= read -r runtime_choice || return
-        case "$runtime_choice" in
-          1) runtime_manager scan || true ;;
-          2) printf '可信 ALAS 根目录 > '; IFS= read -r runtime_root || return
-             [ -z "$runtime_root" ] || runtime_manager assist --root "$runtime_root" || true ;;
-        esac
-        pause_menu ;;
-
       0|q|Q|quit|exit) exit 0 ;;
-      *) error_msg "无效选项：请输入 0–26 / invalid choice: $choice"; pause_menu ;;
+      *) error_msg "无效选项：请输入 0–16 或 18–25 / invalid choice: $choice"; pause_menu ;;
     esac
   done
 }
@@ -5203,7 +5099,7 @@ fi
 # interactive menu acquires it per action so an idle menu does not block a
 # second operator from running a read-only command.
 case "$ACTION" in
-  configure|install|update|start|stop|restart|reset_admin|uninstall|migrate_alas_token|clear_alas_token|candidate_manifest|check_conflicts|restore|prune_images|prune_build_cache|prune_build_cache_all|prune_rollback_images)
+  configure|install|update|start|stop|restart|reset_admin|uninstall|migrate_alas_token|candidate_manifest|check_conflicts|restore|prune_images|prune_build_cache|prune_build_cache_all|prune_rollback_images)
     acquire_deploy_lock
     ;;
 esac
@@ -5235,7 +5131,6 @@ case "$ACTION" in
   uninstall) uninstall_service ;;
   token_status) token_status_service ;;
   migrate_alas_token) migrate_alas_token_service ;;
-  clear_alas_token) clear_alas_token_service ;;
   candidate_manifest) candidate_manifest_service ;;
   check) check_service ;;
   check_conflicts) check_conflicts_service ;;

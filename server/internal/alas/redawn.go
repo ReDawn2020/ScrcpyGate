@@ -25,17 +25,17 @@ import (
 	"github.com/coder/websocket"
 )
 
-// NewRedawnClient accepts a JSON credential, not a Gyre HTTP header. In
-// particular, whitespace and Unicode are significant to auth.login.
+// NewRedawnClient preserves whitespace and Unicode in the auth.login credential.
 func NewRedawnClient(raw, secret string) (Client, error) {
-	urls := Candidates(raw)
-	if len(urls) == 0 || !utf8.ValidString(secret) || utf8.RuneCountInString(secret) > 256 {
+	base := NormalizeURL(raw)
+	if base == "" || !utf8.ValidString(secret) || utf8.RuneCountInString(secret) > 256 {
 		return Client{}, errTarget
 	}
-	return Client{Base: urls[0], token: secret, redawn: true}, nil
+	return Client{Base: base, token: secret}, nil
 }
 
-func (c Client) IsRedawn() bool { return c.redawn }
+// textField accepts only actual string identifiers.
+func textField(m Payload, k string) string { v, _ := m[k].(string); return v }
 
 var redawnName = regexp.MustCompile(`^[\p{L}\p{N}_ -]{1,64}$`)
 var redawnReserved = regexp.MustCompile(`(?i)^(template|deploy|con|prn|aux|nul|(com|lpt)[1-9])$`)
@@ -201,7 +201,7 @@ func redawnRequest(ctx context.Context, conn *websocket.Conn, method string, par
 // openRedawn pins the anonymous health check and WebSocket upgrade to the
 // same validated peer. Only a native session challenge can trigger a login.
 func (c Client) openRedawn(ctx context.Context, probe Payload) (*websocket.Conn, error) {
-	if !c.IsRedawn() {
+	if c.Base == "" {
 		return nil, errTarget
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -294,7 +294,8 @@ func (c Client) OpenPanel(ctx context.Context) (*websocket.Conn, error) {
 	return c.openRedawn(ctx, Payload{})
 }
 
-func (c Client) probeRedawn(ctx context.Context) Payload {
+// Probe verifies the native session and instance catalog without caching credentials.
+func (c Client) Probe(ctx context.Context) Payload {
 	out := Payload{"base_url": c.Base, "mode": "redawn", "runtime_version": "ReDawnUI", "token_configured": c.token != ""}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -426,8 +427,9 @@ func redawnInstanceStatus(rows []Payload, name string) (Payload, int) {
 	return nil, 404
 }
 
-func (c Client) redawnDo(ctx context.Context, op, name, target string, data any, allowed func() bool) (Payload, int) {
-	if op != "configs" && !RedawnName(name) {
+// Authorized rechecks the caller's grant before every RPC on this connection.
+func (c Client) Authorized(ctx context.Context, op, name, target string, data any, allowed func() bool) (Payload, int) {
+	if c.Base == "" || op != "configs" && !RedawnName(name) {
 		return nil, 400
 	}
 	if allowed != nil && !allowed() {
@@ -462,7 +464,6 @@ func (c Client) redawnDo(ctx context.Context, op, name, target string, data any,
 			return nil, 409
 		}
 	default:
-		// The legacy config-fields API cannot express ReDawnUI's permissions.
 		return nil, 400
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)

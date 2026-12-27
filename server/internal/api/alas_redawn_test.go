@@ -1,9 +1,9 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/alas"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,8 +15,8 @@ import (
 	"github.com/coder/websocket/wsjson"
 )
 
-// TestRedawnRuntime exercises both credential slots and the distinction between
-// a verified loopback session and a cleared or never configured connection.
+// TestRedawnRuntime distinguishes a verified loopback session from a cleared
+// connection and checks that old credentials stay isolated.
 func TestRedawnRuntime(t *testing.T) {
 	s, db := fixture(t)
 	if e := db.Provision(); e != nil {
@@ -27,11 +27,16 @@ func TestRedawnRuntime(t *testing.T) {
 	var anonymous, running atomic.Bool
 	var starts atomic.Int32
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Alas-Gyre-Token") != "" {
-			t.Error("legacy credential sent to native server")
+		if r.Header.Get("Authorization") != "" || r.URL.RawQuery != "" || strings.Contains(fmt.Sprint(r.Header), "legacy-value") {
+			t.Error("unexpected HTTP credential")
 		}
 		if r.URL.Path == "/healthz" {
 			fmt.Fprint(w, `{"ok":true,"ui":"ReDawnUI"}`)
+			return
+		}
+		if r.URL.Path != "/api/v1/ws" {
+			t.Error("unexpected upstream request")
+			http.NotFound(w, r)
 			return
 		}
 		conn, err := websocket.Accept(w, r, nil)
@@ -60,6 +65,15 @@ func TestRedawnRuntime(t *testing.T) {
 					state = "running"
 				}
 				result = []M{{"name": "Demo", "serial": "demo.test:5555", "status": state}}
+			case "config.get":
+				result = M{"instance": "Demo", "revision": "r1", "values": M{"Alas": M{"Scheduler": M{"Enable": false}}}}
+			case "config.patch":
+				params := msg["params"].(M)
+				changes := params["changes"].([]any)
+				if params["revision"] != "r1" || params["instance"] != "Demo" || len(changes) != 1 || changes[0].(M)["path"] != "Alas.Scheduler.Enable" || changes[0].(M)["value"] != true {
+					t.Error("expected one field change with a matching revision")
+				}
+				result = M{"instance": "Demo", "revision": "r2", "values": M{"Alas": M{"Scheduler": M{"Enable": true}}}}
 			case "scheduler.start":
 				starts.Add(1)
 				running.Store(true)
@@ -76,8 +90,8 @@ func TestRedawnRuntime(t *testing.T) {
 	if e != nil || db.Save(map[string]string{"alas_token": legacy}) != nil {
 		t.Fatal("seed legacy settings")
 	}
-	if v, e := s.runtimeSettings(); e != nil || v.mode != "gyre" || !v.tokenSet() {
-		t.Fatal("legacy settings not preserved")
+	if v, e := s.runtimeSettings(); e != nil || v.mode != "redawn" || v.tokenSet() || v.enabled || v.token != "" {
+		t.Fatal("an old credential must not configure a connection")
 	}
 	request := func(method, path string, fields M, code int) M {
 		t.Helper()
@@ -93,8 +107,11 @@ func TestRedawnRuntime(t *testing.T) {
 		t.Fatal("native setup")
 	}
 	v, e := s.runtimeSettings()
-	if e != nil || v.token != secret || !v.activeClient().IsRedawn() || db.Setting(redawnSecretKey, "") == secret {
+	if e != nil || v.token != secret || !v.configured() || v.activeClient().Base != up.URL || db.Setting(redawnSecretKey, "") == secret || db.Setting("alas_mode", "") != "redawn" {
 		t.Fatal("native credential not preserved")
+	}
+	if request("GET", "/setup", nil, 200)["initial"] != false || request("POST", "/check", M{}, 200)["state"] != "connected" {
+		t.Fatal("saved setup unavailable")
 	}
 	if w := call(s, "GET", "/api/alas/status", "", sid, key); w.Code != 200 || !strings.Contains(w.Body.String(), `"config":"Demo"`) {
 		t.Fatal("unbound administrator should see the first real instance")
@@ -108,14 +125,37 @@ func TestRedawnRuntime(t *testing.T) {
 	if status := request("GET", "?config=missing", nil, 200)["status"].(M); status["config"] != "missing" || status["status"] != "disconnected" || status["connection_state"] != "connected" {
 		t.Fatal("overview changed an explicit target", status)
 	}
-	if _, ok := s.importSections(M{"alas": M{"base_url": v.gyreURL}}, map[string]string{}); ok {
-		t.Fatal("settings import redirected a native credential")
+	for _, input := range []M{
+		{"base_url": up.URL}, {"mode": "other"}, {"mode": "redawn", "base_url": alas.DefaultURL},
+		{"mode": "redawn", "redawn_url": alas.DefaultURL}, {"mode": "redawn", "alas_redawn_ready": true},
+		{"mode": "redawn", "webui_password": secret}, {"mode": "redawn", "clear_token": true},
+	} {
+		if _, ok := s.importSections(M{"alas": input}, map[string]string{}); ok {
+			t.Fatal("settings import accepted an untrusted connection")
+		}
+	}
+	if _, ok := s.importSections(M{"alas": v.public()}, map[string]string{}); !ok {
+		t.Fatal("native settings did not round-trip")
+	}
+	if request("GET", "/config?config=Demo", nil, 200)["revision"] != "r1" {
+		t.Fatal("missing native configuration revision")
+	}
+	save := M{"source": "Demo", "data": M{"Alas": M{"Scheduler": M{"Enable": true}}}}
+	if request("PUT", "/config", save, 200)["status_code"] != float64(409) {
+		t.Fatal("save without revision accepted")
+	}
+	save["revision"] = "r1"
+	if request("PUT", "/config", save, 200)["revision"] != "r2" {
+		t.Fatal("guarded config patch failed")
 	}
 	request("PUT", "", M{"mode": "gyre", "clear_token": true}, 400)
 	request("PUT", "", M{"mode": "redawn", "webui_password": nil}, 400)
-	request("PUT", "", M{"mode": "gyre", "enabled": false}, 200)
+	request("PUT", "", M{"mode": "redawn", "enabled": false, "base_url": up.URL + "/"}, 200)
+	if saved, err := s.runtimeSettings(); err != nil || saved.enabled || !saved.redawnReady || saved.token != secret {
+		t.Fatal("disabling the same normalized origin discarded its verified credential")
+	}
 	request("PUT", "", M{"mode": "redawn", "enabled": true}, 200)
-	if states := s.checkRuntimeHealth(t.Context(), v, nil); states["Demo"] != "error" || starts.Load() != 0 {
+	if states := s.checkRuntimeHealth(t.Context(), v); states["Demo"] != "error" || starts.Load() != 0 {
 		t.Fatal("native health check should report only")
 	}
 	if _, e := db.Exec(`INSERT INTO user_alas_configs(username,config_name,config_key,can_run,updated_at) VALUES('admin','Demo','demo',1,0);
@@ -129,15 +169,8 @@ func TestRedawnRuntime(t *testing.T) {
 	if starts.Load() != 1 || v.control(t.Context(), "restart", "Demo", func() bool { return true })["status_code"] != 409 {
 		t.Fatal("native exit guard or running restart")
 	}
-	if e := db.Save(map[string]string{"stop_alas_on_expiry": "true"}); e != nil {
-		t.Fatal(e)
-	}
-	if _, e := db.Exec("UPDATE users SET expires_at=1 WHERE username='admin'"); e != nil {
-		t.Fatal(e)
-	}
-	s.enforceExpiry(t.Context()) // The fixture rejects every scheduler.stop RPC.
-	if _, e := db.Exec("UPDATE users SET expires_at=NULL WHERE username='admin'"); e != nil {
-		t.Fatal(e)
+	if request("PUT", "/config", save, 200)["status_code"] != float64(409) {
+		t.Fatal("running instance accepted a config patch")
 	}
 	anonymous.Store(true)
 	request("PUT", "", M{"mode": "redawn", "webui_password": ""}, 200)
@@ -145,19 +178,18 @@ func TestRedawnRuntime(t *testing.T) {
 		t.Fatal("verified anonymous connection should be active")
 	}
 	request("PUT", "", M{"mode": "redawn", "clear_token": true}, 200)
-	if v, e := s.runtimeSettings(); e != nil || v.configured() || v.tokenSet() || db.Setting("alas_token", "") != legacy {
+	if v, e := s.runtimeSettings(); e != nil || v.enabled || v.configured() || v.tokenSet() || db.Setting("alas_token", "") != legacy {
 		t.Fatal("clearing native setup affected the wrong credential")
 	}
 }
 
-func TestOverviewTimeout(t *testing.T) {
+func TestUnavailableRedawnCatalog(t *testing.T) {
 	s, _ := fixture(t)
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	selected := M{"config": "Demo", "status": "idle", "ok": true}
-	states := s.configStatuses(ctx, runtimeSettings{enabled: true}, runtimeCatalog{}, selected, []string{"Demo", "Other"})
-	if states[0]["status"] != "idle" || states[1]["status"] != "unknown" || states[1]["error"] != nil {
-		t.Fatal(states)
+	v := runtimeSettings{enabled: true, redawnReady: true, mode: "redawn", client: alas.Client{Base: alas.DefaultURL}}
+	selected := v.overviewStatus(t.Context(), "Demo", runtimeCatalog{})
+	states := s.configStatuses(t.Context(), v, runtimeCatalog{}, selected, []string{"Demo", "Other"})
+	if selected["status"] != "unknown" || states == nil || len(states) != 0 {
+		t.Fatal("failed catalog must not fabricate per-instance statuses", selected, states)
 	}
 }
 
@@ -170,9 +202,12 @@ func TestRedawnInitialSkip(t *testing.T) {
 			t.Fatal(w.Code)
 		}
 	}
+	if mode, initial, e := s.initialRuntime(); e != nil || mode != "redawn" || !initial {
+		t.Fatal("missing first-run wizard")
+	}
 	skip()
-	if v, e := s.runtimeSettings(); e != nil || v.mode != "redawn" || v.tokenSet() || v.enabled {
-		t.Fatal("skip must select native mode without marking it as verified")
+	if v, e := s.runtimeSettings(); e != nil || v.mode != "redawn" || db.Setting("alas_mode", "") != "" || db.Setting("alas_setup_skipped", "") != "true" || v.tokenSet() || v.enabled {
+		t.Fatal("skip must not mark a connection as verified")
 	}
 	if e := db.Save(map[string]string{"alas_mode": "gyre", "alas_setup_skipped": "false"}); e != nil {
 		t.Fatal(e)

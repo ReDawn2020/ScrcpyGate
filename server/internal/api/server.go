@@ -153,9 +153,6 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 		r.Post("/api/admin/geo/preview", s.geoRequest)
 		r.Post("/api/admin/alas/auto-bind", s.alasMatches)
 		r.Get("/api/admin/alas/config-matches", s.alasMatches)
-		r.Get("/api/alas/config-fields", s.configFields)
-		r.Put("/api/alas/config-fields", s.configFields)
-		r.Post("/api/alas/config-fields/validate", s.configFields)
 		r.Get("/api/admin/video/runtime", s.runtimeEditor)
 		r.Put("/api/admin/video/runtime", s.runtimeEditor)
 		r.Get("/api/admin/video/status", s.videoStatus)
@@ -170,14 +167,9 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 		for _, route := range []string{"/alas/embed/proxy", "/alas/embed/proxy/*"} {
 			r.Get(route, s.panelProxy)
 			r.Head(route, s.panelProxy)
-			for _, method := range []string{"OPTIONS", "POST", "PUT", "PATCH", "DELETE"} {
-				r.MethodFunc(method, route, s.panelProxy)
-			}
 		}
-		for _, route := range []string{"/api/admin/alas/features", "/api/admin/alas/visibility"} {
-			r.Get(route, s.panelCatalog)
-			r.Put(route, s.panelCatalog)
-		}
+		r.Get("/alas/embed/proxy/api/v1/ws", s.panelProxy)
+		r.Post("/alas/embed/proxy/"+galleryRoot, s.panelProxy)
 		r.Get("/api/me", s.me)
 		r.Get("/api/admin/users", s.users)
 		r.Put("/api/admin/users", s.users)
@@ -201,7 +193,6 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 		r.Post("/logout", s.logout)
 		r.Put("/api/account/password", s.password)
 		r.Post("/api/account/password-reminder/dismiss", s.dismiss)
-		r.Post("/api/admin/alas/runtime-package", s.runtimePackage)
 		r.Get("/api/admin/alas/setup", s.alasSetup)
 		r.Post("/api/admin/alas/setup", s.alasSetup)
 		r.Post("/api/admin/alas/check", s.alasCheck)
@@ -282,10 +273,19 @@ func reply(w http.ResponseWriter, status int, data any) {
 // fail avoids returning raw SQL, file or transport errors.
 func fail(w http.ResponseWriter, code int, detail string) { reply(w, code, M{"detail": detail}) }
 
+// downloadReady consumes the small POST body before streaming a response on a closing HTTP/1 connection.
+func downloadReady(w http.ResponseWriter, r *http.Request) bool {
+	if _, e := io.Copy(io.Discard, http.MaxBytesReader(w, r.Body, 65536)); e != nil {
+		fail(w, 413, "invalid download request")
+		return false
+	}
+	return true
+}
+
 // body limits untrusted input and rejects ambiguous JSON properties.
-func body(w http.ResponseWriter, r *http.Request, dest any) bool {
+func body(w http.ResponseWriter, r *http.Request, dest any, opts ...jsonv2.Options) bool {
 	data, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
-	if e != nil || len(data) == 0 || jsonv2.Unmarshal(data, dest) != nil {
+	if e != nil || len(data) == 0 || jsonv2.Unmarshal(data, dest, opts...) != nil {
 		fail(w, 400, "invalid request")
 		return false
 	}

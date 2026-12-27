@@ -543,7 +543,7 @@
         });
       });
 
-      /* ---------- ALAS 自动配对（设备 ↔ Runtime 配置） ----------
+      /* ---------- ALAS 自动配对（设备 ↔ 原生实例） ----------
          口径（用户确认）：选择设备后自动带出与之匹配的 ALAS 配置，或者选择 ALAS 配置后
          自动带出设备；**只在第一次选择时自动匹配**，之后两边都可以各自手动改。
          匹配规则与服务端「打开 ALAS 管理页自动补齐」完全一致（只认完全一致的 host:port，
@@ -858,7 +858,7 @@
         configSelect.innerHTML = '<option value="">不关联</option>' + ALAS_POOL.map(function (config) {
           return '<option value="' + esc(config.id) + '">' + esc(config.name) + '</option>';
         }).join('');
-        // 已绑定但不在 Runtime 目录里的配置（Runtime 暂时不可达）也要能回读。
+        // 已绑定但不在实例目录里的配置（WebUI 暂时不可达）也要能回读。
         if (currentConfig && !ALAS_POOL.some(function (config) { return config.id === currentConfig; })) {
           configSelect.innerHTML += '<option value="' + esc(currentConfig) + '">' + esc(currentConfig) + '（目录外）</option>';
         }
@@ -1448,20 +1448,13 @@
         }
       });
 
-      /* ---------- 账户到期策略（提醒提前天数 / 到期自动停止 ALAS） ---------- */
-      /* 这两个设置以前只有 API 没有入口，也没人消费：「提前天数」实际被硬编码成 7 天，
-         「到期自动停止」从来不会停止任何配置。现在它们既生效也可在此处修改。 */
-      var accountPolicy = { expiryReminderDays: 3, stopAlasOnExpiry: false };
+      /* ---------- 账户到期提醒 ---------- */
+      var accountPolicy = { expiryReminderDays: 3 };
       function renderAccountPolicy() {
         var days = document.getElementById('account-policy-reminder');
-        var stop = document.getElementById('account-policy-stop');
         if (days) days.value = String(accountPolicy.expiryReminderDays);
-        if (stop) stop.checked = !!accountPolicy.stopAlasOnExpiry;
         var state = document.getElementById('account-policy-state');
-        if (state) {
-          state.textContent = '提前 ' + accountPolicy.expiryReminderDays + ' 天提醒 · Gyre 到期自动停止 ALAS：'
-            + (accountPolicy.stopAlasOnExpiry ? '已开启' : '已关闭');
-        }
+        if (state) state.textContent = '提前 ' + accountPolicy.expiryReminderDays + ' 天提醒';
       }
       function loadAccountPolicy() {
         if (!window.ScrcpyGateApi || !window.ScrcpyGateApi.isConfigured('account.policy')) return Promise.resolve();
@@ -1472,19 +1465,17 @@
       }
       function saveAccountPolicy() {
         var daysInput = document.getElementById('account-policy-reminder');
-        var stopInput = document.getElementById('account-policy-stop');
         var raw = daysInput ? Number(daysInput.value) : 0;
         if (!isFinite(raw) || raw < 0 || raw > 90) {
           showToast('到期提醒提前天数必须是 0-90 的整数', 'error');
           return;
         }
         var days = Math.round(raw);
-        var stop = !!(stopInput && stopInput.checked);
         var btn = document.getElementById('account-policy-save');
         if (btn) btn.disabled = true;
         window.ScrcpyGateApi.configured('account.policy.update', {
           method: 'PUT',
-          body: { expiryReminderDays: days, stopAlasOnExpiry: stop }
+          body: { expiryReminderDays: days }
         }).then(function (payload) {
           if (payload) { accountPolicy = payload; }
           renderAccountPolicy();

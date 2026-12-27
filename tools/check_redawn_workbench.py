@@ -55,7 +55,6 @@ class RedawnWorkbenchTests(unittest.IsolatedAsyncioTestCase):
     def test_catalog_keeps_the_device_default_and_appends_only_missing_names(self):
         bound = {"config_name": "Beta", "is_default": False}
         with (
-            patch.object(service.alas, "current_mode", return_value="redawn"),
             patch.object(service, "public_user_alas_bindings", return_value=[bound]),
             patch.object(service.storage, "public_device_id", return_value="public-id"),
             patch.object(service, "admin_runtime_alas_config_names", return_value=["alpha", "beta", "gamma"]),
@@ -69,27 +68,49 @@ class RedawnWorkbenchTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(row["is_default"])
             self.assertEqual(row["device_id"], "public-id")
 
-    def test_no_catalog_request_for_viewer_or_bound_gyre_admin(self):
+    def test_no_catalog_request_for_viewer_or_disabled_admin(self):
         bound = {"config_name": "beta", "is_default": True}
-        for mode, user in (("redawn", VIEWER), ("gyre", ADMIN)):
+        for user in (VIEWER, ADMIN):
             with (
-                self.subTest(mode=mode),
-                patch.object(service.alas, "current_mode", return_value=mode),
+                self.subTest(role=user["role"]),
+                patch.object(service.alas, "public_settings", return_value={"enabled": user == VIEWER, "token_set": True}),
+                patch.object(service.storage, "public_device_id", return_value="public-id"),
                 patch.object(service, "public_user_alas_bindings", return_value=[bound]),
-                patch.object(service, "admin_runtime_alas_config_names") as catalog,
+                patch.object(service.alas, "list_configs") as catalog,
             ):
                 data = service.workbench_alas_configs(user, "device")
                 catalog.assert_not_called()
+                self.assertEqual(data["mode"], "redawn")
                 self.assertEqual(data["configs"], [bound])
 
+    def test_device_matches_use_only_the_native_instance_snapshot(self):
+        instances = [{"name": "alpha", "serial": "board:5555"}, {"name": "beta", "serial": "127.0.0.1:5555"},
+                     {"name": "gamma", "serial": "auto"}]
+        catalog = {"ok": True, "configs": [row["name"] for row in instances], "instances": instances}
+        with (
+            patch.object(service.alas, "public_settings", return_value={"enabled": True, "token_set": True}),
+            patch.object(service.alas, "list_configs", return_value=catalog) as load,
+            patch.object(service.alas, "get_config") as read,
+            patch.object(service.storage, "list_all_devices", return_value=[{"address": "board:5555", "id": "hidden"}]),
+            patch.object(service.storage, "public_device_id", return_value="public-id"),
+        ):
+            result = service.public_config_matches()
+        self.assertFalse(result["truncated"])
+        self.assertEqual([item["state"] for item in result["matches"]], ["matched", "loopback", "no_address"])
+        self.assertNotIn("hidden", repr(result))
+        load.assert_called_once_with(fresh=True)
+        read.assert_not_called()
+
     async def test_failed_rule_read_does_not_expose_or_mutate_shared_task(self):
-        raw = {"mode": "redawn", "task": "Main", "status": "running"}
+        raw = {"task": "Main", "status": "running", "settings": {"base_url": "private"}, "configs": ["other"]}
         with patch.object(service.redawn_visibility, "load_rules", side_effect=ValueError) as load:
             with self.assertLogs(service.log, level="WARNING"):
                 hidden = await service.public_alas_status(raw, {}, user=VIEWER)
             self.assertEqual(hidden["task"], "")
             self.assertEqual(hidden["status"], "running")
+            self.assertEqual(hidden["mode"], "redawn")
+            self.assertNotIn("settings", hidden)
+            self.assertNotIn("configs", hidden)
             admin = await service.public_alas_status(raw, {}, user=ADMIN)
-            legacy = await service.public_alas_status({**raw, "mode": "gyre"}, {}, user=VIEWER)
             load.assert_called_once_with("viewer")
-        self.assertEqual((admin["task"], legacy["task"], raw["task"]), ("Main", "Main", "Main"))
+        self.assertEqual((admin["task"], raw["task"]), ("Main", "Main"))

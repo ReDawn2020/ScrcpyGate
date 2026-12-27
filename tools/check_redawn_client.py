@@ -81,6 +81,28 @@ class RedawnClientTests(unittest.TestCase):
             redawn.rpc(self.settings["base_url"], "test", "system.ping", {})
         self.assertEqual(denied.exception.state, "invalid_response")
 
+    def test_native_credentials_are_read_only_after_mode_and_ready_are_verified(self):
+        recorded = {"alas_redawn_url": self.settings["base_url"], "alas_enabled": "true",
+                    alas.REDAWN_PASSWORD_KEY: "sealed", "alas_token": "legacy"}
+        with (patch.object(storage, "get_settings", return_value=recorded),
+              patch.object(alas.alas_secrets, "decrypt_token", return_value=("test", "file")) as decrypt):
+            for mode, ready in (("", "true"), ("other", "true"), ("redawn", "false")):
+                recorded.update(alas_mode=mode, alas_redawn_ready=ready)
+                self.assertEqual(alas.current_mode(), "redawn")
+                self.assertFalse(alas.runtime_enabled())
+                self.assertEqual(alas._settings(True)["token"], "")
+                self.assertFalse(alas.list_configs()["ok"])
+            decrypt.assert_not_called()
+            self.connect.assert_not_awaited()
+            recorded.update(alas_mode="redawn", alas_redawn_ready="true")
+            self.assertTrue(alas.runtime_enabled())
+            self.assertNotIn("token", alas.public_settings())
+            decrypt.assert_not_called()
+            self.assertEqual(alas._settings(True, mode="redawn")["token"], "test")
+            decrypt.assert_called_once_with("sealed")
+            with self.assertRaises(ValueError):
+                alas._settings(True, mode="other")
+
     def test_restart_is_a_fresh_conditional_start(self):
         self.assertEqual(self.request("configs")[0]["configs"], ["demo"])
         self.assertEqual(self.request("status")[0]["task"], "Exercise")
@@ -131,7 +153,7 @@ class RedawnClientTests(unittest.TestCase):
         db.execute("INSERT INTO users(username,password_hash,role,created_at,qq) VALUES('alice','-','user','now','123')")
         db.execute("INSERT INTO user_alas_configs(username,config_name,config_key,updated_at) "
                    "VALUES('alice','demo','demo',0)")
-        storage.set_setting("alas_mode", "redawn")
+        storage.set_settings({"alas_mode": "redawn", "alas_enabled": "true", "alas_redawn_ready": "true"})
         self.enterContext(patch.object(alas, "_settings", return_value={**self.settings, "token_set": True}))
         self.enterContext(patch.object(alas, "get_config", get_config))
         for change in ("DELETE FROM settings WHERE key='alas_push_template'", "UPDATE users SET qq='456'",

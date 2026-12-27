@@ -6,8 +6,8 @@ connection drops; if the user enabled 「退出浏览器后自动检测」 we wa
 period and then run exactly one check pass:
 
 * only configs the user is bound to and allowed to run are considered;
-* only ``stopped`` / ``idle`` / ``error`` states are restarted, so a healthy
-  ALAS is left alone. ReDawn only receives start for stopped/error;
+* ReDawnUI only receives ``start`` for an instance confirmed stopped or in
+  error by a fresh read; an active or updating instance is left alone;
 * a reconnect inside the grace window (page refresh, navigation) cancels the
   pass, and a user can trigger at most one pass per interval.  The guard never
   schedules a second pass on its own, which keeps a failing ALAS from being
@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from functools import partial
 
 from .. import alas, storage
 from ..logging_config import log_event
@@ -27,7 +28,6 @@ log = logging.getLogger("webscrcpy.alas")
 
 EXIT_GUARD_GRACE_SECONDS = 60.0
 EXIT_GUARD_MIN_INTERVAL_SECONDS = 600.0
-RESTARTABLE_STATUSES = frozenset({"stopped", "idle", "error"})
 
 _state: dict[str, dict] = {}
 
@@ -144,9 +144,6 @@ def _restart_stopped_configs(username: str) -> list[str]:
     except Exception:
         log_event(log, "ALAS_EXIT_GUARD_BINDINGS_FAILED", level=logging.WARNING, user=username)
         return restarted
-    mode = alas.current_mode()
-    native = mode == "redawn"
-    restartable = alas.REDAWN_STARTABLE if native else RESTARTABLE_STATUSES
     seen: set[str] = set()
     for binding in bindings:
         name = str(binding.get("config_name") or "").strip()
@@ -154,29 +151,27 @@ def _restart_stopped_configs(username: str) -> list[str]:
             continue
         seen.add(name)
         device_id = str(binding.get("device_id") or "")
-        if not _may_restart(username, name, device_id):
+        may_restart = partial(_may_restart, username, name, device_id)
+        if not may_restart():
             continue
         try:
-            state = alas.status_for_config(name, False, fresh=True) if native else alas.status_for_config(name, False)
+            state = alas.status_for_config(name, False, fresh=True)
             status = str(state.get("status") or "")
         except Exception:
             log_event(log, "ALAS_EXIT_GUARD_STATUS_FAILED", level=logging.WARNING, user=username, config=name)
             continue
-        if (not state.get("ok") or state.get("config") != name or state.get("mode", mode) != mode
-                or status not in restartable):
+        if (not state.get("ok") or state.get("config") != name or state.get("mode") != "redawn"
+                or status not in alas.REDAWN_STARTABLE):
             continue
         # The upstream status check can take seconds; permissions can change
         # while it runs, so check again immediately before the write.
-        if not _may_restart(username, name, device_id):
+        if not may_restart():
             continue
         try:
-            if native:
-                result = alas.control_for_config(
-                    "start", name, expected_mode="redawn", refresh_status=False,
-                    before_open=lambda: _may_restart(username, name, device_id),
-                )
-            else:
-                result = alas.control_for_config("restart", name)
+            result = alas.control_for_config(
+                "start", name, expected_mode="redawn", refresh_status=False,
+                before_open=may_restart,
+            )
         except Exception:
             log_event(log, "ALAS_EXIT_GUARD_RESTART_FAILED", level=logging.WARNING, user=username, config=name)
             continue
@@ -198,7 +193,6 @@ def _restart_stopped_configs(username: str) -> list[str]:
 __all__ = [
     "EXIT_GUARD_GRACE_SECONDS",
     "EXIT_GUARD_MIN_INTERVAL_SECONDS",
-    "RESTARTABLE_STATUSES",
     "note_connected",
     "note_disconnected",
     "reset_state",

@@ -16,10 +16,9 @@ from fastapi.responses import RedirectResponse
 
 from . import alas, alas_embed_transport as transport, i18n, redawn, redawn_visibility, storage
 from . import redawn_panel_admin as admin_rpc, redawn_panel_projection as projection
-from .alas_embed_policy import ProxyDecision
 from .alas_network import build_outbound_opener
 from .alas_policy_budget import PayloadBudgetExceeded, ensure_websocket_message_size, validate_policy_payload
-from .alas_policy_permissions import config_query_values
+from .alas_policy_permissions import ProxyDecision, config_query_values, valid_context_selectors
 from .redawn_visibility import TaskRules
 
 
@@ -48,12 +47,14 @@ def panel_decision(user, binding, device_id, gateway_record, query, *, asset=Fal
         return ProxyDecision(False, 403, reason="missing binding")
     if not admin and ((not asset and not device_id) or (device_id and device_id != binding.get("device_id"))):
         return ProxyDecision(False, 403, name, reason="missing device context")
-    if (any(value != name for value in config_query_values(query))
-            or len(query.getlist("device_id")) > 1 or len(query.getlist("sg_ctx")) > 1
-            or gateway_record and gateway_record.config_name != name):
+    selectors = config_query_values(query)
+    if (selectors and (not name or selectors != [name])
+            or not valid_context_selectors(query, gateway_record)
+            or gateway_record and (gateway_record.config_name != name
+                                   or (gateway_record.device_id or None) != device_id)):
         return ProxyDecision(False, 403, name, reason="config mismatch")
     return ProxyDecision(
-        True, config_name=name, filtered=not admin, pin_config=not admin,
+        True, config_name=name, filtered=not admin,
         can_run=admin or bool(binding.get("can_run")), can_edit=admin or bool(binding.get("can_edit")),
         device_context=storage.public_device_id(device_id) if device_id else "",
         gateway_context=gateway_record.context_id if gateway_record else "",
@@ -549,4 +550,4 @@ async def proxy_websocket(websocket: WebSocket, settings: dict, decision: ProxyD
         await asyncio.gather(*tasks, return_exceptions=True)
         await transport._close_websocket_safely(websocket, close_code)
         if upstream is not None:
-            await transport._close_upstream_safely(upstream)
+            await transport._close_websocket_safely(upstream)

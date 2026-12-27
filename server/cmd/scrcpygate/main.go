@@ -64,7 +64,7 @@ func run(args []string) error {
 		if !resetFromStdin && !strings.EqualFold(os.Getenv("SCRCPYGATE_SHOW_GENERATED_PASSWORD"), "true") {
 			return errors.New("generated password output requires explicit authorization")
 		}
-	case "healthcheck", "serve", "ban", "ban-list", "unban", "geo-status", "geo-off", "generate-alas-key", "alas-token-status", "migrate-alas-token", "clear-alas-token":
+	case "healthcheck", "serve", "ban", "ban-list", "unban", "geo-status", "geo-off", "generate-alas-key", "alas-token-status", "migrate-alas-token":
 	default:
 		return errors.New("unknown command")
 	}
@@ -193,8 +193,6 @@ func run(args []string) error {
 		return json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": true, "mode": s.Setting("geo_mode", c.String("GEO_MODE", "off"))})
 	case "generate-alas-key":
 		e = s.Provision()
-	case "clear-alas-token":
-		e = s.Save(map[string]string{"alas_token": "", "alas_enabled": "false"})
 	case "migrate-alas-token":
 		if err := s.RotateCredentials(); err != nil {
 			return err

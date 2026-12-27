@@ -3,15 +3,13 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"github.com/Ange-Katrina/ScrcpyGate/server/internal/config"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/config"
 )
 
 func TestMonitorHealthOptIn(t *testing.T) {
@@ -32,81 +30,86 @@ func TestMonitorHealthOptIn(t *testing.T) {
 	})
 }
 
-// TestRuntimeMatchesAndFields verifies exact address matching, manual grant preservation and field scoping.
-func TestRuntimeMatchesAndFields(t *testing.T) {
+// Matching and auto-binding use only serials in the fresh native catalog, never config.get.
+func TestRuntimeMatches(t *testing.T) {
 	s, db := fixture(t)
 	admin, key := adminSession(t, s)
-	user, k := addViewer(t, s)
-	if e := db.Provision(); e != nil {
-		t.Fatal(e)
-	}
-	var restarts atomic.Int32
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Alas-Gyre-Token") != "test-runtime" {
-			w.WriteHeader(401)
-			return
+	user, csrf := addViewer(t, s)
+	var lists atomic.Int32
+	setupRedawn(t, s, func(method string, params M) any {
+		if method != "instances.list" {
+			t.Error("unexpected matching RPC", method)
+			return nil
 		}
-		name := r.URL.Query().Get("config")
-		switch strings.TrimPrefix(r.URL.Path, "/api/gyre/") {
-		case "configs":
-			fmt.Fprint(w, `{"configs":["Demo","Loop"]}`)
-		case "config":
-			addr := "host.test:5555"
-			if name == "Loop" {
-				addr = "127.0.0.1:5555"
-			}
-			json.NewEncoder(w).Encode(M{"config": name, "data": M{"Alas": M{"Emulator": M{"Serial": addr}}}})
-		case "config-fields", "config-fields/validate":
-			fmt.Fprint(w, `{"config":"Demo","ok":true,"revision":"r","fields":[{"id":"task"}],"valid":true,"token":"hidden"}`)
-		case "status":
-			fmt.Fprintf(w, `{"config":%q,"ok":true,"status":"idle"}`, name)
-		case "restart":
-			restarts.Add(1)
-			fmt.Fprint(w, `{"ok":true}`)
-		default:
-			w.WriteHeader(404)
+		lists.Add(1)
+		return []M{
+			{"name": "Demo", "status": "running", "serial": "host.test:5555"},
+			{"name": "Manual", "status": "stopped", "serial": "host.test:5555"},
+			{"name": "Loop", "status": "stopped", "serial": "127.0.0.1:5555"},
+			{"name": "WrongPort", "status": "stopped", "serial": "host.test:5556"},
+			{"name": "Automatic", "status": "stopped", "serial": "auto"},
 		}
-	}))
-	defer up.Close()
-	token, e := db.Seal("v1:", "test-runtime")
-	if e != nil {
-		t.Fatal(e)
+	})
+	if _, err := db.Exec(`INSERT INTO devices(id,name,address,created_at) VALUES('raw-id','desk','HOST.test:5555',''),('other','manual','other.test:5555','')`); err != nil {
+		t.Fatal(err)
 	}
-	if e = db.Save(map[string]string{"alas_enabled": "true", "alas_base_url": up.URL, "alas_token": token}); e != nil {
-		t.Fatal(e)
+	other := "other"
+	if code, reason := s.saveGrant(grant{User: "admin", Name: "Manual", Device: &other}); code != 200 {
+		t.Fatal(code, reason)
 	}
-	if _, e = db.Exec("INSERT INTO devices(id,name,address,created_at) VALUES('raw-id','desk','HOST.test:5555','')"); e != nil {
-		t.Fatal(e)
+	const bind = "/api/admin/alas/auto-bind"
+	if w := call(s, "POST", bind, "{}", user, csrf); w.Code != 403 || lists.Load() != 0 {
+		t.Fatal("ordinary user reached auto-bind", w.Code)
+	}
+	w := call(s, "GET", "/api/admin/alas/config-matches", "", admin, key)
+	if w.Code != 200 || strings.Contains(w.Body.String(), "raw-id") || !strings.Contains(w.Body.String(), db.PublicID("raw-id")) {
+		t.Fatal(w.Code, w.Body)
 	}
 	for i := 0; i < 2; i++ {
-		w := call(s, "POST", "/api/admin/alas/auto-bind", "{}", admin, key)
+		w := call(s, "POST", bind, "{}", admin, key)
 		var result M
-		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || result["ok"] != true || len(result["created"].([]any)) != 1-i || !strings.Contains(w.Body.String(), "loopback") || strings.Contains(w.Body.String(), "raw-id") {
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || result["ok"] != true || len(result["created"].([]any)) != 1-i || strings.Contains(w.Body.String(), "raw-id") {
 			t.Fatal(w.Code, w.Body)
 		}
+		for _, reason := range []string{"loopback", "already_bound", "no_device", "no_address"} {
+			if !strings.Contains(w.Body.String(), reason) {
+				t.Fatal("missing skip reason", reason, w.Body)
+			}
+		}
 	}
-	device := db.PublicID("raw-id")
-	if code, e := s.saveGrant(grant{User: "viewer", Name: "Demo", Device: &device, View: true}); code != 200 {
-		t.Fatal(code, e)
+	var device string
+	if err := db.QueryRow("SELECT device_id FROM user_alas_configs WHERE username='admin' AND config_name='Manual'").Scan(&device); err != nil || device != other || lists.Load() != 3 {
+		t.Fatal("manual grant lost or catalog not refreshed", device, err, lists.Load())
 	}
-	path := "/api/alas/config-fields"
-	query := "?device_id=" + device + "&config=Demo"
-	if w := call(s, "GET", path+query, "", user, k); w.Code != 200 || strings.Contains(w.Body.String(), "hidden") {
-		t.Fatal(w.Code, w.Body)
+}
+
+func TestHealthCheckReportsOnly(t *testing.T) {
+	s, db := fixture(t)
+	var unavailable atomic.Bool
+	setupRedawn(t, s, func(method string, params M) any {
+		if method != "instances.list" {
+			t.Error("unexpected health RPC", method)
+			return nil
+		}
+		if unavailable.Load() {
+			return nativeRPCError("RUNTIME_NOT_READY")
+		}
+		return []M{{"name": "Demo", "status": "error"}, {"name": "Idle", "status": "idle"}, {"name": "Stopped", "status": "stopped"}}
+	})
+	v, err := s.runtimeSettings()
+	if err != nil {
+		t.Fatal(err)
 	}
-	data := `{"revision":"r","changes":{"task":true}}`
-	if w := call(s, "PUT", path+query, data, user, k); w.Code != 403 {
-		t.Fatal(w.Code, w.Body)
+	if states := s.checkRuntimeHealth(t.Context(), v); states["Demo"] != "error" || states["Idle"] != "idle" || states["Stopped"] != "stopped" {
+		t.Fatal(states)
 	}
-	if w := call(s, "POST", path+"/validate"+query, data, admin, key); w.Code != 200 {
-		t.Fatal(w.Code, w.Body)
+	unavailable.Store(true)
+	if states := s.checkRuntimeHealth(t.Context(), v); states != nil || !s.events.Barrier(t.Context()) {
+		t.Fatal("failed catalog reused an old snapshot", states)
 	}
-	if w := call(s, "GET", path+query+"&config=Loop", "", user, k); w.Code != 400 {
-		t.Fatal(w.Code, w.Body)
-	}
-	v, _ := s.runtimeSettings()
-	s.checkRuntimeHealth(t.Context(), v, map[string]string{"Demo": "running"})
-	if restarts.Load() != 1 {
-		t.Fatal("restarted intentionally idle task", restarts.Load())
+	var total, failed, offline int
+	if err := db.QueryRow(`SELECT count(*),sum(target_id='Demo' AND reason='error'),sum(reason='runtime_unavailable')
+ FROM audit_log WHERE action='alas_health_check'`).Scan(&total, &failed, &offline); err != nil || total != 2 || failed != 1 || offline != 1 {
+		t.Fatal("missing or spurious health events", total, failed, offline, err)
 	}
 }

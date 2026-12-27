@@ -326,25 +326,7 @@ func TestRedawnPanelGatewayAssets(t *testing.T) {
 	const origin = "https://panel.example"
 	t.Setenv("ALAS_EMBED_ORIGIN", origin)
 	s, sid, _ := nativeFixture(t)
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.RawQuery != "" || r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" {
-			t.Error("selector or credential sent to upstream")
-		}
-		switch r.URL.Path {
-		case "/":
-			w.Header().Set("Content-Type", "text/html")
-			fmt.Fprint(w, `<html><head><script type="module" src="./assets/main.js"></script></head></html>`)
-		case "/assets/main.js":
-			w.Header().Set("Content-Type", "text/javascript")
-			fmt.Fprint(w, `export default 1`)
-		default:
-			t.Error("unexpected route", r.URL.Path)
-		}
-	}))
-	defer upstream.Close()
-	if err := s.db.Save(map[string]string{"alas_mode": "redawn", "alas_redawn_url": upstream.URL, "alas_redawn_ready": "true"}); err != nil {
-		t.Fatal(err)
-	}
+	serveNativePanel(t, s)
 	u, _ := s.guard.Session(sid)
 	secret := s.gateway.exchange(handoff{hash: u.Hash, user: u.Name, role: u.Role, context: "tab", device: "tablet", name: "Demo"}, false)
 	get := func(route string) *httptest.ResponseRecorder {
@@ -361,7 +343,7 @@ func TestRedawnPanelGatewayAssets(t *testing.T) {
 	if w = get("assets/main.js"); w.Code != 200 || w.Body.String() != `export default 1` {
 		t.Fatal(w.Code, w.Body)
 	}
-	for _, route := range []string{"", "api/v1/ws", "assets/main.js?config=Other", "api/v1/background/file.svg", "pywebio"} {
+	for _, route := range []string{"", "api/v1/ws", "assets/main.js?config=Other", "api/v1/background/file.svg", "js/main.js"} {
 		if w = get(route); w.Code != 401 {
 			t.Fatal(route, w.Code)
 		}
@@ -390,9 +372,7 @@ func TestRedawnGallery(t *testing.T) {
 		http.ServeContent(w, r, "video.mp4", time.Time{}, strings.NewReader("video"))
 	}))
 	defer upstream.Close()
-	if err := s.db.Save(map[string]string{"alas_mode": "redawn", "alas_redawn_url": upstream.URL, "alas_redawn_ready": "true"}); err != nil {
-		t.Fatal(err)
-	}
+	configurePanel(t, s, upstream.URL)
 	const root = "/alas/embed/proxy/api/v1/backgrounds"
 	const media = root + "/0123456789abcdef0123456789abcdef?token=media-grant"
 	if w := call(s, "GET", media, "", viewer, ""); w.Code != 403 {
@@ -404,6 +384,12 @@ func TestRedawnGallery(t *testing.T) {
 	}
 	cookie := login.Result().Cookies()[0]
 	u, _ := s.guard.Session(cookie.Value)
+	if w := call(s, "POST", root, "abc", cookie.Value, ""); w.Code != 400 {
+		t.Fatal("gallery upload without Gate CSRF", w.Code)
+	}
+	if w := call(s, "GET", strings.SplitN(media, "?", 2)[0], "", cookie.Value, ""); w.Code != 403 {
+		t.Fatal("gallery read without media grant", w.Code)
+	}
 	for _, method := range []string{"GET", "POST"} {
 		r := httptest.NewRequest(method, "http://localhost"+media, nil)
 		r.Header.Set("Range", "bytes=1-2")

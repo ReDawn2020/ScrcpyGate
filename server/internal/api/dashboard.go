@@ -74,12 +74,7 @@ func (s *Server) overviewAlas(ctx context.Context, probe bool) (M, error) {
 		remote = catalog.names
 		if !catalog.ok {
 			message = "ALAS unavailable"
-			if !v.client.IsRedawn() {
-				state = "unreachable"
-			}
-		} else if v.client.IsRedawn() && len(remote) == 0 {
-			state = "unknown"
-		} else {
+		} else if len(remote) != 0 {
 			state = "stopped"
 		}
 		for _, n := range remote {

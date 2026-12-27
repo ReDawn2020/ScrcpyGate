@@ -38,70 +38,25 @@ func TokenStatus(dir string) error {
 	return e
 }
 
-// legacyTokenPending leaves any pending first-generation import to the original service.
-func (s *Store) legacyTokenPending() bool {
-	path := filepath.Join(s.Dir, ".env")
-	info, err := os.Lstat(path)
-	if os.IsNotExist(err) {
-		return false
-	}
-	if err != nil || !info.Mode().IsRegular() {
-		return true
-	}
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return true
-	}
-	for line := range strings.SplitSeq(string(b), "\n") {
-		key, value, _ := strings.Cut(line, "=")
-		name := strings.Join(strings.Fields(key), " ")
-		if (name == "ALAS_GYRE_TOKEN" || name == "export ALAS_GYRE_TOKEN") && strings.Trim(value, " \t\r'\"") != "" {
-			return true
-		}
-	}
-	return false
-}
-
 // rotationStatus reads one SQLite snapshot and never returns credentials.
 func (s *Store) rotationStatus() (map[string]any, error) {
-	var token, redawn, push string
-	var migrated bool
+	var redawn, push string
 	if err := s.QueryRow(`SELECT
-		coalesce((SELECT value FROM settings WHERE key='alas_token'),''),
 		coalesce((SELECT value FROM settings WHERE key=?),''),
-		coalesce((SELECT value FROM settings WHERE key='push_onepush_config'),''),
-		EXISTS(SELECT 1 FROM settings WHERE key='_legacy_env_migrated_v1' AND lower(value) IN ('1','true','yes','on'))`, redawnPasswordSetting).Scan(&token, &redawn, &push, &migrated); err != nil {
+		coalesce((SELECT value FROM settings WHERE key='push_onepush_config'),'')`, redawnPasswordSetting).Scan(&redawn, &push); err != nil {
 		return nil, err
 	}
 	key := s.CurrentKeyStatus()
 	previous := strings.TrimSpace(os.Getenv(keyEnv+"_PREVIOUS")) != ""
 	_, prevErr := s.aead(true)
-	pending := s.legacyTokenPending()
 	status := map[string]any{
-		"ok": true, "state": "empty", "format": "empty", "decryptable": token == "", "key_source": nil, "needs_rotation": false,
+		"ok": true, "state": "empty", "format": "empty", "decryptable": true, "key_source": nil, "needs_rotation": false,
 		"current_key_configured": key["configured"], "current_key_valid": key["valid"],
 		"previous_key_configured": previous, "previous_key_valid": !previous || prevErr == nil,
-		"legacy_env_token_present": pending, "legacy_env_migrated": migrated,
 	}
 	failed := func(state string) (map[string]any, error) {
 		status["ok"], status["state"], status["needs_rotation"] = false, state, true
 		return status, errors.New(state)
-	}
-	if token != "" {
-		if !strings.HasPrefix(token, "v1:") {
-			status["format"] = "legacy"
-			return failed("plaintext_legacy")
-		}
-		status["format"] = "v1"
-		_, old, err := s.unseal("v1:", token)
-		if err != nil {
-			return failed("unreadable")
-		}
-		source := "current"
-		if old {
-			source = "previous"
-		}
-		status["state"], status["key_source"], status["decryptable"], status["needs_rotation"] = source, source, true, old
 	}
 	for _, item := range []struct{ raw, prefix, failure string }{
 		{redawn, "v1:", "redawn_unreadable"},
@@ -112,15 +67,21 @@ func (s *Store) rotationStatus() (map[string]any, error) {
 		}
 		_, old, err := s.unseal(item.prefix, item.raw)
 		if err != nil {
+			status["format"] = strings.TrimSuffix(item.prefix, ":")
 			status["decryptable"] = false
 			return failed(item.failure)
+		}
+		// Report the native credential first; either can block key retirement.
+		if status["key_source"] == nil {
+			source := "current"
+			if old {
+				source = "previous"
+			}
+			status["state"], status["key_source"], status["format"] = source, source, strings.TrimSuffix(item.prefix, ":")
 		}
 		if old {
 			status["needs_rotation"] = true
 		}
-	}
-	if pending {
-		return failed("legacy_env_pending")
 	}
 	if key["valid"] != true {
 		return failed("key_missing_or_invalid")

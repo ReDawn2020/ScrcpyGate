@@ -51,17 +51,17 @@ docker compose version
 | ![调整分辨率、帧率上限和目标码率](docs/assets/screenshots/zh-CN-quality.webp) | ![按角色配置工具栏和顶部状态栏](docs/assets/screenshots/zh-CN-mirror-admin.webp) |
 
 - **一起看，轮流操作。** 在「用户与权限」中按设备分配观看和控制权限，设置账号有效期。其他人可以在操作期间继续观看。
-- **从多台设备中找到需要关注的一台。** 在宫格中查看实时画面和连接状态，打开单画面即可申请控制。
+- **从多台设备中找到需要关注的一台。** 在宫格中查看实时画面和连接状态，按设备申请控制。
 - **按网络和用途选择画质。** 调整画质预设和全屏偏好。静止画面下实际帧率可能远低于设定上限。
-- **跟进自动化任务。** 接入可选的 [ALAS](https://github.com/LmeSzinc/AzurLaneAutoScript) 后，可在工作台查看任务状态并打开管理界面。
+- **跟进自动化任务。** 接入 [ALAS++](#连接-alas) 后，可在工作台查看任务状态并打开原生面板。
 
 ## 连接 ALAS
 
-**ALAS++ / ReDawnUI（新站点默认）**：先用原启动器或容器启动 ALAS++。在「ALAS 管理」选择「ReDawn · ALAS++ 原生 WebUI」，填写 Gate 可访问的 WebUI 地址（同机示例 `http://127.0.0.1:22267`）和访问密码，点击「验证并连接」。无需配套包。只有回环连接可使用未设密码的 WebUI。详见[接入、迁移与回退](docs/deployment/redawngate.zh.md)。
+`ReDawnGate` 的 Python 服务和 Go 预览版都只接入 **ALAS++ 原生 WebUI（ReDawnUI）**。不使用 ALAS 时可跳过。升级旧站点前，请先看[备份、迁移与回退](docs/deployment/redawngate.zh.md#升级与回退)。
 
-**Gyre · 旧版 Runtime API**：已有站点沿用原地址、令牌和绑定。仅此模式需要配套包或已有 Runtime，在向导中选择「手动填写」提交地址和令牌。详见[配套包安装与升级](docs/deployment/guide.zh.md#连接-alas)。
+先用原启动器或容器启动 ALAS++。在「ALAS 管理」填写 Gate 可访问的 WebUI 地址（同机示例 `http://127.0.0.1:22267`）和 WebUI 密码，点击「验证并连接」。只有回环连接可使用未设密码的 WebUI。
 
-工作台的「打开 ALAS 面板」会在浮窗内打开 ALAS 原生界面。ReDawn 模式下，管理员可跨实例管理，普通用户只能访问当前选中且已绑定到自己和设备的单个实例。原生界面不依赖 Runtime 的参数接口。
+在工作台点击「打开 ALAS 面板」即可使用原生浮窗。管理员可跨实例管理，普通用户只能访问当前选中且已授权给自己和所选设备的单个实例。
 
 [查看地址示例、配置关联和故障排查 →](docs/deployment/guide.zh.md#连接-alas)
 
@@ -71,7 +71,7 @@ docker compose version
 flowchart LR
     B["浏览器"] <-->|HTTPS / WSS| S["ScrcpyGate"]
     S <-->|ADB| D["Android · scrcpy"]
-    S -.-> A["ReDawnUI 或旧版 Runtime（可选）"]
+    S -.-> A["ALAS++ · ReDawnUI（可选）"]
 ```
 
 服务器通过 ADB 启动设备上的 scrcpy 5.1 服务，将 H.264 视频流转发给浏览器。多人观看时共享同一路视频。服务器校验设备权限和当前控制权后，才会转发操作指令。

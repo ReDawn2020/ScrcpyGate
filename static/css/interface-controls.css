@@ -184,7 +184,7 @@
 @media (max-width: 767px), (pointer: coarse) {
   .admin-shell { --sg-control-height: 44px; }
   .page-users .policy-field { grid-template-rows: minmax(44px, auto) minmax(44px, auto); }
-  .page-users .policy-field .field-input, .page-users .policy-field .policy-switch-row,
+  .page-users .policy-field .field-input,
   .page-users .policy-actions > button { min-height: 44px; height: 44px; }
   .app .tool-btn { width: 44px; height: 44px; }
   .app .cb-btn, .app .ctrl-dock :is(.cb-btn, .cb-item) { min-height: 44px; }

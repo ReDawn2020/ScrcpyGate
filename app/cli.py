@@ -47,13 +47,7 @@ def _redacted_migration_status() -> int:
     try:
         status = storage.get_alas_token_migration_status()
     except Exception:
-        status = {
-            "ok": False,
-            "state": "migration_failed",
-            "format": "unknown",
-            "decryptable": False,
-            "needs_rotation": True,
-        }
+        return _redacted_migration_status_failure()
     print(json.dumps(status, sort_keys=True))
     return 0 if status.get("ok") else 1
 
@@ -75,7 +69,7 @@ def _redacted_migration_status_failure() -> int:
 
 
 def _provision_alas_key() -> int:
-    """Provision the server-side ALAS token key; the key value is never printed."""
+    """Provision the shared ReDawn/OnePush key without printing it."""
     from . import alas_secrets
 
     if alas_secrets.injected_key_present():
@@ -100,8 +94,7 @@ def main() -> int:
         if extra and extra != ["--check"]:
             print("unknown option for token migration status", file=sys.stderr)
             return 2
-        # Status is deliberately read-only: it must not initialize SQLite or
-        # import/rotate a legacy credential as a side effect of a check.
+        # Status is deliberately read-only: never initialize SQLite or rotate a key.
         return _redacted_migration_status()
 
     if command == "generate-alas-key":
@@ -112,33 +105,14 @@ def main() -> int:
 
     if command == "migrate-alas-token":
         if sys.argv[2:]:
-            print("unknown option for ALAS token migration", file=sys.stderr)
+            print("unknown option for credential rotation", file=sys.stderr)
             return 2
         try:
-            # The migration command owns initialization, legacy import,
-            # current/previous key rotation, and legacy-file cleanup.
+            # Initialization reseals previous-key credentials with the current key.
             storage.init_db()
         except Exception:
             return _redacted_migration_status_failure()
         return _redacted_migration_status()
-
-    if command == "clear-alas-token":
-        if sys.argv[2:]:
-            print("unknown option for ALAS token clearing", file=sys.stderr)
-            return 2
-        # 换不回密钥时的恢复出口：清掉存不出来的密文，管理员重新在 ALAS 设置里填写。
-        # 只打印脱敏摘要（是否清掉了、原值的指纹），永远不回显凭据本身。
-        try:
-            storage.init_db()
-        except Exception:
-            return _redacted_migration_status_failure()
-        try:
-            summary = storage.clear_alas_token()
-        except Exception:
-            print(json.dumps({"ok": False, "action": "failed", "error": "token_clear_failed"}, sort_keys=True))
-            return 1
-        print(json.dumps(summary, sort_keys=True, ensure_ascii=False))
-        return 0
 
     if command in {"bootstrap-admin", "initial-password"}:
         if _reject_password_arguments(sys.argv[2:]):

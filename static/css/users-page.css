@@ -880,26 +880,17 @@ html, body { margin:0; height:100%; }
       .role-chip.admin { color:var(--btn-view); background:var(--btn-view-bg); }
       .role-chip.user { color:var(--admin-muted); background:var(--admin-field); }
       .status-chip.normal { color:var(--admin-success); background:var(--admin-success-soft); }
-      /* 账户到期策略：提醒提前天数 + 到期自动停止 ALAS */
-      .account-policy-grid { display:grid; grid-template-columns:minmax(160px,200px) minmax(260px,1fr) auto; gap:12px 18px; padding:14px; align-items:end; }
+      /* 账户到期提醒 */
+      .account-policy-grid { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:12px 18px; padding:14px; align-items:end; }
       .policy-field { display:grid; grid-template-rows:28px minmax(40px,auto); gap:4px; min-width:0; }
       .policy-heading { display:flex; align-items:center; gap:4px; min-width:0; }
       .policy-heading .field-label { margin:0; min-width:0; }
       .policy-field .field-input { width:100%; max-width:200px; min-height:40px; height:40px; }
-      .policy-switch-row { display:flex; align-items:center; gap:8px; cursor:pointer; }
-      .policy-field .policy-switch-row { min-height:40px; }
-      .policy-switch-row input { flex:0 0 auto; }
-      .policy-switch-label { color:var(--admin-text); font-size:13px; font-weight:500; }
       .policy-hint { color:var(--admin-muted); font-size:11.5px; line-height:1.5; }
       .policy-actions { display:flex; align-items:flex-end; justify-content:flex-end; min-height:40px; }
       .policy-actions > button { min-height:40px; }
-      @media (max-width:900px) {
-        .account-policy-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
-        .policy-actions { grid-column:1/-1; }
-      }
       @media (max-width:600px) {
         .account-policy-grid { grid-template-columns:minmax(0,1fr); }
-        .policy-actions { grid-column:auto; }
         .policy-actions > button { width:100%; }
       }
       .status-chip.expiring { color:var(--trend-warn); background:var(--admin-warn-soft); }

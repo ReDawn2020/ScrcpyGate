@@ -7,11 +7,13 @@ from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from fastapi import HTTPException, Request
 from starlette.datastructures import QueryParams
 
 from app import redawn_panel as panel
-from app.alas_embed_policy import ProxyDecision
+from app.alas_policy_permissions import ProxyDecision
 from app.redawn_visibility import TaskRules
+from app.routers import alas_embed as routes
 
 
 USER = ProxyDecision(True, config_name="alpha", filtered=True, can_run=False, can_edit=True)
@@ -50,19 +52,31 @@ class PanelChecks(unittest.TestCase):
         row = {"config_name": "alpha", "device_id": "device"}
         self.assertTrue(panel.panel_decision(user, row, None, None, QueryParams(), asset=True).allowed)
         self.assertFalse(panel.panel_decision(user, row, None, None, QueryParams()).allowed)
-        self.assertFalse(panel.panel_decision({"role": "admin"}, row, None, None,
-                                              QueryParams("config=alpha&config=beta")).allowed)
+        for query in ("config=alpha&config=beta", "name=alpha&CONFIG=alpha", "config=", "sg_ctx=a&sg_ctx=b",
+                      "device_id=a&device_id=b", "device_id=", "DEVICE_ID=a", "sg_ctx=a", "scrcpygate_context=a"):
+            self.assertFalse(panel.panel_decision({"role": "admin"}, row, None, None, QueryParams(query)).allowed, query)
+
+    def test_gateway_tab_cannot_switch_binding(self):
+        user, row = {"role": "admin"}, {"config_name": "alpha"}
+        record = SimpleNamespace(config_name="alpha", device_id="", context_id="tab")
+        scope = panel.panel_decision(user, row, None, record, QueryParams("sg_ctx=tab&config=alpha"))
+        self.assertTrue(scope.allowed)
+        self.assertEqual(scope.gateway_context, "tab")
+        self.assertFalse(panel.panel_decision(user, row, "other", record, QueryParams("sg_ctx=tab")).allowed)
+        for query in ("sg_ctx=other", "SG_CTX=tab", "sg_ctx=tab&config=beta", "sg_ctx=tab&sg_ctx=tab"):
+            self.assertFalse(panel.panel_decision(user, row, None, record, QueryParams(query)).allowed, query)
 
     def test_empty_catalog_requires_explicit_admin_entry(self):
         entry, admin = {"config_name": ""}, {"role": "admin"}
         scope = panel.panel_decision(admin, entry, None, None, QueryParams())
         self.assertTrue(scope.allowed)
-        self.assertFalse(scope.pin_config)
+        self.assertFalse(scope.filtered)
+        self.assertEqual(scope.config_name, "")
         self.assertTrue(panel.allowed("instances.create", {"name": "first"}, scope))
         self.assertFalse(panel.panel_decision(admin, None, None, None, QueryParams()).allowed)
         self.assertFalse(panel.panel_decision({"role": "user"}, entry, None, None, QueryParams(), asset=True).allowed)
         self.assertFalse(panel.panel_decision(admin, entry, None, None, QueryParams("config=beta")).allowed)
-        record = SimpleNamespace(config_name="alpha", context_id="a")
+        record = SimpleNamespace(config_name="alpha", device_id="", context_id="a")
         self.assertFalse(panel.panel_decision(admin, entry, None, record, QueryParams()).allowed)
 
     def test_authorization_and_patch_preconditions(self):
@@ -277,6 +291,43 @@ class PanelChecks(unittest.TestCase):
         error = panel._reply(frame, {"1": "config.patch"}, USER)
         self.assertEqual(error["error"]["code"], "CONFLICT")
         self.assertNotIn("sensitive", json.dumps(error))
+
+
+class GalleryChecks(unittest.IsolatedAsyncioTestCase):
+    async def test_gallery_is_admin_only_and_upload_rechecks_origin_and_csrf(self):
+        self.enterContext(patch.object(routes.alas_gateway, "enabled", return_value=False))
+        self.enterContext(patch.object(routes.security, "is_alas_origin_request", return_value=False))
+        user = self.enterContext(patch.object(routes.security, "require_active_user", return_value={"role": "user"}))
+        self.enterContext(patch.object(routes, "audit_request"))
+        self.enterContext(patch.object(routes.alas, "public_settings", return_value={
+            "enabled": True, "token_set": True, "base_url": "http://localhost:22267",
+        }))
+        open_media = self.enterContext(patch.object(routes.redawn_media, "_open"))
+        root = routes.redawn_media.ROOT
+
+        def request(method, path, query, headers=()):
+            return Request({"type": "http", "scheme": "http", "path": "/alas/embed/proxy/" + path,
+                            "headers": [(b"host", b"localhost"), *headers], "method": method, "query_string": query})
+
+        for method in ("GET", "HEAD"):
+            path = root + "/" + "a" * 32
+            with self.assertRaises(HTTPException) as denied:
+                await routes.alas_embed_proxy(request(method, path, b"token=ticket"), path)
+            self.assertEqual(denied.exception.status_code, 403)
+        with self.assertRaises(HTTPException) as denied:
+            await routes.alas_embed_upload(request("POST", root, b"name=photo.png"))
+        self.assertEqual(denied.exception.status_code, 403)
+
+        user.return_value = {"role": "admin"}
+        with self.assertRaises(HTTPException) as denied:
+            await routes.alas_embed_upload(request("POST", root, b"name=photo.png"))
+        self.assertEqual(denied.exception.status_code, 403)
+        with (patch.object(routes.security, "verify_csrf", side_effect=HTTPException(400)) as csrf,
+              self.assertRaises(HTTPException) as denied):
+            await routes.alas_embed_upload(request("POST", root, b"name=photo.png", [(b"origin", b"http://localhost")]))
+        self.assertEqual(denied.exception.status_code, 400)
+        csrf.assert_called_once()
+        open_media.assert_not_called()
 
 
 class SocketChecks(unittest.IsolatedAsyncioTestCase):

@@ -1,28 +1,17 @@
 package api
 
 import (
-	"bytes"
 	"context"
-	json "encoding/json/v2"
-	"github.com/Ange-Katrina/ScrcpyGate/server/internal/alas"
-	"github.com/coder/websocket"
 	"io"
 	"mime"
 	"net/http"
 	"net/url"
-	"path"
 	"strings"
 	"time"
-)
 
-// panelCatalog is the legacy PyWebIO catalog. ReDawn uses redawnVisibility.
-func (s *Server) panelCatalog(w http.ResponseWriter, r *http.Request) {
-	if r.Method == "PUT" {
-		fail(w, 409, "ALAS hidden entries are fixed")
-		return
-	}
-	reply(w, 200, alas.FeatureCatalog(strings.HasSuffix(r.URL.Path, "/visibility")))
-}
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/alas"
+	"github.com/coder/websocket"
+)
 
 func (s *Server) panelAccount(u *request, id string) bool {
 	return u.Active() && !u.MustChange && (id == "" || s.canDevice(u.Name, id, false))
@@ -35,7 +24,7 @@ func (s *Server) panelAccess(u *request, id, name string) (assignment, bool) {
 	}
 	// Empty selection is the ReDawnUI administrator landing page, including
 	// first-time setup. Do not invent an instance in the workbench or database.
-	if u.Role == "admin" && name == "" && s.db.Setting("alas_mode", "") == "redawn" {
+	if u.Role == "admin" && name == "" {
 		return assignment{Device: s.db.PublicID(id), Run: true, Edit: true}, true
 	}
 	a, ok := s.chooseBinding(u, id, name)
@@ -139,128 +128,20 @@ func (s *Server) panelPage(w http.ResponseWriter, r *http.Request) {
 	io.WriteString(w, p.Shell(source, lang))
 }
 
-// nativePath accepts the native GUI, its WebSocket and passive resources only.
-func nativePath(name string, socket bool) (bool, bool) {
-	if strings.ContainsAny(name, "\\%?#:\x00") || path.Clean("/"+name) != "/"+name {
-		return false, false
-	}
-	switch name {
-	case "", "pywebio", "index.html":
-		return true, false
-	case "ws", "websocket", "pywebio/ws":
-		return socket, false
-	case "favicon.ico":
-		return !socket, true
-	}
-	if socket {
-		return false, false
-	}
-	root, rest, ok := strings.Cut(name, "/")
-	if !ok || rest == "" {
-		return false, false
-	}
-	switch root {
-	case "static", "assets", "pywebio_static", "js", "css", "image", "codemirror", "fonts", "icons":
-		switch strings.ToLower(path.Ext(rest)) {
-		case ".js", ".mjs", ".css", ".svg", ".png", ".gif", ".ico", ".jpg", ".jpeg", ".webp", ".woff", ".woff2", ".ttf", ".eot", ".otf", ".wasm":
-			return true, true
-		}
-	}
-	return false, false
-}
-
-// panelForm rebuilds a native document request from approved fields. Commands stay on the bound socket.
-func panelForm(w http.ResponseWriter, r *http.Request, p *alas.Panel, static bool) (io.Reader, string, bool) {
-	if r.Method == "GET" || r.Method == "HEAD" || r.Method == "OPTIONS" {
-		return nil, "", true
-	}
-	if static || !p.Edit {
-		fail(w, 403, "panel is read only")
-		return nil, "", false
-	}
-	content, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
-	if e != nil {
-		fail(w, 413, "panel form too large")
-		return nil, "", false
-	}
-	fields := map[string]string{}
-	typ, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if len(content) > 0 {
-		switch typ {
-		case "application/json":
-			if json.Unmarshal(content, &fields) != nil || fields == nil {
-				fail(w, 400, "invalid panel form")
-				return nil, "", false
-			}
-		case "application/x-www-form-urlencoded":
-			form, e := url.ParseQuery(string(content))
-			if e != nil {
-				fail(w, 400, "invalid panel form")
-				return nil, "", false
-			}
-			for k, v := range form {
-				if len(v) != 1 {
-					fail(w, 400, "duplicate panel field")
-					return nil, "", false
-				}
-				fields[k] = v[0]
-			}
-		default:
-			fail(w, 415, "invalid panel form")
-			return nil, "", false
-		}
-	}
-	for k, v := range fields {
-		switch k {
-		case "config", "config_name", "name":
-			if v == p.Name {
-				continue
-			}
-		case "theme":
-			if v == "dark" || v == "light" || v == "auto" {
-				continue
-			}
-		case "lang":
-			if len(v) <= 16 && !strings.ContainsAny(v, "/\\:?&") {
-				continue
-			}
-		}
-		fail(w, 403, "invalid panel selection")
-		return nil, "", false
-	}
-	fields["config"] = p.Name
-	if typ == "application/x-www-form-urlencoded" {
-		form := url.Values{}
-		for k, v := range fields {
-			form.Set(k, v)
-		}
-		return strings.NewReader(form.Encode()), typ, true
-	}
-	raw, _ := json.Marshal(fields)
-	return bytes.NewReader(raw), "application/json", true
-}
-
 // panelProxy constructs a new request to a pinned destination, without forwarding credentials or redirects.
 func (s *Server) panelProxy(w http.ResponseWriter, r *http.Request) {
 	socket := strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
 	name := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, "/alas/embed/proxy"), "/")
 	v, configErr := s.runtimeSettings()
-	redawn := v.client.IsRedawn()
-	if redawn && !socket && (name == galleryRoot || galleryItem.MatchString(name)) {
+	if !socket && (name == galleryRoot || galleryItem.MatchString(name)) {
 		s.redawnGallery(w, r, name, v, configErr)
 		return
 	}
-	allowed, static := false, false
-	if redawn {
-		allowed, static = redawnPath(name, socket)
-		allowed = allowed && (r.Method == "GET" || r.Method == "HEAD")
-	} else {
-		allowed, static = nativePath(name, socket)
-	}
-	if current(r).panel != nil && r.URL.Query().Get("sg_ctx") == "" && !(redawn && static) {
+	allowed, static := redawnPath(name, socket)
+	if current(r).panel != nil && r.URL.Query().Get("sg_ctx") == "" && !static {
 		allowed = false
 	}
-	if !allowed || socket && (r.Header.Get("Origin") == "" || r.Method != "GET") {
+	if !allowed || r.Method != "GET" && r.Method != "HEAD" || socket && (r.Header.Get("Origin") == "" || r.Method != "GET") {
 		fail(w, 403, "panel route denied")
 		return
 	}
@@ -268,24 +149,17 @@ func (s *Server) panelProxy(w http.ResponseWriter, r *http.Request) {
 	if p == nil {
 		return
 	}
-	if redawn && !static && !(p.Admin && p.Name == "") && !alas.RedawnName(p.Name) {
+	if !static && !(p.Admin && p.Name == "") && !alas.RedawnName(p.Name) {
 		fail(w, 403, "invalid ReDawnUI instance")
 		return
 	}
-	content, contentType, ok := panelForm(w, r, p, static)
-	if !ok {
-		return
-	}
-	u := current(r)
-	if content != nil {
-		u.action = "alas_embed_request"
-	}
-	if configErr != nil || !v.enabled || v.keyFailed || redawn && !v.configured() {
+	if configErr != nil || !v.configured() {
 		fail(w, 503, "ALAS not configured")
 		return
 	}
+	u := current(r)
 	var rules redawnTaskRules
-	filtered := redawn && !static && !p.Admin
+	filtered := !static && !p.Admin
 	if filtered {
 		var err error
 		rules, err = s.loadRedawnRules(u.Name)
@@ -306,9 +180,9 @@ func (s *Server) panelProxy(w http.ResponseWriter, r *http.Request) {
 			return false
 		}
 		now, e := s.runtimeSettings()
-		return e == nil && now.enabled && !now.keyFailed && now.mode == v.mode && now.base == v.base && now.token == v.token && (!redawn || now.configured())
+		return e == nil && now.configured() && now.base == v.base && now.token == v.token
 	}
-	if redawn && socket {
+	if socket {
 		bridge, e := s.redawnBridge(p, v, rules)
 		if e != nil {
 			fail(w, 503, "panel policy unavailable")
@@ -317,7 +191,7 @@ func (s *Server) panelProxy(w http.ResponseWriter, r *http.Request) {
 		s.panelSocket(w, r, id, bridge, valid)
 		return
 	}
-	if redawn && r.URL.Path == "/alas/embed/proxy" {
+	if r.URL.Path == "/alas/embed/proxy" {
 		// The native app resolves module imports and api/v1/ws relative to this directory.
 		http.Redirect(w, r, "/alas/embed/proxy/?"+p.Query().Encode(), http.StatusTemporaryRedirect)
 		return
@@ -328,45 +202,12 @@ func (s *Server) panelProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	params := url.Values{}
-	if !redawn {
-		params.Set("config", p.Name)
-		q := r.URL.Query()
-		for _, k := range []string{"v", "version", "lang", "theme", "app", "session"} {
-			if val := q.Get(k); val != "" {
-				if len(val) > 128 || k == "app" && val != "index" && val != "main" || k == "session" && val != "NEW" {
-					fail(w, 403, "invalid panel parameter")
-					return
-				}
-				params.Set(k, val)
-			}
-		}
-	}
-	endpoint := v.client.Base + (&url.URL{Path: "/" + name, RawQuery: params.Encode()}).String()
-	if socket {
-		bridge := panelBridge{
-			open: func(ctx context.Context) (*websocket.Conn, error) {
-				remote, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(endpoint, "http"), &websocket.DialOptions{HTTPClient: client, HTTPHeader: http.Header{"Origin": {v.client.Base}}})
-				return remote, err
-			},
-			request: func(data []byte) ([]byte, bool) { return nil, p.Upstream(data) },
-			response: func(data []byte) ([]byte, bool) {
-				safe, ok := p.Downstream(data)
-				return safe, ok && (v.token == "" || !bytes.Contains(safe, []byte(v.token)))
-			},
-		}
-		s.panelSocket(w, r, id, bridge, valid)
-		return
-	}
-	client.Timeout = 12 * time.Second
-	request, e := http.NewRequestWithContext(r.Context(), r.Method, endpoint, content)
+	client := &http.Client{Transport: transport, Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	endpoint := v.client.Base + (&url.URL{Path: "/" + name}).String()
+	request, e := http.NewRequestWithContext(r.Context(), r.Method, endpoint, nil)
 	if e != nil {
 		fail(w, 400, "invalid upstream request")
 		return
-	}
-	if contentType != "" {
-		request.Header.Set("Content-Type", contentType)
 	}
 	response, e := client.Do(request)
 	if e != nil {
@@ -374,23 +215,13 @@ func (s *Server) panelProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer response.Body.Close()
-	if (content != nil || r.Method == "OPTIONS") && response.StatusCode == 204 {
-		if !valid() {
-			fail(w, 403, "panel access revoked")
-			return
-		}
-		w.WriteHeader(204)
-		return
-	}
 	if response.StatusCode != 200 || response.Header.Get("Content-Encoding") != "" {
 		fail(w, 502, "ALAS response rejected")
 		return
 	}
 	maxBytes := int64(min(64<<20, max(65536, s.cfg.Int("ALAS_UPSTREAM_RESPONSE_MAX_BYTES", 16<<20))))
 	body, e := io.ReadAll(io.LimitReader(response.Body, maxBytes+1))
-	// The native distribution is public and never receives the access password.
-	// Scanning a large JavaScript bundle for a short password rejects valid assets.
-	if e != nil || int64(len(body)) > maxBytes || !redawn && v.token != "" && bytes.Contains(body, []byte(v.token)) {
+	if e != nil || int64(len(body)) > maxBytes {
 		fail(w, 502, "invalid ALAS response")
 		return
 	}
@@ -399,31 +230,13 @@ func (s *Server) panelProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	typ, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
-	if r.Method == "OPTIONS" {
-		w.WriteHeader(204)
-		return
-	}
-	if content != nil && typ == "application/json" {
-		safe, ok := p.Downstream(body)
-		if !ok {
-			fail(w, 502, "invalid panel response")
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Write(safe)
-		return
-	}
 	if !static {
 		if typ != "text/html" && typ != "application/xhtml+xml" {
 			fail(w, 502, "invalid ALAS document")
 			return
 		}
 		if r.Method != "HEAD" {
-			if redawn {
-				body, e = s.redawnHTML(p, body, rules)
-			} else {
-				body, e = p.HTML(body)
-			}
+			body, e = s.redawnHTML(p, body, rules)
 			if e != nil {
 				fail(w, 502, "invalid ALAS document")
 				return
@@ -454,7 +267,7 @@ type panelBridge struct {
 	session  []byte
 }
 
-// panelSocket serializes protocol state (callback registration or RPC correlation) on one loop.
+// panelSocket serializes RPC correlation on one loop.
 func (s *Server) panelSocket(w http.ResponseWriter, r *http.Request, id string, bridge panelBridge, valid func() bool) {
 	u := current(r)
 	reg := &page{ip: u.ip, panel: true, user: u.Name, hash: u.Hash, device: id, revoked: make(chan struct{})}
@@ -492,12 +305,7 @@ func (s *Server) panelSocket(w http.ResponseWriter, r *http.Request, id string, 
 	defer browser.CloseNow()
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	if bridge.session != nil {
-		browser.SetReadLimit(8 << 20) // Native JSON message limit; OpenPanel bounds the upstream.
-	} else {
-		browser.SetReadLimit(1 << 20)
-		remote.SetReadLimit(1 << 20)
-	}
+	browser.SetReadLimit(8 << 20) // Native JSON message limit; OpenPanel bounds the upstream.
 	upstream, downstream := make(chan incoming, 2), make(chan incoming, 2)
 	go readMedia(ctx, browser, upstream)
 	go readMedia(ctx, remote, downstream)
@@ -506,7 +314,7 @@ func (s *Server) panelSocket(w http.ResponseWriter, r *http.Request, id string, 
 		defer done()
 		return c.Write(ctx, websocket.MessageText, data)
 	}
-	if bridge.session != nil && write(browser, bridge.session) != nil {
+	if write(browser, bridge.session) != nil {
 		return
 	}
 	tick := time.NewTicker(time.Second)
@@ -547,7 +355,7 @@ func (s *Server) panelSocket(w http.ResponseWriter, r *http.Request, id string, 
 			if !ok || in.kind != websocket.MessageText {
 				return
 			}
-			if bridge.session != nil && !valid() {
+			if !valid() {
 				browser.Close(4403, "permission revoked")
 				return
 			}

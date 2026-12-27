@@ -6,12 +6,10 @@ import asyncio
 import json
 import logging
 import sqlite3
-from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import FileResponse
 
-from .. import alas, alas_gateway, alas_visibility, i18n, redawn_visibility, runtime_setup, security, storage
+from .. import alas, alas_gateway, i18n, redawn_visibility, runtime_setup, security, storage
 from ..account_access import account_connections
 from ..booleans import InvalidBooleanValue, parse_bool_strict
 from ..http_helpers import _read_request_body_limited, parse_body, public_error_detail
@@ -51,7 +49,7 @@ def _public_alas_result(result: object) -> object:
 async def admin_alas(request: Request):
     security.require_admin(request)
     config_name = request.query_params.get("config")
-    # 传入 runtime：Runtime 状态与配置目录走短 TTL 缓存 + 并发查询（管理页最慢的一条路径）。
+    # 管理页复用同一次 instances.list 快照；手动刷新强制重新读取。
     runtime = runtime_for(request)
     if request.query_params.get("refresh") == "1":
         clear_alas_status_cache(runtime)
@@ -59,23 +57,10 @@ async def admin_alas(request: Request):
     return await asyncio.to_thread(admin_alas_payload, config_name, runtime)
 
 
-@router.post("/api/admin/alas/runtime-package")
-async def download_runtime_package(request: Request):
-    """Serve the offline Go build while this entrypoint remains in production."""
-    security.verify_csrf(request)
-    admin = security.require_admin(request)
-    archive = Path(__file__).resolve().parents[2] / "build" / "alas-runtime.zip"
-    if not archive.is_file():
-        raise HTTPException(503, detail="ALAS 配套包未构建，请按源码部署说明生成。")
-    audit_request(request, admin, "alas_runtime_package", target_type="system_settings", target_id="alas")
-    return FileResponse(archive, media_type="application/zip", filename="scrcpygate-alas.zip",
-                        headers={"Cache-Control": "no-store"})
-
-
 @router.get("/api/admin/alas/setup")
 async def admin_setup_state(request: Request):
     security.require_admin(request)
-    return {"initial": await asyncio.to_thread(runtime_setup.initial)}
+    return {"initial": await asyncio.to_thread(runtime_setup.initial), "mode": "redawn"}
 
 
 @router.post("/api/admin/alas/setup")
@@ -84,18 +69,21 @@ async def admin_setup_action(request: Request):
     admin = security.require_admin(request)
     data = await parse_body(request)
     action = data.get("action")
+    try:
+        url = alas.connection_url(data)
+        if parse_bool_strict(data.get("clear_token", False)):
+            raise ValueError("invalid setup action")
+    except ValueError:
+        raise HTTPException(400, i18n.translate("server.error.invalid_setting_value")) from None
     if action == "skip":
-        if "mode" in data and data["mode"] not in ("redawn", "gyre"):
-            raise HTTPException(400, i18n.translate("server.error.invalid_setting_value"))
-        await asyncio.to_thread(runtime_setup.skip, data.get("mode"))
+        await asyncio.to_thread(runtime_setup.skip)
         result = {"state": "skipped"}
     elif action == "connect":
+        if data.get("mode") != "redawn":
+            raise HTTPException(400, i18n.translate("server.error.invalid_setting_value"))
         result = await asyncio.to_thread(
-            runtime_setup.connect, data.get("url", data.get("base_url")), data.get("token", data.get("api_token")),
-            replace=True, mode=data.get("mode", "gyre"), webui_password=data.get(alas.WEBUI_PASSWORD_FIELD, alas.UNSET),
+            runtime_setup.connect, url, webui_password=data.get(alas.WEBUI_PASSWORD_FIELD, alas.UNSET),
         )
-    elif action in ("detect", "install", "start", "link"):
-        result = await asyncio.to_thread(runtime_setup.request_host, action, data.get("ticket"))
     else:
         raise HTTPException(status_code=400, detail="Unknown setup action")
     if result.get("state") in ("connected", "skipped"):
@@ -130,12 +118,11 @@ async def admin_save_alas(request: Request):
         target_id="alas",
         metadata={
             "changed_fields": sorted(set(payload) & {
-                "mode", "enabled", "base_url", "url", "default_config", "current_config",
+                "mode", "enabled", *alas.URL_FIELDS, "default_config", "current_config",
                 "workbench_alas_visible", "workbenchAlasVisible", "clear_token",
             }),
             "token_updated": (alas.WEBUI_PASSWORD_FIELD in payload
-                              or bool(str(payload.get("api_token") or payload.get("token") or "").strip())
-                              or bool(payload.get("clear_token"))),
+                              or parse_bool_strict(payload.get("clear_token", False))),
         },
     )
     return {"ok": True, **await asyncio.to_thread(admin_alas_payload, None, runtime_for(request))}
@@ -146,14 +133,13 @@ async def admin_alas_check(request: Request):
     security.verify_csrf(request)
     admin = security.require_admin(request)
     payload = await parse_body(request)
-    base_url = payload.get("base_url", payload.get("runtime_url", payload.get("url", "")))
-    if not isinstance(base_url, str) or ("mode" in payload and payload["mode"] not in ("gyre", "redawn")):
-        raise HTTPException(400, i18n.translate("server.error.invalid_setting_value"))
     try:
+        base_url = alas.connection_url(payload)
+        if parse_bool_strict(payload.get("clear_token", False)):
+            raise ValueError("invalid probe")
         result = await asyncio.to_thread(
             alas.check_connection, base_url or None, mode=payload.get("mode"),
             webui_password=payload.get(alas.WEBUI_PASSWORD_FIELD, alas.UNSET),
-            api_token=payload.get("api_token", payload.get("token", alas.UNSET)),
         )
     except ValueError:
         raise HTTPException(400, i18n.translate("server.error.invalid_setting_value")) from None
@@ -217,8 +203,6 @@ async def admin_create_alas_instance(request: Request):
     if (set(payload) - {"name", "source"} or not isinstance(name, str)
             or ("source" in payload and not isinstance(source, str))):
         raise HTTPException(400, i18n.translate("server.error.invalid_alas_config_name"))
-    if (await asyncio.to_thread(alas.public_settings))["mode"] != "redawn":
-        raise HTTPException(400, i18n.translate("server.error.invalid_setting_value"))
     try:
         result = await asyncio.to_thread(alas.create_instance, name, source)
     except ValueError:
@@ -347,7 +331,7 @@ async def admin_save_alas_config(request: Request):
     if not isinstance(data, dict):
         raise HTTPException(status_code=400, detail=i18n.translate("server.error.config_json_object"))
     result = await asyncio.to_thread(alas.save_config, source, target, data, False, revision=payload.get("revision"))
-    # 保存配置可能改名/新增，缓存里的配置目录与状态随即过期。
+    # 配置变更后重新读取目录与状态。
     clear_alas_status_cache(runtime_for(request))
     audit_request(
         request,
@@ -551,50 +535,6 @@ def _set_alas_permission_sync(request: Request, admin: dict, payload: dict):
         log.warning("ALAS_PUSH_SETUP_FAILED error_type=%s", type(exc).__name__)
         push_setup = {"status": "error", "reason": "setup_failed"}
     return {"ok": True, "push_setup": push_setup, **admin_alas_permissions_payload()}
-
-def feature_payload(groups: list[dict]) -> dict:
-    """固定目录 + 启停状态的分组视图。"""
-    return {
-        "groups": groups,
-        "total": sum(len(group["items"]) for group in groups),
-        "enabled_count": sum(group["enabled_count"] for group in groups),
-    }
-
-
-@router.get("/api/admin/alas/features")
-async def admin_alas_features(request: Request):
-    """ALAS 游戏任务的隐藏清单（**已写死**：只读展示，不再有开关）。"""
-    security.require_admin(request)
-    return {**feature_payload(await asyncio.to_thread(alas.feature_switches)), "hardcoded": True}
-
-
-@router.put("/api/admin/alas/features")
-async def admin_save_alas_features(request: Request):
-    """隐藏清单已写死：保存接口关闭（前端不再调用，保留路由以给出明确提示）。"""
-    security.verify_csrf(request)
-    security.require_admin(request)
-    raise HTTPException(
-        status_code=409,
-        detail=i18n.translate("server.error.alas_hidden_config_fixed"),
-    )
-
-
-@router.get("/api/admin/alas/visibility")
-async def admin_alas_visibility(request: Request):
-    """普通用户看不到的 ALAS 页面/入口（**已写死**：只读展示）。"""
-    security.require_admin(request)
-    return await asyncio.to_thread(alas_visibility.visibility_snapshot)
-
-
-@router.put("/api/admin/alas/visibility")
-async def admin_save_alas_visibility(request: Request):
-    """隐藏清单已写死：保存接口关闭（前端不再调用，保留路由以给出明确提示）。"""
-    security.verify_csrf(request)
-    security.require_admin(request)
-    raise HTTPException(
-        status_code=409,
-        detail=i18n.translate("server.error.alas_hidden_config_fixed"),
-    )
 
 
 async def _redawn_visibility(request: Request, **params) -> dict:

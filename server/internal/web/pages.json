@@ -428,22 +428,6 @@
       "path": "/api/admin/alas/check",
       "method": "POST"
     },
-    "alas.features": {
-      "path": "/api/admin/alas/features",
-      "method": "GET"
-    },
-    "alas.features.update": {
-      "path": "/api/admin/alas/features",
-      "method": "PUT"
-    },
-    "alas.visibility": {
-      "path": "/api/admin/alas/visibility",
-      "method": "GET"
-    },
-    "alas.visibility.update": {
-      "path": "/api/admin/alas/visibility",
-      "method": "PUT"
-    },
     "alas.redawnVisibility": {
       "path": "/api/admin/alas/redawn-visibility",
       "method": "GET"

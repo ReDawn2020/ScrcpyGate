@@ -1,10 +1,10 @@
-"""Freeze the current branch's native ALAS UI for the Go binary, without a Python runtime."""
+"""Freeze the localized ReDawnUI panel shells for the Go binary."""
 
 import argparse
 import json
 from pathlib import Path
 
-from app import alas, alas_embed_content, alas_visibility, i18n
+from app import alas_embed_content, i18n
 
 
 def assets():
@@ -20,22 +20,6 @@ def assets():
             yield f"shell-{locale}.html", shell.replace(full, small)
         finally:
             i18n.reset_current_locale(token)
-    child = alas_embed_content.filter_user_html(
-        "<head></head>", "SG_CONFIG", "SG_DEVICE", gateway_context="SG_CONTEXT",
-        hidden_matches=[{"key": "SG_KEY", "match": "SG_MATCH"}],
-    )
-    child = child.split("</head>", 1)[0].removeprefix("<head>")
-    child = child.replace('[{"key": "SG_KEY", "match": "SG_MATCH"}]', "SG_FEATURES")
-    assert "SG_FEATURES" in child
-    yield "child.html", child
-    groups = alas.feature_switches()
-    features = {
-        "hardcoded": True, "groups": groups, "total": sum(g["total"] for g in groups),
-        "enabled_count": sum(g["enabled_count"] for g in groups),
-    }
-    yield "features.json", json.dumps(features, ensure_ascii=False, separators=(",", ":"))
-    yield "hidden.json", json.dumps(alas.hidden_feature_targets(), ensure_ascii=False, indent=2)
-    yield "visibility.json", json.dumps(alas_visibility.visibility_snapshot(), ensure_ascii=False, indent=2)
 
 
 def main():

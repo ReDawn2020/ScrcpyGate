@@ -11,10 +11,8 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Callable
 
-from .booleans import parse_bool_strict
 from .device_labels import public_device_label
 from .storage_types import AlasConfigDeviceConflict
-from .storage_users import user_is_active
 
 
 ConnectionFactory = Callable[[], sqlite3.Connection]
@@ -216,53 +214,6 @@ def list_user_alas_configs(*, connect: ConnectionFactory) -> list[dict]:
     ]
 
 
-def expiry_stop_allowed(
-    username: str, config_name: str, runtime_name: str, *, now: int, connect: ConnectionFactory,
-    expected_access: tuple[bool, int | None] | None = None,
-) -> bool:
-    """Check the opt-in, inactive owner and live co-runners in one read snapshot."""
-    with connect() as conn:
-        conn.execute("BEGIN")
-        enabled = conn.execute("SELECT value FROM settings WHERE key='stop_alas_on_expiry'").fetchone()
-        if not enabled or not parse_bool_strict(enabled["value"]):
-            return False
-        owner = conn.execute(
-            """
-            SELECT u.role,u.enabled,u.expires_at,b.config_name,b.can_run
-            FROM users u JOIN user_alas_configs b ON b.username=u.username
-            WHERE u.username=? AND b.config_key=?
-            """,
-            (username, config_name_key(config_name)),
-        ).fetchone()
-        if (not owner or user_is_active(owner, now=now) or owner["config_name"].strip() != config_name
-                or (owner["role"] != "admin" and owner["can_run"] != 1)):
-            return False
-        if expected_access is not None and (bool(owner["enabled"]), owner["expires_at"]) != expected_access:
-            # The account may have renewed and expired again during I/O.
-            # Let its next job authorize and audit the new expiry.
-            return False
-
-        key = config_name_key(runtime_name)
-        # A regular co-runner needs the same view grant as the manual ALAS route.
-        # An admin's implicit access only counts with an explicit binding, so an
-        # unrelated administrator cannot veto every automatic stop on the server.
-        # The Runtime also accepts a legacy .json suffix on a stored name.
-        peers = conn.execute(
-            """
-            SELECT u.enabled,u.expires_at
-            FROM user_alas_configs b JOIN users u ON u.username=b.username
-            WHERE b.config_key IN (?,?) AND b.username<>? AND u.must_change_password=0
-              AND (b.config_key=? OR substr(trim(b.config_name),-5)='.json')
-              AND (u.role='admin' OR (b.can_run=1 AND EXISTS (
-                  SELECT 1 FROM devices d JOIN user_devices p ON p.device_id=d.id
-                  WHERE d.id=b.device_id AND d.enabled=1 AND p.username=b.username AND p.can_view=1
-              )))
-            """,
-            (key, key + ".json", username, key),
-        )
-        return not any(user_is_active(peer, now=now) for peer in peers)
-
-
 __all__ = [
     "AlasConfigDeviceConflict",
     "binding_payload",
@@ -274,5 +225,4 @@ __all__ = [
     "get_user_alas_config",
     "list_user_alas_bindings",
     "list_user_alas_configs",
-    "expiry_stop_allowed",
 ]

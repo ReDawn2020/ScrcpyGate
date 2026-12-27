@@ -42,7 +42,6 @@ def admin_ui_settings_payload() -> dict:
             "language": settings["ui_language"] or "zh-CN",
             "themeMode": theme,
             "expiryReminderDays": settings["expiry_reminder_days"],
-            "stopAlasOnExpiry": settings["stop_alas_on_expiry"],
             "logRetentionDays": settings["log_retention_days"],
             "runtimeRetentionDays": settings["runtime_retention_days"],
             "accessLogEnabled": settings["access_log_enabled"],
@@ -70,7 +69,6 @@ _UI_SETTING_FIELDS = (
     ("language", "ui_language", "locale"),
     ("themeMode", "ui_theme_mode", "theme"),
     ("expiryReminderDays", "expiry_reminder_days", ("int", 0, 90)),
-    ("stopAlasOnExpiry", "stop_alas_on_expiry", "bool"),
     # 日志保存时长：固定档位（0 = 不清理），不是任意天数。
     ("runtimeRetentionDays", "runtime_retention_days", ("choice", storage.LOG_RETENTION_DAY_OPTIONS)),
     ("logRetentionDays", "log_retention_days", ("choice", storage.LOG_RETENTION_DAY_OPTIONS)),
@@ -257,7 +255,8 @@ def _normalize_ui_setting_updates(payload: dict) -> dict:
 # 用户会打开看的配置文件——留在导出里等于一个假开关。
 _VIDEO_IMPORT_INT_KEYS = ("video_bit_rate", "max_size", "max_fps")
 _VIDEO_IMPORT_PROFILE_KEYS = ("video_profile", "video_fullscreen_profile")
-_ALAS_IMPORT_FORBIDDEN_KEYS = ("token", "api_token", "clear_token", "webui_password", "alas_redawn_password")
+# Older native exports also included the inactive URL. Never restore or probe it.
+_ALAS_IMPORT_FIELDS = {"mode", "token_set", "base_url", "redawn_url", "gyre_url", "enabled", "workbench_alas_visible"}
 _AUTO_STOP_MINUTES_MAX = 1440
 # 与 admin_video._parse_video_limits 的上限保持一致（10080 分钟 = 7 天）。
 _MAX_SESSION_MINUTES_MAX = 10080
@@ -355,34 +354,23 @@ def _normalize_imported_video(section: dict) -> dict[str, str]:
 
 
 def _validate_imported_alas(section: dict) -> dict:
-    """Return a validated ALAS settings payload; credentials are never imported."""
-    current = alas.public_settings()
-    # Backups without a mode predate ReDawnUI. Only the connection wizard can
-    # switch protocols or bind a saved credential to a different endpoint.
-    mode = section.get("mode", "gyre")
-    if mode != current.get("mode", "gyre"):
+    """A backup may restore flags, never credentials or a new WebUI address."""
+    if section.get("mode") != "redawn" or section.keys() - _ALAS_IMPORT_FIELDS:
         raise HTTPException(status_code=400, detail=i18n.translate("server.error.invalid_setting_value"))
-    for key in _ALAS_IMPORT_FORBIDDEN_KEYS:
+    enabled = parse_bool_strict(section["enabled"]) if "enabled" in section else None
+    current = alas._settings(include_token=enabled is True)
+    for key in ("base_url", "redawn_url"):
         if key in section:
-            raise HTTPException(
-                status_code=400,
-                detail=i18n.translate("server.error.invalid_setting_value"),
-            )
-    payload: dict = {}
-    if "enabled" in section:
-        parse_bool_strict(section["enabled"])
-        payload["enabled"] = section["enabled"]
-    if section.get("base_url") is not None:
-        raw = str(section.get("base_url") or "").strip().rstrip("/") or "http://127.0.0.1:22267"
-        if mode == "redawn" or current.get("token_set"):
-            if raw != current["base_url"]:
+            raw = section[key]
+            if not isinstance(raw, str) or alas.runtime_url_candidates(raw)[0] != current["base_url"]:
                 raise HTTPException(status_code=400, detail=i18n.translate("server.error.invalid_setting_value"))
-        else:
-            alas.runtime_url_candidates(raw)
-            payload["base_url"] = raw
+    payload: dict = {}
+    if enabled is not None:
+        if enabled and (not current.get("token_set") or current.get("token_error")):
+            raise HTTPException(status_code=400, detail=i18n.translate("server.error.invalid_setting_value"))
+        payload["alas_enabled"] = "true" if enabled else "false"
     if "workbench_alas_visible" in section:
-        parse_bool_strict(section["workbench_alas_visible"])
-        payload["workbench_alas_visible"] = section["workbench_alas_visible"]
+        payload["workbench_alas_visible"] = "true" if parse_bool_strict(section["workbench_alas_visible"]) else "false"
     return payload
 
 
@@ -590,7 +578,6 @@ def _admin_ui_settings_export_payload() -> dict:
             "language": settings["ui_language"] or "zh-CN",
             "themeMode": export_theme,
             "expiryReminderDays": settings["expiry_reminder_days"],
-            "stopAlasOnExpiry": settings["stop_alas_on_expiry"],
             "logRetentionDays": settings["log_retention_days"],
             "runtimeRetentionDays": settings["runtime_retention_days"],
             "accessLogEnabled": settings["access_log_enabled"],
@@ -651,18 +638,6 @@ async def admin_ui_settings_import(request: Request):
         ) from None
     except VideoOptionError as exc:
         raise HTTPException(status_code=400, detail=video_option_error_message(exc)) from exc
-    try:
-        alas_updates = (
-            await asyncio.to_thread(_validate_imported_alas, raw_alas) if raw_alas else {}
-        )
-    except InvalidBooleanValue:
-        raise HTTPException(
-            status_code=400,
-            detail=i18n.translate("server.error.invalid_setting_value"),
-        ) from None
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=public_error_detail(exc)) from exc
-
     workbench_updates = (
         await asyncio.to_thread(_validate_imported_workbench, raw_workbench)
         if raw_workbench
@@ -670,17 +645,28 @@ async def admin_ui_settings_import(request: Request):
     )
 
     applied_sections = ["settings"]
+
+    def apply_import() -> dict:
+        # Hold the same lock as the wizard and editor while checking the saved
+        # address and applying flags. Import must not probe or reseal a secret.
+        with alas.connection_write_lock:
+            alas_updates = _validate_imported_alas(raw_alas) if raw_alas is not None else {}
+            _save_ui_settings_guarded(request, payload, updates)
+            if video_updates:
+                storage.set_settings(video_updates)
+                applied_sections.append("video")
+            if alas_updates:
+                storage.set_settings(alas_updates)
+                applied_sections.append("alas")
+            if workbench_updates:
+                storage.set_settings(workbench_updates)
+                applied_sections.append("workbench")
+            return alas_updates
+
     try:
-        await asyncio.to_thread(_save_ui_settings_guarded, request, payload, updates)
-        if video_updates:
-            await asyncio.to_thread(storage.set_settings, video_updates)
-            applied_sections.append("video")
-        if alas_updates:
-            await asyncio.to_thread(alas.save_settings, alas_updates)
-            applied_sections.append("alas")
-        if workbench_updates:
-            await asyncio.to_thread(storage.set_settings, workbench_updates)
-            applied_sections.append("workbench")
+        alas_updates = await asyncio.to_thread(apply_import)
+    except InvalidBooleanValue:
+        raise HTTPException(status_code=400, detail=i18n.translate("server.error.invalid_setting_value")) from None
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=public_error_detail(exc)) from exc
     audit_request(

@@ -34,18 +34,28 @@ func TestSiteSettings(t *testing.T) {
 	}
 	request("GET", "geo/status", nil, 200)
 	out := request("GET", "settings/export", nil, 200)
-	if out["settings"].(M)["geoAllowedCountries"] != "US,CN" {
+	if out["settings"].(M)["geoAllowedCountries"] != "US,CN" || out["alas"].(M)["mode"] != "redawn" {
 		t.Fatal(out)
 	}
 	request("POST", "settings/reset", M{}, 200)
-	out["alas"].(M)["token"] = "private-value"
+	connection := out["alas"].(M)
+	if _, present := connection["gyre_url"]; present {
+		t.Fatal("exported retired address")
+	}
+	connection["gyre_url"] = "http://retired:9999" // Included even in older native exports.
+	connection["mode"] = "legacy"
 	request("POST", "settings/import", out, 400)
+	connection["mode"] = "redawn"
+	for _, field := range []string{"token", "webui_password", redawnSecretKey} {
+		connection[field] = "private-value"
+		request("POST", "settings/import", out, 400)
+		delete(connection, field)
+	}
 	if db.Setting("ui_system_name", "") == "Preview" {
 		t.Fatal("partial import")
 	}
-	delete(out["alas"].(M), "token")
 	request("POST", "settings/import", out, 200)
-	if db.Setting("ui_system_name", "") != "Preview" {
+	if db.Setting("ui_system_name", "") != "Preview" || db.Setting("alas_base_url", "") != "" || db.Setting("alas_redawn_url", "") != "" {
 		t.Fatal("round trip")
 	}
 	request("POST", "settings/maintenance", M{"action": "clean-sessions"}, 200)

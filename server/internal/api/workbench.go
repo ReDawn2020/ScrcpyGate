@@ -189,6 +189,7 @@ func (s *Server) workbench(w http.ResponseWriter, r *http.Request) {
 		}
 		selected = s.db.PublicID(id)
 		n := r.URL.Query().Get("config")
+		// Stored binding names predate the stricter native RPC naming rules.
 		if n != "" && alas.Name(n) == "" {
 			fail(w, 400, "invalid config")
 			return

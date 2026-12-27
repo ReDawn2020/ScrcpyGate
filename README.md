@@ -51,17 +51,17 @@ docker compose version
 | ![Resolution, frame rate and bitrate controls](docs/assets/screenshots/en-US-quality.webp) | ![Toolbar and status bar settings by role](docs/assets/screenshots/en-US-mirror-admin.webp) |
 
 - **Watch together and take turns.** Grant view and control permissions separately for each device and set account expiry dates. Other viewers stay connected while one person interacts.
-- **Find the device that needs attention.** Check live screens and connection status in the grid, then open a single view to take control.
+- **Find the device that needs attention.** Check live screens and connection status in the grid and request control per device.
 - **Match quality to your connection.** Pick a preset and a fullscreen preference. A still screen can stream well below the configured frame rate cap.
-- **Follow automation tasks.** Optionally connect [ALAS](https://github.com/LmeSzinc/AzurLaneAutoScript) to check task status and open its interface from the workbench.
+- **Follow automation tasks.** Connect [ALAS++](#connect-alas) to check task status and open its native panel from the workbench.
 
 ## Connect ALAS
 
-**ALAS++ / ReDawnUI (default on new sites):** Build this branch from source rather than pulling the published `dev` image. Start ALAS++ normally, select **ReDawn** in **ALAS management**, then verify the WebUI URL (e.g. `http://127.0.0.1:22267` on the same host) and WebUI password. No companion is needed. Only loopback connections may use a WebUI without authentication. See the [ReDawnGate setup and rollback notes (Chinese)](docs/deployment/redawngate.zh.md).
+Both the Python service and Go preview on `ReDawnGate` support only the **native ALAS++ WebUI (ReDawnUI)**. Skip this step if you do not use ALAS. Before upgrading an existing site, read the [migration and rollback notes](docs/deployment/guide.md#upgrading-an-existing-alas-site).
 
-**Gyre / legacy Runtime:** Existing addresses, tokens and bindings remain usable. Only this mode needs the offline companion or an existing Runtime. Select **Gyre → Enter manually** and verify the address and token. See [installation, upgrades and rollback](docs/deployment/guide.md#connect-alas).
+Start ALAS++ with its launcher or container. In **ALAS management**, enter the WebUI URL reachable from Gate (e.g. `http://127.0.0.1:22267` on the same host) and the WebUI password, then click **Verify and connect**. Only loopback connections may use a WebUI without authentication.
 
-The workbench opens the native ALAS interface in a floating window. In ReDawn, administrators can manage multiple instances; regular users can access only the selected instance bound to their device and account. The optional Runtime field API is independent of this interface.
+Open the native panel in a floating window from the workbench. Administrators can manage multiple instances; regular users can access only the selected instance authorized for their account and device.
 
 [See network examples, user bindings and troubleshooting →](docs/deployment/guide.md#connect-alas)
 
@@ -71,7 +71,7 @@ The workbench opens the native ALAS interface in a floating window. In ReDawn, a
 flowchart LR
     B["Browser"] <-->|HTTPS / WSS| S["ScrcpyGate"]
     S <-->|ADB| D["Android · scrcpy"]
-    S -.-> A["ReDawnUI or legacy Runtime (optional)"]
+    S -.-> A["ALAS++ · ReDawnUI (optional)"]
 ```
 
 The server starts scrcpy on the device over ADB and shares the H.264 stream with connected browsers. It checks device permissions and control ownership before forwarding input.

@@ -92,7 +92,7 @@ def baseline():
     assert client.get("/healthz").json() == {"ok": True}
     assert client.get("/admin").headers["location"] == "/login"
     assert client.get("/api/me").status_code == 401
-    for path in ("/ws/events", "/ws/devices/demo/video", "/ws/devices/demo/control", "/alas/embed/proxy/ws"):
+    for path in ("/ws/events", "/ws/devices/demo/video", "/ws/devices/demo/control", "/alas/embed/proxy/api/v1/ws"):
         try:
             with client.websocket_connect("ws://localhost" + path, headers={"Origin": "http://localhost"}):
                 raise AssertionError(path)
@@ -124,5 +124,12 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["routes"]:
         print("\n".join(routes()))
     else:
-        assert set(CONTRACT.read_text().splitlines()).issubset(routes())
+        mounted = set(routes())
+        assert set(CONTRACT.read_text().splitlines()).issubset(mounted)
+        retired = {"/api/alas/config-fields", "/api/alas/config-fields/validate", "/api/admin/alas/features",
+                   "/api/admin/alas/visibility", "/api/admin/alas/runtime-package"}
+        assert not retired.intersection(line.split(" ", 1)[1] for line in mounted)
+        assert {line for line in mounted if line.endswith((" /alas/embed/proxy", " /alas/embed/proxy/{path:path}"))} == {
+            "GET,HEAD /alas/embed/proxy", "GET,HEAD /alas/embed/proxy/{path:path}",
+        }
         baseline()

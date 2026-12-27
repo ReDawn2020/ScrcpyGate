@@ -54,7 +54,7 @@ fi
 # Provision only for fresh/unencrypted data. Existing ciphertext without its
 # matching key is preserved; core service recovery remains available.
 if ! python -m app.cli generate-alas-key; then
-  echo "[WARN] ALAS key provisioning failed; restore the matching key or explicitly clear the token. Existing credentials were preserved." >&2
+  echo "[WARN] Key provisioning failed; restore the matching key for ReDawnUI and OnePush. Existing credentials were preserved." >&2
 fi
 
 # --no-proxy-headers 是**必须**的：应用自己实现「从右向左跳过可信代理」的 X-Forwarded-For

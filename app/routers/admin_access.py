@@ -182,12 +182,7 @@ async def admin_upsert_user(request: Request):
             "gateway_contexts_revoked": gateway_contexts_revoked,
         },
     )
-    if updated and not storage.user_is_active(updated):
-        worker = getattr(getattr(request.app.state, "runtime", None), "alas_expiry_worker", None)
-        if worker is not None:
-            worker.submit(username)
-    # Preserve this route's get-config/save-config result, but optional Runtime
-    # calls for a QQ change must not delay revoking the user's connections.
+    # Optional OnePush sync for a QQ change must not delay access revocation.
     push_setup = None
     if previous and updated and previous["qq"] != updated["qq"]:
         push_setup = await asyncio.to_thread(sync_user_bindings, username)

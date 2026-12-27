@@ -22,7 +22,7 @@ Compose 通过可选的 `env_file` 加载该文件，文件不存在时继续使
 | ADB | `ADB_SERVER_SOCKET` | 空 | 只在宿主网络模式下复用宿主 ADB server |
 | ADB | `ADB_PATH` | 空 | 留空时按 PATH 查找 `adb` |
 | 投屏 | `SCRCPY_STREAM_MODE` | `raw` | 保持 Raw v2 默认传输 |
-| ALAS 巡检 | `ALAS_HEALTH_CHECK_ENABLED` | `false` | 开启后 ReDawn 仅报告异常，Gyre 可尝试恢复异常配置。用户的退出检查独立生效 |
+| ALAS 巡检 | `ALAS_HEALTH_CHECK_ENABLED` | `false` | 开启后只读检查、报告异常，不启动或重启实例。用户的退出检查独立生效 |
 | ALAS 巡检 | `ALAS_HEALTH_CHECK_INTERVAL_SECONDS` | `86400` | 检查间隔，限制在 5 分钟到 7 天 |
 | ALAS 巡检 | `ALAS_HEALTH_CHECK_STARTUP_DELAY_SECONDS` | `60` | 应用启动后首次检查前的等待时间 |
 | 日志 | `LOG_LEVEL` | `INFO` | 应用日志级别 |
@@ -208,6 +208,14 @@ secrets:
 
 如需在网页创建管理员，请省略示例中的 `INITIAL_ADMIN_PASSWORD_FILE` 和对应的密钥。使用 Geo 密钥时还需配置 `GEO_ACCOUNT_ID`。不使用 Geo 时可删除对应条目。
 
+### ALAS 与 OnePush 密钥
+
+Gate 用同一把本地密钥分别加密 ReDawnUI 密码（`v1:`）和 OnePush 配置（`p1:`）。这不是 WebUI 密码。两种后端沿用相同的密文格式和密钥，无需转换。请随数据库安全备份原密钥，解密失败时应恢复原密钥，不要重新生成。
+
+- 生产环境通过密钥管理服务注入 `ALAS_TOKEN_ENCRYPTION_KEY`（32 字节，十六进制或 URL 安全 Base64 编码）。未注入时读取 `ALAS_TOKEN_ENCRYPTION_KEY_FILE`；标准 Compose 固定为 `/app/data/.alas-token-encryption-key`。新建的本地 Python 数据目录可用 `python -m app.cli generate-alas-key` 初始化密钥。
+- 只读检查：Python 用 `python -m app.cli alas-token-status --check`，Go 用 `scrcpygate alas-token-status --check`。命令只报告脱敏状态，不检查 WebUI 是否在线。
+- 轮换前先备份。让服务和命令行使用同一数据目录、新的当前密钥和临时的 `ALAS_TOKEN_ENCRYPTION_KEY_PREVIOUS`（旧密钥）。执行 `python -m app.cli migrate-alas-token` 或 `scrcpygate migrate-alas-token`，确认 `ok=true`、`needs_rotation=false`，复核连接和推送，再撤掉旧密钥并重启复查。使用部署脚本管理的 Python 容器时，可用 `./deploy.sh --migrate-alas-token`，撤掉旧密钥并重建容器后再运行 `./deploy.sh --token-status`。
+
 ## 反向代理最小配置
 
 反向代理部署至少设置公网地址和来源边界。例如：
@@ -284,10 +292,10 @@ Compose 的插值和容器环境是两个阶段。`${VAR:-default}` 在 Compose 
 
 **从旧版升级**时，原有无人观看分钟值会转换为秒，用作两种等待时间的初值。原值为 0 时保留正常离开的宽限逻辑，异常断线初值为 5 秒。新增的无操作释放控制权和无操作停止观看默认关闭，可在后台启用。原有隐藏和失焦分钟值保留，提醒不再额外延长一分钟。升级后请刷新已打开的工作台。
 
-## 账户到期自动停止 ALAS
+## ALAS 访问与自动行为
 
-自动停止只适用于 Gyre。使用 [ReDawn](redawngate.zh.md) 时，到期或停用会撤销访问，不会调用可能关闭模拟器的原生停止操作。
+账户到期或停用时，Gate 撤销访问、关闭相关连接并回收控制权，不会停止 ALAS 实例。需要停止任务时，请由有运行权限的用户手动操作；ALAS 的收尾设置可能会关闭游戏或模拟器。
 
-「用户管理 → 账户到期策略」的自动停止选项默认关闭。开启后，账户到期或被停用时，只有没有其他有效账户可以运行该共享配置，才会自动停止仍在运行的任务。普通共用账户必须同时保留配置运行权和绑定设备的查看权；只有旁观、编辑或无效授权不阻止停止。无法核对权限时不发出自动停止指令；手动启停仍按原有权限执行。
+定时巡检和「退出后按需启动 ALAS」彼此独立，默认都关闭。前者只报告异常。后者按用户启用：该用户最后一个页面断开约 60 秒后，Gate 复核账号、设备授权、绑定和运行权限，仅尝试启动状态为 `stopped` 或 `error` 的关联实例。等待期间重新连接会取消本次检查。
 
-关闭到期长连接、回收控制锁和记录到期审计不等待 ALAS Runtime。自动停止由独立、有上限的后台队列处理；Runtime 缓慢或不可达可能推迟或无法自动停下。发出停止请求前会重新核对账户与共享权限。
+若要让手动停止的实例保持停止，请核对所有共享用户的退出设置以及 ALAS 自身的恢复设置。旧站点请先看[迁移与回退](guide.zh.md#旧站点升级)。

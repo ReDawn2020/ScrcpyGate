@@ -22,7 +22,7 @@ Both Compose entrypoints load `.env` through an optional `env_file`. A missing f
 | ADB | `ADB_SERVER_SOCKET` | empty | Reuses a host ADB server only with host networking. |
 | ADB | `ADB_PATH` | empty | Finds `adb` through `PATH` when empty. |
 | Mirroring | `SCRCPY_STREAM_MODE` | `raw` | Keeps Raw v2 as the default transport. |
-| ALAS checks | `ALAS_HEALTH_CHECK_ENABLED` | `false` | When enabled, ReDawn only reports failures; Gyre may restart unhealthy configs. Per-user exit checks are independent. |
+| ALAS checks | `ALAS_HEALTH_CHECK_ENABLED` | `false` | Read-only checks report issues without starting or restarting instances. Per-user exit checks are independent. |
 | ALAS checks | `ALAS_HEALTH_CHECK_INTERVAL_SECONDS` | `86400` | Check interval. Values are clamped to 5 minutes–7 days. |
 | ALAS checks | `ALAS_HEALTH_CHECK_STARTUP_DELAY_SECONDS` | `60` | Delay before the first pass after application startup. |
 | Logging | `LOG_LEVEL` | `INFO` | Application log level. |
@@ -112,17 +112,21 @@ SESSION_COOKIE_SECURE=true
 
 Only enable `TRUST_PROXY` for trusted proxy addresses. Do not enable `ALLOW_NULL_ORIGIN` or `ALLOW_MISSING_WEBSOCKET_ORIGIN` to work around a source validation problem.
 
-## Stopping ALAS on account expiry
+## ALAS and OnePush keys
 
-Automatic stopping applies only to Gyre. With ReDawn, expiry or disabling an account revokes access without invoking native stop actions that could close an emulator.
+Gate uses one local key to encrypt the ReDawnUI password (`v1:`) and OnePush settings (`p1:`) separately. This key is not the WebUI password. Both backends use the same formats and key without conversion. Back up the original key securely with its database. For decryption errors, restore that key rather than generating a replacement.
 
-The account expiry policy defaults to off. When enabled, an expired or disabled account's running ALAS config is
-stopped automatically only if no other active account is assigned and allowed to run it. A regular co-runner also
-needs view access to the enabled bound device. The guard does not stop anything if it cannot check the permissions.
-Access revocation, control lock cleanup and the expiry audit do not wait for the ALAS Runtime. Automatic
-stops are best effort in a bounded background queue: a slow or unavailable Runtime can delay the stop,
-and the worker rechecks the current account and shared permissions just before sending it. This does not
-modify the permissions for manual ALAS controls.
+- In production, inject `ALAS_TOKEN_ENCRYPTION_KEY` from a secret manager (32 bytes in hex or URL-safe Base64). Otherwise Gate reads `ALAS_TOKEN_ENCRYPTION_KEY_FILE`, fixed at `/app/data/.alas-token-encryption-key` in the standard Compose file. To provision a fresh local Python data directory, use `python -m app.cli generate-alas-key`.
+- For a read-only check, use `python -m app.cli alas-token-status --check` or `scrcpygate alas-token-status --check` for Go. These commands report redacted key status, not WebUI availability.
+- Back up before rotating. Point the service and CLI at the same data directory, new current key and temporary `ALAS_TOKEN_ENCRYPTION_KEY_PREVIOUS` (old key). Run `python -m app.cli migrate-alas-token` or `scrcpygate migrate-alas-token`. Confirm `ok=true` and `needs_rotation=false`, check connectivity and notifications, then remove the previous key, restart and verify again. For an installer-managed Python container, use `./deploy.sh --migrate-alas-token`, remove the previous key, recreate the container, then run `./deploy.sh --token-status`.
+
+## ALAS access and automatic actions
+
+Account expiry or deactivation revokes access, closes affected connections and releases control without stopping ALAS instances. A user with run permission can stop a task manually. ALAS shutdown actions may close the game or emulator.
+
+Periodic checks and **Start ALAS on exit if needed** are independent and both default to off. Periodic checks only report issues. If a user opts into start on exit, Gate waits about 60 seconds after their last page disconnects, then rechecks the account, device access, binding and run permission. It only attempts to start bound instances in `stopped` or `error` state. Reconnecting during the grace period cancels the check.
+
+To keep a manually stopped instance stopped, review every shared user's exit preference and ALAS's own recovery settings. For older sites, see [migration and rollback](guide.md#upgrading-an-existing-alas-site).
 
 ## Advanced variables
 

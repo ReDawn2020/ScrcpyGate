@@ -1,13 +1,11 @@
 package alas
 
 import (
-	"context"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"strings"
-	"sync/atomic"
 	"testing"
 )
 
@@ -38,7 +36,7 @@ func TestPinnedDialFallback(t *testing.T) {
 	}
 }
 
-// TestNetworkPolicy checks mixed DNS answers, domain overrides, redirects and oversized bodies.
+// TestNetworkPolicy checks mixed DNS answers, domain overrides and response limits.
 func TestNetworkPolicy(t *testing.T) {
 	t.Setenv("ALAS_ALLOWED_CIDRS", "")
 	t.Setenv("ALAS_ALLOWED_HOSTS", "")
@@ -52,35 +50,33 @@ func TestNetworkPolicy(t *testing.T) {
 		t.Fatal("bad hostname restriction")
 	}
 	for _, url := range []string{"https://user:pw@localhost", "ftp://localhost", "localhost:0", "localhost:88888", "127.0.0.1/?key=x", "localhost/path"} {
-		if Candidates(url) != nil {
+		if NormalizeURL(url) != "" {
 			t.Fatal(url)
 		}
 	}
-	t.Setenv("ALAS_UPSTREAM_RESPONSE_MAX_BYTES", "65536")
-	var redirected atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/gyre/status":
-			http.Redirect(w, r, "/else", 302)
-		case "/api/gyre/configs":
-			w.Write([]byte(`{"configs":["` + strings.Repeat("A", 65536) + `"]}`))
-		default:
-			redirected.Store(true)
+		if r.URL.Path != "/healthz" {
+			t.Error("unexpected upgrade after invalid health response")
 		}
+		w.Write([]byte(`{"ok":true,"ui":"ReDawnUI","padding":"` + strings.Repeat("A", 65536) + `"}`))
 	}))
 	defer srv.Close()
-	c, e := NewClient(srv.URL, "example")
+	c, e := NewRedawnClient(srv.URL, "example")
 	if e != nil {
 		t.Fatal(e)
 	}
-	if data, code := c.Do(context.Background(), "status", "demo", "", nil); data != nil || code != 302 || redirected.Load() {
-		t.Fatal("redirect", code)
+	if c.Probe(t.Context())["state"] != "invalid_response" {
+		t.Fatal("oversized health response accepted")
 	}
-	if data, code := c.Do(context.Background(), "configs", "", "", nil); data != nil || code != 502 {
-		t.Fatal("body limit", code)
+	t.Setenv("ALAS_UPSTREAM_RESPONSE_MAX_BYTES", "65536")
+	large := nativeFixture(t, "", func(_ string, _ Payload) any {
+		return []Payload{{"name": "demo", "status": "running", "padding": strings.Repeat("A", 65536)}}
+	})
+	if _, ok := large.Catalog(t.Context()); ok {
+		t.Fatal("oversized native catalog accepted")
 	}
 	t.Setenv("ALAS_ALLOWED_CIDRS", "10.0.0.0/8")
-	if _, e = c.Transport(context.Background()); e == nil {
+	if _, e = c.Transport(t.Context()); e == nil {
 		t.Fatal("loopback was not authorized")
 	}
 }
