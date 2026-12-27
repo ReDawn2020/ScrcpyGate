@@ -149,17 +149,29 @@ func TestMirrorSockets(t *testing.T) {
 	} else if resp == nil || resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("expected control rejection before upgrade: %v", err)
 	}
-	var gridStart M
-	w = call(s, "POST", start+"?compact=1", `{"profile":"balanced"}`, admin, key)
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &gridStart) != nil || gridStart["ok"] != true {
-		t.Fatal(w.Code, w.Body)
+	joinGrid := func() (*websocket.Conn, M) {
+		t.Helper()
+		var gridStart M
+		w := call(s, "POST", start+"?compact=1", `{"profile":"balanced"}`, admin, key)
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &gridStart) != nil || gridStart["ok"] != true {
+			t.Fatal(w.Code, w.Body)
+		}
+		grid, tile := dial("/video?view=grid&viewer_token="+gridStart["viewer_token"].(string), admin)
+		if kind, frame, err := grid.Read(ctx); err != nil || kind != websocket.MessageBinary || !bytes.Equal(frame, wire) {
+			t.Fatalf("grid did not receive the shared keyframe: %v", err)
+		}
+		return grid, tile
 	}
-	grid, tile := dial("/video?view=grid&viewer_token="+gridStart["viewer_token"].(string), admin)
+	grid, tile := joinGrid()
 	if tile["session"].(M)["viewer_count"] != float64(2) || tile["client_id"] == hello["client_id"] {
 		t.Fatal("viewers did not get separate subscriptions")
 	}
-	if kind, frame, err := grid.Read(ctx); err != nil || kind != websocket.MessageBinary || !bytes.Equal(frame, wire) {
-		t.Fatalf("grid did not receive the shared keyframe: %v", err)
+	stop := prefix + "/mirror/stop"
+	if w = call(s, "POST", stop, "{}", sid, csrf); w.Code != http.StatusForbidden {
+		t.Fatal("view permission allowed a device-wide stop", w.Code)
+	}
+	if w = call(s, "POST", prefix+"/mirror/idle-stop", "{}", sid, csrf); w.Code != 200 || !strings.Contains(w.Body.String(), `"stopped":false`) {
+		t.Fatal("idle cleanup interrupted a shared stream", w.Code, w.Body)
 	}
 	stopTile := `{"client_id":"` + tile["client_id"].(string) + `"}`
 	if w = call(s, "POST", prefix+"/mirror/stop-self", stopTile, sid, csrf); w.Code != 404 {
@@ -188,6 +200,9 @@ func TestMirrorSockets(t *testing.T) {
 	wsjson.Write(ctx, ctrl, M{"type": "acquire_control"})
 	if receive(ctrl, "control_lock")["ok"] != true {
 		t.Fatal("lease")
+	}
+	if w = call(s, "POST", stop, "{}", sid, csrf); w.Code != http.StatusForbidden {
+		t.Fatal("control permission allowed a device-wide stop", w.Code)
 	}
 	other, otherHello := dial("/control", admin)
 	wsjson.Write(ctx, other, M{"type": "acquire_control"})
@@ -323,6 +338,7 @@ func TestMirrorSockets(t *testing.T) {
 	if receive(ctrl, "control_lock")["ok"] != true {
 		t.Fatal("restoring control permission did not allow a new lease")
 	}
+	grid, _ = joinGrid()
 	inject(ctrl, touch(0, 1, 25))
 	grant(false, false)
 	if got := next(); !bytes.Equal(got, touch(1, 1, 25)) {
@@ -336,6 +352,15 @@ func TestMirrorSockets(t *testing.T) {
 	var n int
 	if e = db.QueryRow("SELECT count(*) FROM control_locks").Scan(&n); e != nil || n != 0 {
 		t.Fatal(n, e)
+	}
+	if err := wsjson.Write(ctx, grid, M{"type": "video_ping", "token": 5}); err != nil || receive(grid, "video_pong")["token"] != float64(5) {
+		t.Fatal("revoking a viewer interrupted the admin's grid", err)
+	}
+	if w = call(s, "POST", stop, "{}", admin, key); w.Code != 200 || s.mirrors.Session(id).Running() {
+		t.Fatal("administrator did not stop the capture", w.Code, w.Body)
+	}
+	if _, _, err := grid.Read(ctx); websocket.CloseStatus(err) != 4412 {
+		t.Fatal("administrator stop left a viewer connected", err)
 	}
 	if w = call(s, "POST", prefix+"/mirror/idle-stop", "{}", admin, key); w.Code != 200 || !strings.Contains(w.Body.String(), `"stopped":true`) {
 		t.Fatal(w.Code, w.Body)

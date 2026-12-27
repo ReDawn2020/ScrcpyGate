@@ -268,6 +268,11 @@ func (s *Server) mirrorRequest(w http.ResponseWriter, r *http.Request) {
 	u.action = "mirror_" + strings.ReplaceAll(op, "-", "_")
 	switch op {
 	case "stop":
+		// This ends every subscription, not just the caller's own viewer.
+		if u.Role != "admin" || !s.sessionValid(u) {
+			fail(w, 403, "admin required")
+			return
+		}
 		if session != nil {
 			session.Stop()
 		}
