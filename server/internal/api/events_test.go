@@ -12,6 +12,31 @@ import (
 	"time"
 )
 
+func TestBrowserMessageCeiling(t *testing.T) {
+	t.Setenv("SCRCPYGATE_WS_MAX_SIZE", "1024")
+	s, _ := fixture(t)
+	sid, _ := adminSession(t, s)
+	server := httptest.NewServer(s)
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+"/ws/events", &websocket.DialOptions{HTTPHeader: http.Header{"Cookie": {"wsid=" + sid}, "Origin": {server.URL}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	var hello M
+	if err = wsjson.Read(ctx, conn, &hello); err != nil || hello["type"] != "hello" {
+		t.Fatal(err, hello)
+	}
+	if err = conn.Write(ctx, websocket.MessageText, []byte(strings.Repeat("x", 1025))); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = conn.Read(ctx); websocket.CloseStatus(err) != websocket.StatusMessageTooBig {
+		t.Fatalf("expected close 1009, got %v", err)
+	}
+}
+
 // TestRevokeSockets exercises a real browser-style upgrade, session isolation and prompt revocation.
 func TestRevokeSockets(t *testing.T) {
 	s, db := fixture(t)

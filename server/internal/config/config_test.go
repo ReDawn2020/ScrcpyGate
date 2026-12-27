@@ -6,6 +6,30 @@ import (
 	"testing"
 )
 
+func TestBrowserReadLimit(t *testing.T) {
+	for _, tc := range []struct {
+		raw   string
+		limit int64
+	}{{"", 8 << 20}, {"1024", 1024}, {"65536", 65536}, {"67108864", 8 << 20}} {
+		t.Setenv("SCRCPYGATE_WS_MAX_SIZE", tc.raw)
+		c, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, route := range []int64{4096, 16384, 192 << 10, 8 << 20} {
+			if got := c.BrowserReadLimit(route); got != min(tc.limit, route) {
+				t.Fatalf("deployment %q, route %d: got %d", tc.raw, route, got)
+			}
+		}
+	}
+	for _, raw := range []string{"0", "-1", "1023", "67108865", "bad"} {
+		t.Setenv("SCRCPYGATE_WS_MAX_SIZE", raw)
+		if _, err := Load(); err == nil {
+			t.Fatalf("accepted %q", raw)
+		}
+	}
+}
+
 // TestPrecedence ensures that saved settings win and empty env values inherit YAML.
 func TestPrecedence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")

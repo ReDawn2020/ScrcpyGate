@@ -305,7 +305,7 @@ func (s *Server) panelSocket(w http.ResponseWriter, r *http.Request, id string, 
 	defer browser.CloseNow()
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	browser.SetReadLimit(8 << 20) // Native JSON message limit; OpenPanel bounds the upstream.
+	browser.SetReadLimit(s.cfg.BrowserReadLimit(8 << 20)) // OpenPanel bounds the upstream separately.
 	upstream, downstream := make(chan incoming, 2), make(chan incoming, 2)
 	go readMedia(ctx, browser, upstream)
 	go readMedia(ctx, remote, downstream)

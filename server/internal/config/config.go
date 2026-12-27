@@ -18,11 +18,27 @@ import (
 type Config struct {
 	file  map[string]string
 	saved atomic.Pointer[map[string]any]
+	wsMax int64
+}
+
+// BrowserReadLimit applies an optional deployment ceiling without relaxing a route's own limit.
+func (c *Config) BrowserReadLimit(routeLimit int64) int64 {
+	if c.wsMax > 0 {
+		return min(c.wsMax, routeLimit)
+	}
+	return routeLimit
 }
 
 // Load flattens the six supported groups without allowing credentials in runtime YAML.
 func Load() (*Config, error) {
 	c := &Config{file: map[string]string{}}
+	if raw := environment("SCRCPYGATE_WS_MAX_SIZE"); raw != "" {
+		n, err := strconv.ParseUint(raw, 10, 32)
+		if err != nil || n < 1024 || n > 64<<20 {
+			return nil, errors.New("SCRCPYGATE_WS_MAX_SIZE must be between 1024 and 67108864 bytes")
+		}
+		c.wsMax = int64(n)
+	}
 	if c.Bool("SCRCPYGATE_COMPOSE_DEFAULTS", false) {
 		c.file["VIDEO_QUEUE_SOFT_LIMIT"] = "0"
 		c.file["MAX_VIDEO_CONNECTIONS_PER_USER"] = "4"
@@ -170,7 +186,7 @@ func (c *Config) Encoder(raw string) *Config {
 			values[key] = v
 		}
 	}
-	copy := &Config{file: c.file}
+	copy := &Config{file: c.file, wsMax: c.wsMax}
 	copy.saved.Store(&values)
 	return copy
 }
@@ -202,7 +218,7 @@ func (c *Config) Int(key string, fallback int) int {
 	return n
 }
 
-// Bool accepts the same truthy values as the Python process.
+// Bool preserves the deployment flags accepted by earlier releases.
 func (c *Config) Bool(key string, fallback bool) bool {
 	switch strings.ToLower(c.String(key, "")) {
 	case "":

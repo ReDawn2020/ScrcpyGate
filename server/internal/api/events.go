@@ -114,7 +114,7 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer c.CloseNow()
-	c.SetReadLimit(4096)
+	c.SetReadLimit(s.cfg.BrowserReadLimit(4096))
 	p := &page{ip: u.ip, user: u.Name, hash: u.Hash, notices: make(chan M, 16), revoked: make(chan struct{})}
 	if !s.live.register(p) {
 		return

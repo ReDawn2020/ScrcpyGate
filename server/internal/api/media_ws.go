@@ -78,9 +78,9 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	defer c.CloseNow()
 	if control {
-		c.SetReadLimit(16384)
+		c.SetReadLimit(s.cfg.BrowserReadLimit(16384))
 	} else {
-		c.SetReadLimit(192 << 10)
+		c.SetReadLimit(s.cfg.BrowserReadLimit(192 << 10))
 	}
 	p := &page{ip: u.ip, user: u.Name, hash: u.Hash, device: d.ID, control: control, notices: make(chan M, 16), revoked: make(chan struct{})}
 	if !s.live.register(p) {
