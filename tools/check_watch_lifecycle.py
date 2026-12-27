@@ -208,7 +208,7 @@ def main():
           const host = document.createElement('div');
           document.body.append(host);
           let pending, delayStart = false;
-          const grid = ScrcpyGateMirrorGrid.create({slotCount:1});
+          const grid = ScrcpyGateMirrorGrid.create();
           const settle = () => new Promise(r => realTimer(r, 0));
           const wait = async f => {
             for (let i=0; i<100; i++) { if (f()) return; await new Promise(r => realTimer(r, 10)); }
@@ -252,7 +252,9 @@ def main():
               ws.onmessage({data:bytes.buffer});
             };
             const close = ws => { ws.readyState=3; return ws.onclose({code:1006}); };
-            grid.mount(host); grid.render([{id:'G',name:'G',online:true,permission:true}]);
+            grid.mount(host); grid.render([]); assert(!host.querySelector('.mg-tile'), 'no empty grid slots');
+            grid.render([{id:'G',name:'G',online:true,permission:true}]);
+            assert(host.querySelectorAll('.mg-tile').length===1, 'one device, one tile');
             grid.setThumbnailFps(5);
             await grid.setActive(true);
             const begin = sockets.length;

@@ -3,24 +3,18 @@
  * 设计要点：
  * - 每个格子独立一条 `/ws/devices/{id}/video` 连接 + 独立 JMuxer/MSE 播放器，
  *   与单画面适配器（v2-adapter.js）互不干扰；进入宫格前页面会先结束单画面观看。
- * - 宫格固定 12 个坑位（slotCount）：有设备的坑位是设备卡片，没有设备的坑位是
- *   「空坑位」占位卡（点击即去添加 ADB 设备），因此每行形状稳定、不再随设备数量跳动。
- * - 默认全部格子是占位卡片，只有点击「开始截图」才真正起流，并受 maxLive 限制。
- * - 观看端只是接入已有会话（`mirror/start` 返回 viewer_token），不会抢占控制权。
+ * - 每台已登记的可见设备一个窗口。按可用尺寸等分，手动缩放仍可用。
+ * - 点击「开始截图」才真正起流，并受 maxLive 限制。观看不会申请控制权。
  */
 (function (global) {
   'use strict';
 
   var RawV2 = global.ScrcpyGateRawV2 || null;
   var DEFAULT_MAX_LIVE = 12;
-  /* 宫格坑位数量：与页面工具栏「同时显示 12 路」一致，缺设备的坑位显示空坑位。 */
-  var DEFAULT_SLOT_COUNT = 12;
   var RECONNECT_DELAYS = [1500, 3000, 6000];
   var RECONNECT_STABLE_MS = 5000;
   /* 统一竖屏的格子比例（9:16）。300px 宽格子 → 屏幕区 290×515。 */
   var UNIFORM_PORTRAIT_ASPECT = 9 / 16;
-  /* 与设备卡写入 `--mg-stage-aspect` 时相同的取整方式，避免空坑位与设备卡差 1px。 */
-  var PORTRAIT_ASPECT_CSS = Math.round(UNIFORM_PORTRAIT_ASPECT * 1000) / 1000;
   /* 画面旋转后与格子比例相差不超过这个相对值时按等比缩放显示（正好铺满，无边）；
      差得更多（例如 18:9 设备放进 9:16 格子）则改为铺满裁切，同样不出现黑边。 */
   var STAGE_CONTAIN_TOLERANCE = 0.02;
@@ -35,12 +29,10 @@
     };
     var refreshIcons = options.refreshIcons || function () {};
     var onOpenDevice = options.onOpenDevice || function () {};
-    var onAddDevice = options.onAddDevice || function () {};
     var onNotice = options.onNotice || function () {};
     // 卡片实际宽度变化时回调（页面用它提示「滑块受可用宽度限制」）。
     var onTileWidth = options.onTileWidth || null;
     var maxLive = Number(options.maxLive) > 0 ? Math.floor(Number(options.maxLive)) : DEFAULT_MAX_LIVE;
-    var slotCount = Number(options.slotCount) > 0 ? Math.floor(Number(options.slotCount)) : DEFAULT_SLOT_COUNT;
     var thumbnailFps = 1;
     /* 画面方向：'portrait' 所有格子统一 9:16 竖框（默认，监控墙一行一个形状、便于扫一眼），
        'device' 跟随每台设备（竖屏设备=竖格，横屏设备=横格）。 */
@@ -50,7 +42,6 @@
     var active = false;
     var tiles = Object.create(null);
     var order = [];
-    var slots = [];
     var controls = null;
     var alasTimer = null;
     var alasBusy = false;
@@ -171,6 +162,7 @@
       if (controls.startAll) controls.startAll.disabled = !active || live >= maxLive || !startableTiles().length;
       if (controls.stopAll) controls.stopAll.disabled = !active || (live === 0 && !refreshPromise);
       if (controls.refreshAll) controls.refreshAll.disabled = !active || !restartableTiles().length;
+      if (controls.empty) controls.empty.hidden = order.length > 0;
     }
     function noticeText(template, values) {
       var text = tr(template);
@@ -225,70 +217,6 @@
         '</article>';
     }
 
-    /* 空坑位：没有设备的坑位也要占住格子形状（布局稳定、行数不随设备数量跳动）。
-       结构与设备卡一致（头 + 屏幕区 + 底部操作条），所以两种卡总高度相同、同一行齐平；
-       整张卡可点击，点击即去「添加 ADB 设备」。 */
-    function slotMarkup() {
-      var label = escHtml(tr('空坑位'));
-      var emptyText = escHtml(tr('未添加设备'));
-      var addLabel = escHtml(tr('添加 ADB 设备'));
-      return '' +
-        '<article class="mg-tile mg-slot" data-state="empty" role="button" tabindex="0" aria-label="' + addLabel + '">' +
-          '<header class="mg-head">' +
-            '<span class="mg-dot unknown" aria-hidden="true"></span>' +
-            '<span class="mg-name">' + label + '</span>' +
-            '<span class="mg-meta">' + emptyText + '</span>' +
-          '</header>' +
-          '<div class="mg-stage">' +
-            '<div class="mg-placeholder"><i data-lucide="plus" aria-hidden="true"></i><span class="mg-placeholder-text">' + emptyText + '</span></div>' +
-          '</div>' +
-          '<footer class="mg-actions">' +
-            '<span class="mg-actions-main">' +
-              '<span class="mg-btn mg-btn-primary mg-slot-add" aria-hidden="true"><i data-lucide="plus" aria-hidden="true"></i><span class="mg-btn-text">' + addLabel + '</span></span>' +
-            '</span>' +
-          '</footer>' +
-        '</article>';
-    }
-
-    function ensureSlot(index) {
-      if (slots[index]) return slots[index];
-      if (!host) return null;
-      var wrapper = document.createElement('div');
-      wrapper.innerHTML = slotMarkup();
-      var element = wrapper.firstChild;
-      var slot = { element: element };
-      // 整卡是唯一交互目标，避免嵌套按钮造成重复键盘焦点。
-      element.addEventListener('click', function () { onAddDevice(); });
-      element.addEventListener('keydown', function (event) {
-        if (event.key !== 'Enter' && event.key !== ' ') return;
-        event.preventDefault();
-        onAddDevice();
-      });
-      slots[index] = slot;
-      return slot;
-    }
-
-    /* 坑位数量固定为 slotCount：设备更少时补空坑位，设备更多时用真实卡片顶掉空坑位。 */
-    function syncSlots(deviceCount) {
-      if (!host) return;
-      var wanted = Math.max(0, slotCount - deviceCount);
-      for (var index = 0; index < slotCount; index += 1) {
-        var slot = ensureSlot(index);
-        if (!slot) continue;
-        slot.used = index < wanted;
-        if (slot.used && !slot.element.parentNode) host.appendChild(slot.element);
-        if (!slot.used && slot.element.parentNode) slot.element.parentNode.removeChild(slot.element);
-        if (slot.used) {
-          slot.element.style.setProperty('--mg-stage-aspect', String(PORTRAIT_ASPECT_CSS));
-          applyElementWidth(slot.element);
-        }
-      }
-      for (var extra = slotCount; extra < slots.length; extra += 1) {
-        var stale = slots[extra];
-        if (stale && stale.element && stale.element.parentNode) stale.element.parentNode.removeChild(stale.element);
-      }
-    }
-
     function ensureTile(device) {
       var tile = tiles[device.id];
       if (tile) return tile;
@@ -301,6 +229,7 @@
         deviceId: device.id,
         device: device,
         element: element,
+        stage: element.querySelector('.mg-stage'),
         video: element.querySelector('.mg-video'),
         meta: element.querySelector('.mg-meta'),
         placeholder: element.querySelector('.mg-placeholder'),
@@ -352,7 +281,6 @@
         if (tile.ws && tile.jmuxer && tile.video.readyState >= 2) tile.firstFrameAt = performance.now();
       });
       tile.video.addEventListener('resize', function () { syncStageAspect(tile, true); });
-      syncTileWidth(tile);
       applyStageAspect(tile);
       return tile;
     }
@@ -387,7 +315,7 @@
       tile.element.style.setProperty('--mg-stage-aspect', String(Math.round(aspect * 1000) / 1000));
       tile.element.style.setProperty('--mg-stage-aspect-inverse', String(Math.round((1 / aspect) * 1000) / 1000));
       applyStageRotation(tile, aspect);
-      syncTileWidth(tile);
+      if (orientation === 'device') scheduleWidthSync();
     }
 
     /* 画面方向与格子方向不一致时（横屏设备放进统一竖屏的格子）把画面旋转 90°，
@@ -419,74 +347,52 @@
       tileList().forEach(applyStageAspect);
     }
 
-    // Width follows the slider and the available inline space. Never derive
-    // it from the grid's content height: that creates a shrinking feedback loop.
-    // Tall cards remain proportional and can be scrolled into view.
-    function applyElementWidth(element) {
-      if (!element) return 0;
-      var requested = parseFloat(host.style.getPropertyValue('--mg-tile-min')) || 300;
-      var available = host.clientWidth || requested;
-      var width = Math.min(Math.max(120, requested), available);
-      element.style.setProperty('--mg-tile-w', width + 'px');
-      var compact = width < 180;
-      if (compact && element.contains(document.activeElement) && document.activeElement.closest('.mg-actions')) {
-        (element.querySelector('.mg-stage[role="button"]') || element).focus({ preventScroll: true });
-      }
-      element.classList.toggle('is-compact', compact);
-      lastTileWidth = width;
-      lastTileRequestedWidth = requested;
-      return width;
-    }
-
     function tileWidthInfo() {
       return { effective: lastTileWidth, requested: lastTileRequestedWidth };
     }
 
-    // 视图切换或容器尺寸稳定后再同步一次可用宽度。
-    var widthSyncTimer = 0;
+    // CSS 弹性布局先划出扣除工具栏、状态与底栏的矩形；只测这块空间，不用卡片撑出的高度。
+    var hostObserver = global.ResizeObserver ? new global.ResizeObserver(scheduleWidthSync) : null;
     var widthSyncRaf = 0;
     function scheduleWidthSync() {
-      var raf = global.requestAnimationFrame ? global.requestAnimationFrame.bind(global) : function (fn) { return global.setTimeout(fn, 16); };
       if (widthSyncRaf) return;
-      widthSyncRaf = raf(function () {
+      widthSyncRaf = global.requestAnimationFrame(function () {
         widthSyncRaf = 0;
         syncTileWidths();
-        if (widthSyncTimer) global.clearTimeout(widthSyncTimer);
-        widthSyncTimer = global.setTimeout(function () { widthSyncTimer = 0; syncTileWidths(); }, 180);
       });
-    }
-
-    function syncTileWidth(tile) {
-      if (!tile || !tile.element) return;
-      applyElementWidth(tile.element);
     }
 
     function syncTileWidths() {
-      tileList().forEach(function (tile) { syncTileWidth(tile); });
-      slots.forEach(function (slot) {
-        if (slot && slot.used) applyElementWidth(slot.element);
-      });
-      if (typeof onTileWidth === 'function') {
-        try { onTileWidth(tileWidthInfo()); } catch (error) {}
-      }
-    }
-    if (global.addEventListener) global.addEventListener('resize', function () { syncTileWidths(); scheduleWidthSync(); });
-    // 宫格可视区大小变化（切视图、工具条换行、手机转屏）时重算一次。
-    if (global.ResizeObserver) {
-      try {
-        var hostObserver = new global.ResizeObserver(function () { scheduleWidthSync(); });
-        // host 在 mount() 里才赋值，这里用闭包读它。
-        var observeHost = function () {
-          if (!host) return false;
-          hostObserver.observe(host);
-          return true;
-        };
-        if (!observeHost()) {
-          var observeTimer = global.setInterval(function () {
-            if (observeHost()) global.clearInterval(observeTimer);
-          }, 200);
+      if (!host || !host.clientWidth) return;
+      var width = host.clientWidth;
+      lastTileRequestedWidth = parseFloat(host.style.getPropertyValue('--mg-tile-min')) || 300;
+      lastTileWidth = Math.min(lastTileRequestedWidth, width);
+      if (host.classList.contains('is-auto') && order.length) {
+        var list = tileList();
+        var gap = parseFloat(global.getComputedStyle(host).columnGap) || 0;
+        var height = host.clientHeight;
+        var chrome = list[0].element.offsetHeight - list[0].stage.offsetHeight;
+        var columns = 1, rows = list.length, best = -1;
+        // 优先让完整画面尽可能大。最小卡宽保留三枚操作键；高度不足时允许纵向滚动。
+        var maxColumns = Math.min(list.length, Math.max(1, Math.floor((width + gap) / (158 + gap))));
+        for (var n = 1; n <= maxColumns; n++) {
+          var lines = Math.ceil(list.length / n);
+          var w = (width - gap * (n - 1)) / n - 10;
+          var h = (height - gap * (lines - 1)) / lines - chrome;
+          if (h < 108 && n < maxColumns) continue;
+          var score = 0;
+          list.forEach(function (tile) {
+            var aspect = stageAspectFor(tile);
+            var videoHeight = Math.min(w / aspect, Math.max(108, h));
+            score += videoHeight * videoHeight * aspect;
+          });
+          if (score > best) { best = score; columns = n; rows = lines; }
         }
-      } catch (error) {}
+        host.style.setProperty('--mg-columns', String(columns));
+        host.style.setProperty('--mg-rows', String(rows));
+        lastTileWidth = Math.round((width - gap * (columns - 1)) / columns);
+      }
+      if (onTileWidth) onTileWidth(tileWidthInfo());
     }
 
     function setState(tile, state, message) {
@@ -509,11 +415,11 @@
       tile.buttons.stop.disabled = false;
       var placeholderText = tile.device.online !== true ? statusText(tile.device) : (noPermission ? tr('仅观看') : tr('未截图'));
       if (tile.error) placeholderText = tile.error;
+      tile.meta.textContent = statusText(tile.device);
       tile.placeholderText.textContent = placeholderText;
       tile.overlayText.textContent = tile.error || (state === 'starting' ? tr('正在开始截图…') : tr('正在连接…'));
       var spinner = tile.overlay.querySelector('.mg-spinner');
       if (spinner) spinner.hidden = !busy;
-      tile.meta.textContent = statusText(tile.device);
       if (global.lucide) refreshIcons();
       syncToolbar();
     }
@@ -895,11 +801,12 @@
 
     function mount(element, nextControls) {
       host = element || null;
-      controls = nextControls || null;
+      controls = nextControls || {};
       if (host) host.innerHTML = '';
       tiles = Object.create(null);
       order = [];
-      slots = [];
+      if (hostObserver) hostObserver.observe(host);
+      else global.addEventListener('resize', scheduleWidthSync);
       syncToolbar();
       scheduleWidthSync();
     }
@@ -907,19 +814,22 @@
     function render(devices) {
       if (!host) return;
       var next = Array.isArray(devices) ? devices : [];
-      var seen = Object.create(null);
+      var seen = Object.create(null), ids = [];
       next.forEach(function (device) {
-        if (!device || !device.id) return;
+        if (!device || !device.id || device.permission === false || seen[device.id]) return;
         seen[device.id] = true;
+        ids.push(device.id);
         var tile = ensureTile(device);
         if (!tile) return;
         tile.device = device;
+        var name = tile.element.querySelector('.mg-name');
+        name.textContent = name.title = device.name || device.id;
+        tile.stage.setAttribute('aria-label', noticeText('打开设备 {0} 的单视图', [device.name || device.id]));
+        if (isLive(tile)) tile.meta.textContent = statusText(device);
         var dot = tile.element.querySelector('.mg-dot');
         if (dot) dot.className = 'mg-dot ' + (device.online === true ? 'on' : device.online === false ? 'off' : 'unknown');
-        tile.element.querySelector('.mg-stage').setAttribute('aria-label', noticeText('打开设备 {0} 的单视图', [device.name || device.id]));
-        if (isLive(tile) && (device.online !== true || device.permission === false)) stopTile(tile);
+        if (isLive(tile) && device.online !== true) stopTile(tile);
         if (!isLive(tile)) setState(tile, tile.state === 'error' ? 'error' : 'idle', tile.state === 'error' ? tile.error : '');
-        else tile.meta.textContent = statusText(device);
       });
       order.forEach(function (id) {
         if (seen[id]) return;
@@ -927,7 +837,7 @@
         if (tile) { stopTile(tile); if (tile.element && tile.element.parentNode) tile.element.parentNode.removeChild(tile.element); }
         delete tiles[id];
       });
-      order = next.filter(function (device) { return device && device.id && tiles[device.id]; }).map(function (device) { return device.id; });
+      order = ids;
       // 只在实际顺序变化时移动节点：把 <video> 在 DOM 里搬来搬去会打断解码/播放。
       order.forEach(function (id, index) {
         var tile = tiles[id];
@@ -935,11 +845,7 @@
         var current = host.children[index];
         if (current !== tile.element) host.insertBefore(tile.element, current || null);
       });
-      // 空坑位永远排在设备卡之后：先按数量增删，再统一排到末尾。
-      syncSlots(order.length);
-      slots.forEach(function (slot) {
-        if (slot && slot.used && slot.element) host.appendChild(slot.element);
-      });
+      scheduleWidthSync();
       if (global.lucide) refreshIcons();
       syncToolbar();
     }
@@ -990,7 +896,7 @@
       var token = ++batchToken;
       chosen.forEach(function (tile, index) {
         global.setTimeout(function () {
-          if (!active || token !== batchToken || isLive(tile)) return;
+          if (!active || token !== batchToken || tiles[tile.deviceId] !== tile || isLive(tile)) return;
           startTile(tile);
         }, index * 150);
       });
@@ -1047,12 +953,13 @@
       global.removeEventListener('scrcpygate:workbench-alas-visibility', onAlasVisibility);
       global.removeEventListener('scrcpygate:workbench-alas-availability', onAlasAvailability);
       global.removeEventListener('pagehide', stopAll);
-      batchToken += 1;
+      if (hostObserver) hostObserver.disconnect();
+      else global.removeEventListener('resize', scheduleWidthSync);
+      if (widthSyncRaf) global.cancelAnimationFrame(widthSyncRaf);
       stopAll();
       if (host) host.innerHTML = '';
       tiles = Object.create(null);
       order = [];
-      slots = [];
       host = null;
       controls = null;
       active = false;
@@ -1077,6 +984,7 @@
     function setOrientation(value) {
       orientation = value === 'device' ? 'device' : 'portrait';
       applyStageAspects();
+      scheduleWidthSync();
       return orientation;
     }
 
@@ -1096,8 +1004,7 @@
       destroy: destroy,
       liveCount: liveCount,
       isLive: function (deviceId) { return isLive(tiles[deviceId]); },
-      maxLive: maxLive,
-      slotCount: slotCount
+      maxLive: maxLive
     };
     document.addEventListener('visibilitychange', updateAlasPolling);
     document.addEventListener('scrcpygate:auth-invalid', destroy);
@@ -1113,5 +1020,5 @@
     return api;
   }
 
-  global.ScrcpyGateMirrorGrid = { create: create, DEFAULT_MAX_LIVE: DEFAULT_MAX_LIVE, DEFAULT_SLOT_COUNT: DEFAULT_SLOT_COUNT };
+  global.ScrcpyGateMirrorGrid = { create: create, DEFAULT_MAX_LIVE: DEFAULT_MAX_LIVE };
 })(typeof window !== 'undefined' ? window : this);

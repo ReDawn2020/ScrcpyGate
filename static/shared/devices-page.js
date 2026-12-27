@@ -20,7 +20,7 @@
       var connCheckText = '—';
       /* 仪表盘跳转定位：/devices?device=<public id 或内部 id>（与 /logs?event_id= 同一约定） */
       var requestedDeviceRef = '';
-      // 宫格空坑位 / 「添加 ADB 设备」按钮用 ?new=1 直达新增抽屉。
+      // 多窗口「添加 ADB 设备」按钮用 ?new=1 直达新增抽屉。
       var requestedCreate = false;
       try {
         var bootParams = new URLSearchParams(window.location.search);

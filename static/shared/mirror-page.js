@@ -550,16 +550,15 @@ document.addEventListener('DOMContentLoaded',function(){
           escHtml:escHtml,
           refreshIcons:function(){ if(window.lucide) lucide.createIcons(); },
           maxLive:GRID_MAX_LIVE,
-          slotCount:GRID_SLOT_COUNT,
-          onOpenDevice:function(deviceId,options){ openDeviceFromGrid(deviceId,options); },
-          onAddDevice:function(){ addAdbDevice(); },
+          onOpenDevice:openDeviceFromGrid,
           onNotice:function(message){ showToast(message); },
           // 卡片实际宽度变化时刷新缩放标签。
           onTileWidth:function(){ refreshGridZoomLabel(); }
         });
         gridView.mount(host,{
           startAll:document.getElementById('mg-start-all'),
-          stopAll:document.getElementById('mg-stop-all')
+          stopAll:document.getElementById('mg-stop-all'),
+          empty:document.getElementById('mg-empty')
         });
         gridView.setThumbnailFps(pendingGridFps||1);
         gridView.setMaxLive(GRID_MAX_LIVE);
@@ -576,7 +575,7 @@ document.addEventListener('DOMContentLoaded',function(){
       }
       function setViewMode(mode){
         var next=mode==='grid'?'grid':'single';
-        if(next===viewMode) return Promise.resolve();
+        if(next===viewMode || (next==='grid'&&!mirrorIsAdmin())) return Promise.resolve();
         closeGridSettings();
         var app=document.querySelector('.app');
         var gridEl=document.getElementById('mirror-grid');
@@ -675,7 +674,7 @@ document.addEventListener('DOMContentLoaded',function(){
         if(stopped&&typeof stopped.then==='function') stopped.catch(function(){}).then(begin);
         else begin();
       }
-      /* 宫格底部「添加 ADB 设备」/ 空坑位：跳转设备管理并自动打开新增抽屉（?new=1）。 */
+      /* 多窗口底部「添加 ADB 设备」：跳转设备管理并打开新增抽屉。 */
       function addAdbDevice(){
         if(!mirrorIsAdmin()){ showToast('需要管理员权限，请联系管理员添加设备'); return; }
         window.location.href='/devices?new=1';
@@ -1192,8 +1191,19 @@ document.addEventListener('DOMContentLoaded',function(){
       if(window.ScrcpyGateI18n&&typeof window.ScrcpyGateI18n.on==='function'){
         window.ScrcpyGateI18n.on(function(){ if(gridView) gridView.render(deviceItems); });
       }
-      /* 宫格画面缩放：滑块按百分比调格子宽度（100% = 300px），列数仍由宽度自适应。
-         范围 40%–150%（默认 80%）：最小 120px，保留两个完整的触控按钮。 */
+      /* 新旧站点默认按可用空间等分；切到手动时仍读取原来的缩放值。 */
+      var GRID_LAYOUT_KEY='scrcpygate-grid-layout';
+      var gridAutoButton=document.getElementById('mg-auto-layout');
+      var gridHost=document.getElementById('mg-grid');
+      function setGridAuto(automatic,persist){
+        gridAutoButton.setAttribute('aria-pressed',String(automatic));
+        gridHost.classList.toggle('is-auto',automatic);
+        if(persist){
+          try{ localStorage.setItem(GRID_LAYOUT_KEY,automatic?'auto':'manual'); }catch(e){}
+        }
+        if(gridView) gridView.syncTileWidths();
+        refreshGridZoomLabel();
+      }
       var GRID_ZOOM_KEY='scrcpygate-grid-zoom';
       var GRID_ZOOM_BASE=300;
       var GRID_ZOOM_MIN=40;
@@ -1232,6 +1242,11 @@ document.addEventListener('DOMContentLoaded',function(){
       // 卡片仅在超过容器宽度时受限；较高的卡片通过宫格滚动查看。
       function refreshGridZoomLabel(){
         if(!gridZoomValue) return;
+        if(gridHost.classList.contains('is-auto')){
+          gridZoomValue.textContent=tr('自动');
+          gridZoomValue.title=tr('拖动滑块可切换为手动缩放');
+          return;
+        }
         var value=clampGridZoom(gridZoomRange?gridZoomRange.value:savedGridZoom());
         var info=gridView&&typeof gridView.tileWidth==='function'?gridView.tileWidth():null;
         var requested=gridZoomPx(value);
@@ -1245,20 +1260,23 @@ document.addEventListener('DOMContentLoaded',function(){
             :'当前卡片宽 {0}px').replace('{0}',effective).replace('{1}',requested);
         }
       }
+      gridAutoButton.addEventListener('click',function(){ setGridAuto(!gridHost.classList.contains('is-auto'),true); });
       if(gridZoomRange){
-        gridZoomRange.addEventListener('input',function(){ applyGridZoom(gridZoomRange.value); });
+        gridZoomRange.addEventListener('input',function(){
+          if(gridHost.classList.contains('is-auto')) setGridAuto(false,true);
+          applyGridZoom(gridZoomRange.value);
+        });
         gridZoomRange.addEventListener('change',function(){
           var size=applyGridZoom(gridZoomRange.value);
           try{ localStorage.setItem(GRID_ZOOM_KEY,String(size)); }catch(e){}
         });
       }
+      try{ setGridAuto(localStorage.getItem(GRID_LAYOUT_KEY)!=='manual',false); }catch(e){}
       applyGridZoom(savedGridZoom());
-      /* 宫格截图设置：帧率（记在本浏览器）。同时显示数量固定 12 路、坑位固定 12 个，
-         不再让管理员选择 —— 上限与服务端每用户视频连接上限一致（MAX_VIDEO_CONNECTIONS_PER_USER）。 */
+      /* 帧率保存在本浏览器。并发预览另受服务端配额限制，不限制设备卡片数。 */
       var GRID_FPS_KEY='scrcpygate-grid-fps';
       var GRID_FPS_VALUES=[1,2,5,10];
       var GRID_MAX_LIVE=12;
-      var GRID_SLOT_COUNT=12;
       var pendingGridFps=1;
       var openGridMenu=null;
       function pickGridValue(options,value,fallback){

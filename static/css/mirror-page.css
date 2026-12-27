@@ -1259,9 +1259,14 @@
     .mg-refresh.mg-primary:hover:not(:disabled) { background:#0a6cd6; color:#fff; }
     .mg-refresh:focus-visible { outline:none; box-shadow:inset 0 0 0 2px #007aff; }
     .mg-refresh [data-lucide] { width:12px; height:12px; }
-    .mg-grid { display:flex; flex:0 0 auto; width:100%; flex-wrap:wrap; align-items:flex-start; align-content:flex-start; justify-content:flex-start; gap:8px; min-height:0; overflow:visible; padding-bottom:8px; }
-    /* 卡片宽度跟随滑块与可用宽度，较高的卡片在宫格内滚动查看。 */
-    .mg-tile { flex:0 0 var(--mg-tile-w,var(--mg-tile-min,300px)); min-width:0; max-width:100%; display:flex; flex-direction:column; gap:5px; padding:4px; border:1px solid var(--c-border); border-radius:12px; background:var(--c-surface); transition:border-color var(--motion-fast) var(--ease-fade),box-shadow var(--motion-fast) var(--ease-fade),transform var(--motion-fast) var(--ease-standard); }
+    .mg-grid { display:flex; flex:none; width:100%; flex-wrap:wrap; align-items:flex-start; gap:8px; min-height:0; }
+    .mg-grid:empty { display:none; }
+    .mg-tile { flex:0 0 var(--mg-tile-min,300px); min-width:0; max-width:100%; display:flex; flex-direction:column; gap:5px; padding:4px; border:1px solid var(--c-border); border-radius:12px; background:var(--c-surface); transition:border-color var(--motion-fast) var(--ease-fade),box-shadow var(--motion-fast) var(--ease-fade),transform var(--motion-fast) var(--ease-standard); }
+    /* 固定工具栏和底栏之间的可用区域。空间不足时只滚动窗口，不挤掉控制键。 */
+    .mg-grid.is-auto:not(:empty) { display:grid; flex:1 1 0; grid-template-columns:repeat(var(--mg-columns,1),minmax(0,1fr)); grid-template-rows:repeat(var(--mg-rows,1),minmax(min-content,1fr)); align-items:stretch; min-height:200px; overflow-y:auto; }
+    .mg-grid.is-auto .mg-stage { flex:1 1 0; min-height:108px; aspect-ratio:auto; container-type:size; }
+    .mg-grid.is-auto .mg-tile .mg-video { object-fit:contain; }
+    .mg-grid.is-auto .mg-tile.is-rotated .mg-video { width:100cqh; height:100cqw; }
     .mg-tile:hover { border-color:var(--c-text-faint-hover); box-shadow:0 10px 28px -14px var(--c-shadow); }
     .mg-tile.is-playing { border-color:#007aff; box-shadow:0 10px 28px -14px rgba(0,122,255,.45); }
     .mg-head { display:flex; align-items:center; gap:7px; min-width:0; padding:1px 4px 0; }
@@ -1290,24 +1295,17 @@
     @keyframes mg-spin { to { transform:rotate(360deg); } }
     /* Equal-width action cells keep narrow cards aligned without overflowing. */
     .mg-tile { container-type:inline-size; container-name:mirror-tile; }
-    .mg-actions { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:center; gap:4px; min-height:32px; padding:0; }
-    .mg-tile.is-playing .mg-actions { grid-template-columns:repeat(4,minmax(0,1fr)); }
+    .mg-actions { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); align-items:center; gap:4px; min-height:32px; padding:0; }
     .mg-actions-main, .mg-actions-end { display:contents; }
     .mirror-grid .mg-actions .mg-btn { width:100%; min-width:0; padding-inline:4px; border-radius:8px; }
     .mg-actions [hidden] { display:none !important; }
-    .mg-slot .mg-actions { grid-template-columns:minmax(0,1fr); }
     @container mirror-tile (max-width:280px) {
       .mg-actions .mg-btn-text { display:none; }
       .mg-meta { display:none; }
     }
-    @container mirror-tile (min-width:180px) and (max-width:280px) {
-      .mg-slot .mg-btn-text { display:inline; }
-    }
-    @media (pointer:coarse) {
-      @container mirror-tile (max-width:200px) {
-        .mg-tile .mg-actions, .mg-tile.is-playing .mg-actions { grid-template-columns:repeat(2,minmax(0,1fr)); }
-        .mg-slot .mg-actions { grid-template-columns:minmax(0,1fr); }
-      }
+    @container mirror-tile (max-width:147px) {
+      .mg-actions { grid-auto-flow:row; grid-template-columns:repeat(2,minmax(0,1fr)); }
+      .mg-actions [data-action="control"] { grid-column:1/-1; }
     }
     .mg-btn { display:inline-flex; align-items:center; justify-content:center; gap:5px; height:32px; padding:0 11px; border:1px solid var(--c-line); border-radius:999px; background:var(--c-hover); color:var(--c-text); font:inherit; font-size:11.5px; font-weight:600; line-height:1; white-space:nowrap; cursor:pointer; box-shadow:0 1px 2px rgba(0,0,0,.04); transition:background-color 150ms var(--ease-standard),border-color 150ms var(--ease-standard),color 150ms var(--ease-standard),box-shadow 150ms var(--ease-standard),transform 150ms var(--ease-standard); }
     .mg-btn [data-lucide] { width:14px; height:14px; }
@@ -1320,15 +1318,9 @@
     .mg-btn.mg-btn-stop:hover:not(:disabled) { border-color:rgba(215,0,21,.32); background:rgba(215,0,21,.14); color:#d70015; box-shadow:0 8px 24px -10px rgba(215,0,21,.4); }
     .mg-btn:disabled { opacity:.45; cursor:not-allowed; box-shadow:none; }
     .mg-btn:focus-visible { outline:none; box-shadow:inset 0 0 0 2px #007aff; }
-    /* 空坑位：没有设备的坑位保留「头 + 屏幕区 + 操作条」结构（高度与设备卡一致），
-       用虚线边框 + 静音底色区分，不做成第二种卡片形状。 */
-    .mg-slot { border-style:dashed; border-color:var(--c-line); background:transparent; cursor:pointer; }
-    .mg-slot:hover { border-color:var(--c-text-faint-hover); background:var(--c-hover); }
-    .mg-slot .mg-stage { background:var(--c-hover); box-shadow:inset 0 0 0 1px var(--c-line); }
-    .mg-slot .mg-placeholder { color:var(--c-text-faint); }
-    .mg-slot:focus-visible { outline:none; border-color:#007aff; box-shadow:0 0 0 2px rgba(0,122,255,.28); }
-    .mg-slot .mg-btn-primary { pointer-events:none; }
-    .mg-slot .mg-btn-primary { color:var(--c-text-sub); background:var(--c-hover); border:1px dashed var(--c-border); box-shadow:none; }
+    #mg-empty { font-size:12px; color:var(--c-text-sub); }
+    #mg-auto-layout[aria-pressed="true"] { color:#fff; background:#0064d6; }
+    #mg-auto-layout[aria-pressed="true"] [data-lucide] { color:inherit; }
     /* One compact status rail; full labels remain available to keyboard and screen readers. */
     .mg-alas { display:flex; align-items:center; gap:8px; flex:0 0 auto; min-width:0; padding:2px 0; }
     .mg-alas-head { flex:none; font-size:11px; color:var(--c-text-sub); }
@@ -1372,7 +1364,7 @@
       .mirror-grid #mg-zoom .mg-zoom-range { flex:1; }
       .mirror-grid #mg-zoom + .mg-control-sep { display:none; }
     }
-    /* 宫格底部：添加 ADB 设备（空坑位之外的显式入口）。 */
+    /* 多窗口底栏始终保留设备添加入口。 */
     .mg-grid-foot { display:flex; align-items:center; gap:10px; flex:0 0 auto; flex-wrap:wrap; }
     .mg-add-device { display:inline-flex; align-items:center; gap:6px; height:34px; padding:0 14px; border:1px dashed var(--c-border); border-radius:999px; background:var(--c-surface); color:var(--c-text); font:inherit; font-size:12px; font-weight:600; cursor:pointer; transition:background-color var(--motion-fast) var(--ease-fade),border-color var(--motion-fast) var(--ease-fade),color var(--motion-fast) var(--ease-fade),transform var(--motion-fast) var(--ease-standard); }
     .mg-add-device [data-lucide] { width:14px; height:14px; color:var(--brand-400); }
@@ -1384,11 +1376,6 @@
     .app.is-grid .status-pill,
     .app.is-grid .fullscreen-dock-toggle { display:none; }
     @media (max-width:640px){
-      /* 手机上不再强制满宽：卡片宽度由「缩放滑块 + 可用宽 + 可用高」共同决定
-         （--mg-tile-w 由播放器写入）。以前这里写 flex:1 1 100%，结果是
-         竖屏设备卡高达 700+px、一屏连一张都放不下，滑块也完全失效
-         （用户反馈：「无法调整卡片大小，只能显示一张卡片的一半」）。 */
-      .mg-tile { flex:0 0 auto; width:min(var(--mg-tile-w,var(--mg-tile-min,300px)),100%); max-width:100%; }
       /* 触屏：按钮抬到 44px 最小点击区（Apple Copy 触控目标规范）。 */
       .mg-btn { height:44px; padding:0 14px; font-size:12.5px; }
       .mg-btn [data-lucide] { width:16px; height:16px; }
@@ -1806,8 +1793,8 @@
       .app:not(.is-fullscreen) .mirror-panel { border-radius:6px; }
     }
 
-    /* Keep the grid in the workspace's single vertical scroll flow. */
-    .app.is-grid .mirror-grid { flex:0 0 auto; min-height:0; padding-top:0; }
+    .app.is-grid .mirror-grid { flex:1 0 auto; min-height:0; padding-top:0; }
+    .app.is-grid .mirror-grid:has(.mg-grid.is-auto) { flex:1 1 0; }
     .app.is-grid .mg-toolbar, .app.is-grid .mg-alas, .app.is-grid .mg-grid-foot { flex:none; }
     .app .mg-refresh-status { margin:0; font-size:12px; overflow-wrap:anywhere; }
     .app .mg-refresh-status[data-tone="error"] { color:var(--state-error); }
@@ -1870,7 +1857,7 @@
     @media (max-width:767px), (pointer:coarse) and (max-height:500px) {
       .app .mg-toolbar { gap:0; }
       .app #mg-controls-home { display:none; }
-      .app .mg-toolbar-actions { flex-wrap:nowrap; width:100%; margin:0; justify-content:flex-end; gap:6px; }
+      .app .mg-toolbar-actions { flex-wrap:wrap; width:100%; margin:0; justify-content:flex-end; gap:6px; }
       .app .mg-toolbar-actions .mg-refresh, .app .mg-grid-foot .mg-add-device { width:44px; min-width:44px; height:44px; min-height:44px; padding:0; justify-content:center; border-radius:8px; }
       .app .mg-toolbar-actions .mg-refresh > span, .app .mg-grid-foot .mg-add-device > span, .app .mg-actions .mg-btn-text { display:none; }
       .app .mg-toolbar-actions [data-lucide], .app .mg-grid-foot [data-lucide], .app .mg-actions [data-lucide] { width:18px; height:18px; }
@@ -1878,15 +1865,11 @@
       .app .mg-alas { gap:6px; }
       .app .mg-alas-head { flex:1 0 100%; }
       .app .mg-alas-list { flex-basis:100%; }
-      @container mirror-tile (max-width:200px) {
-        .mg-tile .mg-actions, .mg-tile.is-playing .mg-actions { grid-template-columns:repeat(2,minmax(0,1fr)); }
-        .mg-slot .mg-actions { grid-template-columns:minmax(0,1fr); }
-      }
+      .app #mg-settings-dialog #mg-zoom { flex-wrap:wrap; gap:6px; }
     }
     .app .mg-stage[role="button"] { cursor:pointer; touch-action:manipulation; }
     .app .mg-stage[role="button"]:focus-visible { outline:2px solid var(--brand-400); outline-offset:2px; }
     .app .mg-stage[role="button"]:active { box-shadow:inset 0 0 0 2px var(--brand-400); }
-    .app .mg-tile.is-compact > .mg-actions { display:none; }
 
     /* Workbench motion values are project choices, not fixed HIG specifications. */
     .app {
