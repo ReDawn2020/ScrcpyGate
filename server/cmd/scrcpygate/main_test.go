@@ -174,6 +174,22 @@ func TestResetAdminStdin(t *testing.T) {
 	}
 }
 
+func TestVersionWithoutState(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "data")
+	t.Setenv("SCRCPYGATE_ROOT", root)
+	t.Setenv("WEB_SCRCPY_DATA_DIR", dir)
+	if err := os.WriteFile(filepath.Join(root, "VERSION"), []byte("2.0.0-rc.1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"version"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("version initialized application data")
+	}
+}
+
 // TestHealthcheck uses the configured listener without creating application data or following a redirect.
 func TestHealthcheck(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "absent")

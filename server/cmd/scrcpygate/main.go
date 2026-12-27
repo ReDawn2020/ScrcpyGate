@@ -1,4 +1,4 @@
-// Command scrcpygate runs the isolated Go service and local administration commands.
+// Command scrcpygate runs the gateway and local administration commands.
 package main
 
 import (
@@ -15,6 +15,7 @@ import (
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/config"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/notification"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/web"
 	"log/slog"
 	"net"
 	"net/http"
@@ -60,6 +61,13 @@ func run(args []string) error {
 		return errors.New("unexpected arguments")
 	}
 	switch cmd {
+	case "version":
+		version, err := web.ProductVersion(os.Getenv("SCRCPYGATE_ROOT"))
+		if err != nil {
+			return err
+		}
+		fmt.Println(version)
+		return nil
 	case "bootstrap-admin", "initial-password", "reset-admin":
 		if !resetFromStdin && !strings.EqualFold(os.Getenv("SCRCPYGATE_SHOW_GENERATED_PASSWORD"), "true") {
 			return errors.New("generated password output requires explicit authorization")

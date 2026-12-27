@@ -33,19 +33,28 @@ var asset = regexp.MustCompile(`(?:\.\./|\./|/)(?:static/)?((?:shared|vendor|css
 var inline = regexp.MustCompile(`<script([^>]*)>`)
 var remember = regexp.MustCompile(`(?s)<label class="login-remember">.*?</label>`)
 
+// ProductVersion reads the same release marker for the CLI, API and page footer.
+func ProductVersion(root string) (string, error) {
+	b, err := os.ReadFile(filepath.Join(root, "VERSION"))
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimPrefix(strings.TrimSpace(string(b)), "v"), nil
+}
+
 // Load resolves each referenced static asset once and preserves its cache-busting version.
 func Load(root string, c *config.Config) (*Pages, error) {
 	p := &Pages{cfg: c, templates: map[string]string{}}
 	if e := json.Unmarshal(manifest, p); e != nil {
 		return nil, e
 	}
-	v, e := os.ReadFile(filepath.Join(root, "VERSION"))
+	v, e := ProductVersion(root)
 	if e != nil {
 		return nil, e
 	}
-	p.Version = html.EscapeString(strings.TrimSpace(string(v)))
+	p.Version = html.EscapeString(v)
 	if p.Version != "dev" {
-		p.Version = "v" + strings.TrimPrefix(p.Version, "v")
+		p.Version = "v" + p.Version
 	}
 	hashes := map[string]string{}
 	for file, assets := range p.Scripts {
