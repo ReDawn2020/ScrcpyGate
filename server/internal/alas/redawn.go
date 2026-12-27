@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -198,9 +199,21 @@ func redawnRequest(ctx context.Context, conn *websocket.Conn, method string, par
 	return nil, redawnError(502)
 }
 
+// Keep unverified health metadata out of the public probe result. Only a manual
+// admin check can opt into launcher diagnostics, never the catalog or panel.
+type probeInfo struct {
+	runtime *bool
+	local   bool
+}
+
+func localLauncher(base string, peerLoopback bool) bool {
+	u, err := url.Parse(base)
+	return peerLoopback && err == nil && (strings.EqualFold(u.Hostname(), "localhost") || net.ParseIP(u.Hostname()).IsLoopback())
+}
+
 // openRedawn pins the anonymous health check and WebSocket upgrade to the
 // same validated peer. Only a native session challenge can trigger a login.
-func (c Client) openRedawn(ctx context.Context, probe Payload) (*websocket.Conn, error) {
+func (c Client) openRedawn(ctx context.Context, probe Payload, info *probeInfo) (*websocket.Conn, error) {
 	if c.Base == "" {
 		return nil, errTarget
 	}
@@ -256,13 +269,19 @@ func (c Client) openRedawn(ctx context.Context, probe Payload) (*websocket.Conn,
 		conn.CloseNow()
 		return nil, err
 	}
-	info, _ := session["data"].(Payload)
-	required, ok := info["authRequired"].(bool)
+	data, _ := session["data"].(Payload)
+	required, ok := data["authRequired"].(bool)
 	if session["type"] != "event" || session["topic"] != "session" || !ok {
 		conn.CloseNow()
 		return nil, errRedawnProtocol
 	}
 	probe["auth_required"] = required
+	if info != nil {
+		if enabled, ok := health["runtimeEnabled"].(bool); ok {
+			info.runtime = &enabled
+		}
+		info.local = localLauncher(c.Base, loopback.Load())
+	}
 	switch {
 	case !required && !loopback.Load():
 		conn.CloseNow()
@@ -291,21 +310,43 @@ func (c Client) openRedawn(ctx context.Context, probe Payload) (*websocket.Conn,
 // OpenPanel returns an authenticated upstream socket with the session and
 // login frames already consumed. The caller owns the socket.
 func (c Client) OpenPanel(ctx context.Context) (*websocket.Conn, error) {
-	return c.openRedawn(ctx, Payload{})
+	return c.openRedawn(ctx, Payload{}, nil)
 }
 
 // Probe verifies the native session and instance catalog without caching credentials.
 func (c Client) Probe(ctx context.Context) Payload {
+	return c.probe(ctx, nil)
+}
+
+// Diagnose reuses the verified v1 socket. It never opens a launcher control
+// channel, returns its capabilities or treats missing optional data as offline.
+func (c Client) Diagnose(ctx context.Context) Payload {
+	return c.probe(ctx, &probeInfo{})
+}
+
+func (c Client) probe(ctx context.Context, info *probeInfo) Payload {
 	out := Payload{"base_url": c.Base, "mode": "redawn", "runtime_version": "ReDawnUI", "token_configured": c.token != ""}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	conn, err := c.openRedawn(ctx, out)
+	conn, err := c.openRedawn(ctx, out, info)
 	if err == nil {
 		defer conn.CloseNow()
 		var result any
 		result, err = redawnRequest(ctx, conn, "instances.list", nil, nil)
 		if _, valid := redawnInstances(result); err == nil && !valid {
 			err = errRedawnProtocol
+		}
+		if err == nil && info != nil && info.runtime != nil {
+			out["runtime_enabled"] = *info.runtime
+			if info.local {
+				short, stop := context.WithTimeout(ctx, 750*time.Millisecond)
+				reply, _ := redawnRequest(short, conn, "launcher.status", nil, nil)
+				stop()
+				status, _ := reply.(Payload)
+				if connected, ok := status["connected"].(bool); ok {
+					out["launcher_connected"] = connected
+				}
+			}
 		}
 	}
 	out["ok"], out["state"] = err == nil, c.connectionState(err)

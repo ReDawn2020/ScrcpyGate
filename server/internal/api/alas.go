@@ -103,8 +103,11 @@ func (s *Server) redawnConnection(ctx context.Context, v runtimeSettings, dest s
 	if err != nil {
 		return M{"ok": false, "state": "invalid"}
 	}
+	if changes == nil {
+		return client.Diagnose(ctx)
+	}
 	result := client.Probe(ctx)
-	if changes == nil || result["ok"] != true {
+	if result["ok"] != true {
 		return result
 	}
 	sealed := ""

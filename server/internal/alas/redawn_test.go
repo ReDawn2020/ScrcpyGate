@@ -84,6 +84,27 @@ func nativeFixture(t *testing.T, secret string, handle func(string, Payload) any
 	return c
 }
 
+func TestLauncherDiagnosticBoundary(t *testing.T) {
+	for _, origin := range []string{"http://localhost:22267", "http://127.0.0.1:22267", "http://[::1]:22267"} {
+		if !localLauncher(origin, true) || localLauncher(origin, false) {
+			t.Fatal("launcher status needs both a loopback host and a loopback peer")
+		}
+	}
+	if localLauncher("http://remote.example:22267", true) || localLauncher("http://192.168.0.1:22267", true) {
+		t.Fatal("DNS and LAN addresses are not direct launcher endpoints")
+	}
+	c := nativeFixture(t, "", func(method string, _ Payload) any {
+		if method != "instances.list" {
+			t.Error("unexpected RPC on an older WebUI", method)
+		}
+		return []any{}
+	})
+	out := c.Diagnose(t.Context())
+	if out["state"] != "connected" || out["runtime_enabled"] != nil || out["launcher_connected"] != nil {
+		t.Fatal("old WebUI must remain usable without fabricated status", out)
+	}
+}
+
 func TestRedawnAuthAndRedirect(t *testing.T) {
 	const secret = " 测试 条件 "
 	c := nativeFixture(t, secret, func(method string, _ Payload) any {

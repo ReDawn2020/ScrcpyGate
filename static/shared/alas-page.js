@@ -353,6 +353,13 @@
          $('alasLastCheckText').textContent = result.checkedAt;
          $('alasConnResultChip').className = 'inline-chip ' + chip.cls;
          $('alasConnResultChip').textContent = chip.text;
+         var details = [];
+         if (result.state === 'connected') {
+           if (typeof result.runtimeEnabled === 'boolean') details.push(tr(result.runtimeEnabled ? '运行时已启用' : '运行时未启用'));
+           if (typeof result.launcherConnected === 'boolean') details.push(tr(result.launcherConnected ? '启动器已连接' : '启动器未连接'));
+         }
+         $('alasDiagnostics').textContent = details.join(' · ');
+         $('alasDiagnostics').hidden = !details.length;
          $('alasMatchBtn').hidden = !verified || !serviceEnabled;
        }
        function renderStats() {
@@ -1140,7 +1147,8 @@
            if (seq !== checkSequence) return;
            var d = unwrapData(payload);
            // A probe never stores credentials or enables the service.
-           draftCheck = { state: d.state || 'unreachable', checkedAt: d.checkedAt || nowTime() };
+           draftCheck = { state: d.state || 'unreachable', checkedAt: d.checkedAt || nowTime(),
+             runtimeEnabled: d.runtimeEnabled, launcherConnected: d.launcherConnected };
            if (draftCheck.state === 'connected') toast('连接检查成功', 'success');
            else toast(webuiMessages[draftCheck.state] || 'WebUI 连接失败', 'error');
          }).catch(function (error) {

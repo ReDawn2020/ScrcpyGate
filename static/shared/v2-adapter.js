@@ -6978,6 +6978,8 @@
       var d = (payload && payload.data && typeof payload.data === 'object') ? payload.data : (payload || {});
       return {
         state: d.state || (d.ok ? 'connected' : 'unreachable'),
+        runtimeEnabled: d.runtime_enabled,
+        launcherConnected: d.launcher_connected,
         checkedAt: new Date().toLocaleString()
       };
     }).catch(function (error) {

@@ -1057,6 +1057,8 @@
     '访问凭据保存说明': 'About saved credentials',
     '已保存的密码不会回显。留空仅沿用此地址已保存的密码。': 'Saved passwords are never shown. Leave blank to reuse the password saved for this URL only.',
     '连接已验证': 'Connection verified', '尚未验证': 'Not verified',
+    '运行时已启用': 'Runtime enabled', '运行时未启用': 'Runtime disabled',
+    '启动器已连接': 'Launcher connected', '启动器未连接': 'Launcher disconnected',
     '暂无实例，点击右上角“新建实例”开始。': 'No instances yet. Select “New instance” above to get started.',
     '连接设置保存失败': 'Could not save connection settings',
     '需要 WebUI 密码': 'WebUI password required', 'WebUI 密码无效': 'Invalid WebUI password',

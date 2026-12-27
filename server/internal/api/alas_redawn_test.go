@@ -25,13 +25,13 @@ func TestRedawnRuntime(t *testing.T) {
 	sid, key := adminSession(t, s)
 	const secret = "  native value  "
 	var anonymous, running atomic.Bool
-	var starts atomic.Int32
+	var starts, diagnostics atomic.Int32
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "" || r.URL.RawQuery != "" || strings.Contains(fmt.Sprint(r.Header), "legacy-value") {
 			t.Error("unexpected HTTP credential")
 		}
 		if r.URL.Path == "/healthz" {
-			fmt.Fprint(w, `{"ok":true,"ui":"ReDawnUI"}`)
+			fmt.Fprint(w, `{"ok":true,"ui":"ReDawnUI","runtimeEnabled":false}`)
 			return
 		}
 		if r.URL.Path != "/api/v1/ws" {
@@ -65,6 +65,17 @@ func TestRedawnRuntime(t *testing.T) {
 					state = "running"
 				}
 				result = []M{{"name": "Demo", "serial": "demo.test:5555", "status": state}}
+			case "launcher.status":
+				switch diagnostics.Add(1) {
+				case 1:
+					result = M{"connected": true, "launcherVersion": "native value"}
+				case 2:
+					result = M{"connected": false}
+				case 3:
+					result = M{"connected": "false"}
+				default:
+					return // Standalone WebUI without launcher support.
+				}
 			case "config.get":
 				result = M{"instance": "Demo", "revision": "r1", "values": M{"Alas": M{"Scheduler": M{"Enable": false}}}}
 			case "config.patch":
@@ -110,8 +121,14 @@ func TestRedawnRuntime(t *testing.T) {
 	if e != nil || v.token != secret || !v.configured() || v.activeClient().Base != up.URL || db.Setting(redawnSecretKey, "") == secret || db.Setting("alas_mode", "") != "redawn" {
 		t.Fatal("native credential not preserved")
 	}
-	if request("GET", "/setup", nil, 200)["initial"] != false || request("POST", "/check", M{}, 200)["state"] != "connected" {
+	if request("GET", "/setup", nil, 200)["initial"] != false || diagnostics.Load() != 0 {
 		t.Fatal("saved setup unavailable")
+	}
+	for _, want := range []any{true, false, nil, nil} {
+		out := request("POST", "/check", M{}, 200)
+		if out["state"] != "connected" || out["runtime_enabled"] != false || out["launcher_connected"] != want {
+			t.Fatal("optional launcher diagnostics corrupted the WebUI result", out)
+		}
 	}
 	if w := call(s, "GET", "/api/alas/status", "", sid, key); w.Code != 200 || !strings.Contains(w.Body.String(), `"config":"Demo"`) {
 		t.Fatal("unbound administrator should see the first real instance")
@@ -155,7 +172,7 @@ func TestRedawnRuntime(t *testing.T) {
 		t.Fatal("disabling the same normalized origin discarded its verified credential")
 	}
 	request("PUT", "", M{"mode": "redawn", "enabled": true}, 200)
-	if states := s.checkRuntimeHealth(t.Context(), v); states["Demo"] != "error" || starts.Load() != 0 {
+	if states := s.checkRuntimeHealth(t.Context(), v); states["Demo"] != "error" || starts.Load() != 0 || diagnostics.Load() != 4 {
 		t.Fatal("native health check should report only")
 	}
 	if _, e := db.Exec(`INSERT INTO user_alas_configs(username,config_name,config_key,can_run,updated_at) VALUES('admin','Demo','demo',1,0);
