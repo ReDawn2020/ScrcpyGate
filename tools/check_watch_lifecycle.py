@@ -102,7 +102,7 @@ def main():
             throw Error('grid must submit only the preview preset and rate');
         }""")
         # Exercise the page coordinator with delayed HTTP responses, without a live Android device.
-        source = (Path(__file__).resolve().parents[1] / "static/shared/mirror-page.js").read_text()
+        source = (Path(__file__).resolve().parents[1] / "static/shared/mirror-page.js").read_text(encoding="utf-8")
         coordinator = source[source.index("var fullscreenRequest="):source.index("function applyFullscreenState(")]
         page.evaluate("""async () => {
           let watchRequestGeneration=1, selectedDevice={id:'B'}, fullscreenActive=true, watchState='idle';
@@ -341,7 +341,8 @@ def main():
               const ws = videos[id] = await open(id, 'video'), video = tile(id).querySelector('video');
               ws.onmessage({data:new Uint8Array([0,0,1,0x65]).buffer});
               const width = id==='B' ? 640 : 320;
-              Object.defineProperties(video, {readyState:{value:2}, videoWidth:{value:width}, videoHeight:{value:width*2}});
+              Object.defineProperties(video, {readyState:{value:2}, videoWidth:{value:width,writable:true},
+                videoHeight:{value:width*2,writable:true}});
               video.style.cssText='display:block;width:160px;height:320px;object-fit:contain';
               video.dispatchEvent(new Event('loadedmetadata'));
               video.dispatchEvent(new Event('loadeddata'));
@@ -377,13 +378,72 @@ def main():
             check([A,B].every(ws=>ws.frames.slice(-2).map(f=>f.getUint8(1)).join()==='0,1'), 'turning sync off releases both touches');
             tap(other);
             check(A.frames.length===6 && B.frames.length===6, 'independent after switching source');
-            syncControl.click(); tap(source, ['mousedown']);
+            syncControl.click();
+
+            // Touch B so the later mouse checks on A are independent of compatibility mouse suppression.
+            const finger = (identifier, x, y) => {
+              const rect = other.getBoundingClientRect();
+              return new Touch({identifier, target:other, clientX:rect.left+x, clientY:rect.top+y});
+            };
+            const touch = (type, changedTouches, touches=changedTouches) => other.dispatchEvent(new TouchEvent(type, {
+              bubbles:true, cancelable:true, changedTouches, touches, targetTouches:touches
+            }));
+            let frame = B.frames.length;
+            const expectTouch = (action, id, x, y, width=640, height=1280) => {
+              for (const [name, ws, w, h] of [['B',B,width,height], ['A',A,320,640]]) {
+                const f = ws.frames[frame];
+                check(f && f.getUint8(0)===2 && f.getUint8(1)===action && f.getUint32(2)===0 && f.getUint32(6)===id &&
+                  f.getUint16(22)===(action===1 ? 0 : 65535) && f.getUint16(18)===w && f.getUint16(20)===h &&
+                  f.getInt32(10)===Math.round(x/(width-1)*(w-1)) && f.getInt32(14)===Math.round(y/(height-1)*(h-1)),
+                  `${name} frame ${frame}: expected action ${action} for finger ${id} at source (${x},${y})`);
+              }
+              frame++;
+            };
+            const first = finger(7,40,240), second = finger(19,120,80);
+            touch('touchstart', [first]);
+            touch('touchstart', [second], [first,second]);
+            expectTouch(0,7,160,959); expectTouch(0,19,479,320);
+            const moved = finger(19,100,120);
+            touch('touchmove', [finger(7,80,160),moved]); await settle();
+            expectTouch(2,7,320,640); expectTouch(2,19,399,480);
+            touch('touchcancel', [finger(7,0,0)], [moved]);
+            expectTouch(1,7,320,640); // Cancel carries no usable coordinates and must leave finger 19 down.
+            const remaining = finger(19,40,80);
+            touch('touchmove', [remaining]); await settle();
+            expectTouch(2,19,160,320);
+            touch('touchend', [remaining], []);
+            expectTouch(1,19,160,320);
+            tap(other);
+            check([A,B].every(ws=>ws.frames.length===frame), 'no compatibility mouse tap after touch');
+
+            touch('touchstart', [finger(23,40,160)]);
+            expectTouch(0,23,160,640);
+            other.videoWidth=1280; other.videoHeight=640;
+            other.dispatchEvent(new Event('resize'));
+            check(tile('B').classList.contains('is-rotated'), 'landscape frame rotates in portrait grid');
+            expectTouch(1,23,160,640); // Release with the old geometry before remapping the next finger.
+            touch('touchend', [finger(23,40,160)], []);
+            touch('touchstart', [finger(31,40,160)]);
+            expectTouch(0,31,640,479,1280,640);
+            try {
+              Object.defineProperty(document,'hidden',{configurable:true,value:true});
+              document.dispatchEvent(new Event('visibilitychange'));
+              expectTouch(1,31,640,479,1280,640);
+            } finally {
+              delete document.hidden;
+              document.dispatchEvent(new Event('visibilitychange'));
+            }
+            touch('touchmove', [finger(31,80,160)]);
+            touch('touchend', [finger(31,80,160)], []); await settle();
+            check([A,B].every(ws=>ws.frames.length===frame) && !C.frames.length, 'no stale or unowned touches');
+
+            tap(source, ['mousedown']);
             grid.render(devices.map(d=>d.id==='B'?{...d,canControl:false}:d));
             check(B.closed && !videos.B.closed && !pressed(button('B')) && !pressed(syncControl) && syncControl.disabled,
               'losing control permission exits sync but retains the preview');
             check([A,B].every(ws=>ws.frames.at(-1).getUint8(1)===1), 'permission change closes the old gesture');
             tap(source);
-            check(A.frames.length===10 && B.frames.length===8 && !C.frames.length, 'no input after revocation');
+            check(A.frames.length===frame+4 && B.frames.length===frame+2 && !C.frames.length, 'no input after revocation');
             videos.A.readyState=3; await videos.A.onclose({code:1006});
             check(A.closed && !pressed(button('A')), 'video disconnect releases control');
             await grid.setActive(false);
