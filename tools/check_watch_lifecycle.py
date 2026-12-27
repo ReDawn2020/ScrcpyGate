@@ -476,6 +476,43 @@ def main():
             tap(other);
             check([A,B].every(ws=>ws.frames.length===frame), 'no compatibility mouse tap after touch');
 
+            // The browser can move a tile without changing the dimensions of its video stream.
+            host.style.cssText='height:360px;overflow-y:auto';
+            const arrow = action => {
+              document.activeElement.dispatchEvent(new KeyboardEvent(action ? 'keyup' : 'keydown', {
+                key:'ArrowDown', code:'ArrowDown', bubbles:true, cancelable:true
+              }));
+              for (const ws of [A,B]) {
+                const key = ws.frames[frame];
+                check(key && key.getUint8(0)===0 && key.getUint8(1)===action && key.getInt32(2)===20,
+                  'held key must follow the source until physical keyup');
+              }
+              frame++;
+            };
+            const changes = [[window,'resize'], [window,'orientationchange'],
+              [visualViewport,'resize'], [visualViewport,'scroll'], [host,'scroll']];
+            for (const [target, type] of changes) {
+              touch('touchstart', [first,second]);
+              expectTouch(0,7,160,959); expectTouch(0,19,479,320);
+              const focus = document.activeElement;
+              arrow(0);
+              controlMode.dispatchEvent(new Event('scroll'));
+              check([A,B].every(ws=>ws.frames.length===frame), 'unrelated scroll must not cancel a gesture');
+              if (target === host) {
+                host.scrollTop = 100;
+                await new Promise(requestAnimationFrame);
+                check(host.scrollTop===100, 'workspace actually scrolled');
+              } else target.dispatchEvent(new Event(type));
+              expectTouch(1,7,160,959); expectTouch(1,19,479,320);
+              target.dispatchEvent(new Event(type));
+              touch('touchmove', [moved]); touch('touchend', [first,moved], []); await settle();
+              check([A,B].every(ws=>!ws.closed && ws.frames.length===frame) && !C.frames.length,
+                type+' must release each finger exactly once on granted devices');
+              check(document.activeElement===focus && pressed(button('A')) && pressed(button('B')) && pressed(syncControl),
+                type+' must keep focus, leases and sync');
+              arrow(1);
+            }
+
             touch('touchstart', [finger(23,40,160)]);
             expectTouch(0,23,160,640);
             other.videoWidth=1280; other.videoHeight=640;

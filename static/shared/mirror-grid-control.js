@@ -63,6 +63,25 @@
       sessions.forEach(endInput);
       sync = !!enabled;
     }
+    // 浏览器转屏或工作区滚动时，视频流尺寸可能没变，但旧触点不能继续沿用新坐标。
+    // 立即按最后的设备坐标抬起，不关闭输入法、切换同步源或释放控制权。
+    function releasePointers(event) {
+      var scroller = event.type === 'scroll' && event.target instanceof Element ? event.target : null;
+      sessions.forEach(function (session) {
+        if (!session.input || (scroller && !scroller.contains(session.tile.video))) return;
+        session.input.releasePointer();
+      });
+    }
+    function watchViewport(enabled) {
+      var listen = enabled ? 'addEventListener' : 'removeEventListener';
+      global[listen]('resize', releasePointers);
+      global[listen]('orientationchange', releasePointers);
+      document[listen]('scroll', releasePointers, true);
+      if (global.visualViewport) {
+        global.visualViewport[listen]('resize', releasePointers);
+        global.visualViewport[listen]('scroll', releasePointers);
+      }
+    }
     function syncGeometry(tile) {
       var session = sessions.get(tile);
       if (!session || !session.input) return;
@@ -247,9 +266,11 @@
     }
     function destroy() {
       destroyed = true;
+      watchViewport(false);
       document.removeEventListener('scrcpygate:control-lock-changed', verifyLock);
       releaseAll();
     }
+    watchViewport(true);
     document.addEventListener('scrcpygate:control-lock-changed', verifyLock);
     return Object.freeze({
       toggle: toggle, release: release, releaseAll: releaseAll, owned: owned, pending: pending,
