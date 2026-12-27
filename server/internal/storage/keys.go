@@ -17,7 +17,7 @@ const redawnPasswordSetting = "alas_redawn_password"
 var purpose = map[string]string{"v1:": "scrcpygate:alas-token:v1", "p1:": "scrcpygate:push-config:v1"}
 var errKey = errors.New("invalid or missing ALAS encryption key")
 
-// keyPath locates the shared on-disk key used by both backends.
+// keyPath preserves the location of the deployment's on-disk key across upgrades.
 func (s *Store) keyPath() string {
 	if path := os.Getenv(keyEnv + "_FILE"); path != "" {
 		return path

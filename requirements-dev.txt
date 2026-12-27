@@ -1,4 +1,7 @@
 -r requirements.txt
 
+# Loopback clients and the simulated ReDawnUI used by the Go integration checks.
+httpx==0.28.1
+websockets==13.1
 pip-audit==2.10.1
 ruff==0.8.0

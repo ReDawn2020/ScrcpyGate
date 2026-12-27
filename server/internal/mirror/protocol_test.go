@@ -9,7 +9,7 @@ import (
 	"testing/iotest"
 )
 
-// TestWireContract uses the exact Python reference bytes in tools/check_migration.py.
+// TestWireContract pins the original SGV2 bytes for existing browser clients.
 func TestWireContract(t *testing.T) {
 	p := Frame{Key: true, Config: true, Reset: true, Seq: 1, Generation: 2, Arrival: 3, Width: 1280, Height: 720, Data: []byte{0, 0, 0, 1, 0x65}}
 	if hex.EncodeToString(p.Encode()) != "534756320107002000000001000000020000000000000003050002d0000000050000000165" {

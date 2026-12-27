@@ -3,13 +3,13 @@
  *
  * 职责:
  * - 拦截 window.ScrcpyGateApi.configured/get/post/put/patch/del,把 A 仓库页面的
- *   resource.action 契约桥接到 v2 FastAPI 端点(ENDPOINTS_MAP 之外的动态端点在此定义);
+ *   resource.action 契约桥接到 Go 网关端点(ENDPOINTS_MAP 之外的动态端点在此定义);
  * - 归一化响应形状(devices/users/sessions/quality/alas/logs/audit);
  * - 投屏工作台管道: /ws/devices/{id}/video(Raw v2 H.264 → JMuxer)与
  *   /ws/devices/{id}/control(控制协议 + 30s keepalive);
  * - 全局退出登录委托(.menu-item.logout / .menu-item.danger)。
  *
- * 本文件属于 FastAPI 项目侧(static/shared),不在前端仓库维护。
+ * 本文件由网关仓库维护，不在前端仓库维护。
  */
 (function (window, document) {
   'use strict';

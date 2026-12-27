@@ -1,6 +1,6 @@
 /* Raw v2 帧头解析（纯函数）。
  *
- * 该协议由服务端 `app/mirror_runtime.py` 生成：32 字节大端头 + H.264 负载。
+ * 帧由 `server/internal/mirror/protocol.go` 编码：32 字节大端头 + H.264 负载。
  * 这里只做无状态的解析，供工作台单画面适配器（v2-adapter.js）与宫格播放器
  * （mirror-grid.js）共用，避免两份实现漂移。
  *

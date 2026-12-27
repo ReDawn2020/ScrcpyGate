@@ -1,5 +1,4 @@
-/* 与 app/mirror_runtime.py 的 SCRCPY_CLIENT_CLIPBOARD_MAX_BYTES 保持一致：
-   单条剪贴板控制消息能携带的 UTF-8 文本上限。 */
+/* 与 Go 网关的控制协议保持一致：单条剪贴板消息的 UTF-8 文本上限。 */
 const CLIPBOARD_TEXT_MAX_BYTES = 4096;
 const KEYBOARD_SENTINEL = '\u200b';
 

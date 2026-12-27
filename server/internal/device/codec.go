@@ -42,7 +42,7 @@ func parseCodec(raw string) *Codec {
 	return &c
 }
 
-// codec reuses a validated fingerprint-specific report across Go and Python restarts.
+// codec reuses validated fingerprint-specific reports, including pre-migration entries.
 func (m *Manager) codec(ctx context.Context, d Device, force bool) *Codec {
 	jar := filepath.Join(m.root, "app", "codec", "codec-probe.jar")
 	fingerprint, err := m.ADB.Command(ctx, d.Address, 2*time.Second, "shell", "getprop", "ro.build.fingerprint")
@@ -55,7 +55,7 @@ func (m *Manager) codec(ctx context.Context, d Device, force bool) *Codec {
 		return nil
 	}
 	ttl := m.cfg.Int("cache_seconds", 86400)
-	// Match json.dumps spacing used by app/codec_probe.py for Android identifiers.
+	// Preserve legacy JSON spacing for Android cache keys.
 	h := sha256.New()
 	fmt.Fprintf(h, "[%+q, %+q, %+q]", d.ID, d.Address, fingerprint)
 	h.Write(data)
