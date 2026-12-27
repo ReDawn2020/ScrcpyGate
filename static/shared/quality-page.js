@@ -71,13 +71,11 @@
       var resolutionCapOptions = [];
       // 预设分辨率下限（后端 min_preset_max_size，480p）：低于它的档位对预设不合法。
       var minPresetMaxSizeValue = 854;
-      // 码率上限（Mbps）来自后端 limits.video_bit_rate —— 前端不再自己写死，
-      // 免得出现「页面允许 50、后端允许 100、设备只声明 10」这种三套说法。
-      var videoBitRateMinMbps = 0.1;
-      var videoBitRateMaxMbpsValue = 10;
-      function videoBitRateMaxMbps() { return videoBitRateMaxMbpsValue > 0 ? videoBitRateMaxMbpsValue : 10; }
+      // 接口未返回 limits.video_bit_rate 时，沿用表单初始范围（Mbps）。
+      var videoBitRateMinMbps = Number($('inp-bitrate').min);
+      var videoBitRateMaxMbpsValue = Number($('inp-bitrate').max);
       function applyVideoBitRateBounds() {
-        var max = String(videoBitRateMaxMbps());
+        var max = String(videoBitRateMaxMbpsValue);
         ['inp-bitrate', 'add-bitrate', 'edit-bitrate'].forEach(function (id) {
           var el = $(id);
           if (!el) return;
@@ -854,7 +852,7 @@
         var fps = parseFloat(current.fps);
         if (!(fps >= 15 && fps <= 240)) { setRowError('row-fps'); ok = false; }
         var br = parseFloat(current.bitrate);
-        if (!(br >= videoBitRateMinMbps && br <= videoBitRateMaxMbps() && !$('inp-bitrate').validity.stepMismatch)) { setRowError('row-bitrate'); ok = false; }
+        if (!(br >= videoBitRateMinMbps && br <= videoBitRateMaxMbpsValue && !$('inp-bitrate').validity.stepMismatch)) { setRowError('row-bitrate'); ok = false; }
         policyFields.forEach(function (key) {
           if(!$(key).validity.valid) { setRowError('row-'+key); ok=false; }
         });
@@ -1141,7 +1139,7 @@
         var fps = parseFloat($(prefix + '-fps').value);
         if (!(fps >= 15 && fps <= 240)) { $('qfield-' + prefix + '-fps').classList.add('has-error'); ok = false; }
         var br = parseFloat($(prefix + '-bitrate').value);
-        if (!(br >= videoBitRateMinMbps && br <= videoBitRateMaxMbps() && !$(prefix + '-bitrate').validity.stepMismatch)) { $('qfield-' + prefix + '-bitrate').classList.add('has-error'); ok = false; }
+        if (!(br >= videoBitRateMinMbps && br <= videoBitRateMaxMbpsValue && !$(prefix + '-bitrate').validity.stepMismatch)) { $('qfield-' + prefix + '-bitrate').classList.add('has-error'); ok = false; }
         var resSel = $(prefix + '-res').value;
         var width, height;
         if (resSel === 'custom') {

@@ -195,9 +195,9 @@
                         <div class="param-desc" id="desc-bitrate">目标编码码率，实际用量随画面变化；每个观看端分别占用上行带宽，建议预留余量</div>
                       </div>
                       <div class="param-control">
-                        <input class="num-control" type="number" id="inp-bitrate" min="0.1" max="10" step="0.1" value="" aria-describedby="desc-bitrate unit-bitrate" aria-errormessage="err-bitrate">
+                        <input class="num-control" type="number" id="inp-bitrate" min="0.1" max="100" step="0.1" value="" aria-describedby="desc-bitrate unit-bitrate" aria-errormessage="err-bitrate">
                         <span class="unit" id="unit-bitrate">Mbps</span>
-                        <div class="param-field-error" id="err-bitrate"><i data-lucide="circle-alert"></i><span>码率需在 0.1-10 Mbps 之间</span></div>
+                        <div class="param-field-error" id="err-bitrate"><i data-lucide="circle-alert"></i><span>码率需在 0.1–100 Mbps 之间</span></div>
                       </div>
                     </div>
                     <div class="param-row" id="row-bandwidth">
@@ -670,8 +670,8 @@
           </div>
           <div class="q-field" id="qfield-add-bitrate">
             <label class="q-field-label" for="add-bitrate">码率 (Mbps)</label>
-            <input class="q-input" id="add-bitrate" type="number" min="0.1" max="10" step="0.1" value="8">
-            <div class="q-field-error">码率需在 0.1-10 之间</div>
+            <input class="q-input" id="add-bitrate" type="number" min="0.1" max="100" step="0.1" value="8">
+            <div class="q-field-error">码率需在 0.1–100 Mbps 之间</div>
           </div>
         </div>
         <div class="q-field" id="qfield-add-res">
@@ -721,8 +721,8 @@
           </div>
           <div class="q-field" id="qfield-edit-bitrate">
             <label class="q-field-label" for="edit-bitrate">码率 (Mbps)</label>
-            <input class="q-input" id="edit-bitrate" type="number" min="0.1" max="10" step="0.1">
-            <div class="q-field-error">码率需在 0.1-10 之间</div>
+            <input class="q-input" id="edit-bitrate" type="number" min="0.1" max="100" step="0.1">
+            <div class="q-field-error">码率需在 0.1–100 Mbps 之间</div>
           </div>
         </div>
         <div class="q-field" id="qfield-edit-res">

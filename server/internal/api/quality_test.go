@@ -51,6 +51,9 @@ func TestQualityPresetSave(t *testing.T) {
 	viewer, csrf := addViewer(t, s)
 	const path = "/api/admin/video"
 	maxRate := int(catalog.Video["limits"].(M)["video_bit_rate"].([]any)[1].(float64))
+	if maxRate != 100_000_000 {
+		t.Fatal("expected a 100 Mbps preset ceiling, got", maxRate)
+	}
 	fields := fmt.Sprintf(`"video_bit_rate":%d,"max_size":1600,"max_fps":60`, maxRate)
 	body := `{"profile":"balanced","default_preset":"balanced","scrcpy_stream_mode":"raw",` + fields + `,"presets":{"balanced":{` + fields + `}}}`
 	if w := call(s, "PUT", path, body, viewer, csrf); w.Code != 403 {
@@ -112,6 +115,8 @@ func TestQualityNumericBitrate(t *testing.T) {
 		}
 	}
 	const custom = `{"name":"desk","width":1600,"height":900,"fps":60,"video_bit_rate":%d}`
+	request("POST", path+"/presets", fmt.Sprintf(custom, maxRate+1), 400)
+	request("POST", path+"/presets", `{"name":"desk","width":1600,"height":900,"fps":60,"bitrate":100.1}`, 400)
 	request("POST", path+"/presets", fmt.Sprintf(custom, maxRate), 200)
 	request("PUT", path+"/presets/desk", fmt.Sprintf(custom, maxRate-1), 200)
 	request("PUT", path, fmt.Sprintf(`{"profile":"desk","max_size_limit":1280,"presets":{"desk":{"max_size":1280,"max_fps":60,"video_bit_rate":%d}}}`, maxRate-1), 200)
@@ -121,6 +126,7 @@ func TestQualityNumericBitrate(t *testing.T) {
 	}
 	const importPath = "/api/admin/settings/import"
 	request("POST", importPath, fmt.Sprintf(`{"settings":{},"video":{"video_bit_rate":%d}}`, maxRate), 200)
+	request("POST", importPath, fmt.Sprintf(`{"settings":{},"video":{"video_bit_rate":%d}}`, maxRate+1), 400)
 	request("POST", importPath, `{"settings":{},"video":{"video_bit_rate":1234567.5}}`, 400)
 	if got := db.Setting("video_bit_rate", ""); got != strconv.Itoa(maxRate) {
 		t.Fatal("imported bitrate", got)

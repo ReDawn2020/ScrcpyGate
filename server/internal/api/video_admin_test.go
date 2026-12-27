@@ -45,6 +45,18 @@ func TestRuntimeEditor(t *testing.T) {
 	if s.cfg.Rate("max_mbps", 0) != 2500000 || s.cfg.String("site_title", "") != "试用" || db.Setting("runtime_options_v1", "") == "" {
 		t.Fatal("lost override")
 	}
+	if s.bitrateCeiling(s.cfg.Encoder(`{"max_mbps":100}`)) != 2_500_000 {
+		t.Fatal("device bypassed the site ceiling")
+	}
+	a = load("quality")
+	save(a, M{"max_mbps": 100.1}, 422)
+	save(a, M{"max_mbps": 100}, 200)
+	if got := load("quality")["ceiling"]; got != float64(100) {
+		t.Fatal("runtime ceiling", got)
+	}
+	if s.bitrateCeiling(s.cfg.Encoder(`{"max_mbps":10}`)) != 10_000_000 {
+		t.Fatal("lost explicit device ceiling")
+	}
 }
 
 // TestPresetEditor covers custom CRUD, reserved defaults and the no-stream restart path.

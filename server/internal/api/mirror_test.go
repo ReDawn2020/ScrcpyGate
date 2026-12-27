@@ -28,10 +28,12 @@ func TestTouchWheel(t *testing.T) {
 // TestMirrorSockets connects real browser sockets to a loopback scrcpy pair and changes permissions in flight.
 func TestMirrorSockets(t *testing.T) {
 	t.Setenv("SCRCPY_CODEC_PROBE", "false")
+	// Leave enough budget after the auto tier's reserve to exercise the full preset.
+	t.Setenv("SCRCPYGATE_COMPOSE_AUTO_UPLINK_MBPS", "set:150")
 	s, db := fixture(t)
 	admin, key := adminSession(t, s)
-	if _, e := db.Exec("INSERT OR REPLACE INTO settings(key,value) VALUES('video_bandwidth_profile','h264:auto')"); e != nil {
-		t.Fatal(e)
+	if w := call(s, "PUT", "/api/admin/video", `{"bandwidth_profile":"h264:auto","presets":{"balanced":{"video_bit_rate":100000000}}}`, admin, key); w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
 	}
 	sid, csrf := addViewer(t, s)
 	l, e := net.Listen("tcp", "127.0.0.1:0")
@@ -42,12 +44,17 @@ func TestMirrorSockets(t *testing.T) {
 	s.devices.ADB.Dial = func(ctx context.Context, target, socket string) (net.Conn, error) {
 		return new(net.Dialer).DialContext(ctx, "tcp", l.Addr().String())
 	}
+	launch := make(chan string, 1)
 	s.devices.ADB.Run = func(ctx context.Context, args ...string) (string, error) {
 		cmd := strings.Join(args, " ")
 		switch {
 		case strings.Contains(cmd, " forward "):
 			t.Error("unexpected ADB forward")
 		case strings.Contains(cmd, "app_process"):
+			select {
+			case launch <- cmd:
+			case <-ctx.Done():
+			}
 			<-ctx.Done()
 		}
 		return "device", nil
@@ -104,6 +111,14 @@ func TestMirrorSockets(t *testing.T) {
 	w = call(s, "POST", start+"?compact=1", `{"profile":"balanced"}`, sid, csrf)
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || result["ok"] != true || strings.Contains(w.Body.String(), "test-USB") {
 		t.Fatal(w.Code, w.Body)
+	}
+	select {
+	case cmd := <-launch:
+		if !strings.Contains(cmd, " video_bit_rate=100000000 ") {
+			t.Fatal("unexpected capture bitrate", cmd)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("missing capture command")
 	}
 	token := result["viewer_token"].(string)
 	server := httptest.NewServer(s)

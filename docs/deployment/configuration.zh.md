@@ -79,9 +79,13 @@ YAML 使用下表的分组名和原始键名，区分大小写。数值和布尔
 | `SCRCPY_BITRATE_MODE` | 码率模式 | `auto` | auto / cbr / vbr |
 | `SG_AUTO_UPLINK_MBPS` | 自动档每台设备的上行预算 (Mbps) | `10.0` | 0.5 – 1000，预留 20% 余量 |
 | `SG_AUTO_RATE_POLICY` | 自动档反馈策略 | `shared` | shared / controller_first |
-| `max_mbps` | 码率上限 (Mbps) | `10.0` | 0.1 – 10 |
+| `max_mbps` | 码率上限 (Mbps) | `100.0` | 0.1 – 100 |
 | `SCRCPY_I_FRAME_INTERVAL` | 关键帧间隔 (秒) | `1` | 1 – 60 |
 | `SCRCPY_LOW_LATENCY_ENCODER_HINTS` | 低延迟提示 | `true` | true / false |
+
+内置和自定义画质预设的目标码率均可设为 **0.1–100 Mbps**。升级不改原预设，也不覆盖已保存的限速。若仍卡在 10 Mbps，检查全局、单台设备和 YAML 的 `max_mbps`；设备不能突破全局上限。修改后重新起流。
+
+网络预设选「跟随画质」时不再额外限速，但仍受设备编码能力约束。使用「自动」时，单人观看若要达到 100 Mbps 的目标，扣除 20% 余量前的预算至少需 125 Mbps。目标码率不等于实际带宽。
 
 `SG_AUTO_UPLINK_MBPS` 可从 Compose 使用的宿主环境或 `--env-file` 设置。没有传入该变量时，常规服务仍读取服务 `.env` 中的值。
 显式传入空值则忽略环境预算，回落到 YAML 或应用默认值。后台已保存的全局或设备覆盖仍优先，新的预算在设备下次起流时应用。

@@ -175,7 +175,7 @@ func (s *Server) importVideo(data M) (map[string]string, bool) {
 		case "video_bandwidth_preset":
 			options["bandwidth_preset"] = v
 		case "max_fps", "max_size", "video_bit_rate", "max_session_minutes", "auto_stop_minutes":
-			bounds := map[string][2]int{"max_fps": {1, 240}, "max_size": {640, 1920}, "video_bit_rate": {100000, 10000000}, "max_session_minutes": {0, 10080}, "auto_stop_minutes": {0, 1440}}[k]
+			bounds := map[string][2]int{"max_fps": {1, 240}, "max_size": {640, 1920}, "video_bit_rate": {minVideoBitrate, maxVideoBitrate}, "max_session_minutes": {0, 10080}, "auto_stop_minutes": {0, 1440}}[k]
 			n, e := strconv.Atoi(raw)
 			if e != nil || n < bounds[0] || n > bounds[1] {
 				return nil, false

@@ -55,6 +55,12 @@ type qualitySettings struct {
 var builtin = []string{"smooth", "balanced", "sharp", "low_latency"}
 var invalidVideo = errors.New("invalid video settings")
 
+// Preset limits are in bps. The auto uplink budget is a separate per-device setting.
+const (
+	minVideoBitrate = 100_000
+	maxVideoBitrate = 100_000_000
+)
+
 // videoNumber keeps JSON numbers in decimal notation for integer parsing and comparison.
 // Unlike rounding to int, this leaves fractional bps invalid.
 func videoNumber(v any) string {
@@ -66,7 +72,7 @@ func videoNumber(v any) string {
 
 // valid checks the configured preset limits, independently of the smaller emergency preset.
 func (p profile) valid() bool {
-	return p.Bitrate >= 100000 && p.Bitrate <= 10000000 && p.Size >= 854 && p.Size <= 1920 && p.FPS >= 15 && p.FPS <= 240 && (p.Width == 0 || p.Width >= 320 && p.Width <= 3840) && (p.Height == 0 || p.Height >= 240 && p.Height <= 2160)
+	return p.Bitrate >= minVideoBitrate && p.Bitrate <= maxVideoBitrate && p.Size >= 854 && p.Size <= 1920 && p.FPS >= 15 && p.FPS <= 240 && (p.Width == 0 || p.Width >= 320 && p.Width <= 3840) && (p.Height == 0 || p.Height >= 240 && p.Height <= 2160)
 }
 
 // choices preserves catalog order while intersecting a comma-separated allowlist.

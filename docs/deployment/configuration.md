@@ -69,6 +69,12 @@ Open **Quality & transfer → Transport link → WebRTC settings**. This opens t
 - `transport.SG_RTC_ENABLED` defaults to `true` and respects each device's opt-in and any deployment restriction in `SG_RTC_TARGET`. Turning it off sends new viewers over WebSocket and starts new captures over standard ADB. Existing peers keep playing. Turning it back on preserves the device choices.
 - Standard mirroring and WebRTC both use the bundled scrcpy 5.1. WebRTC requires Raw v2. An exact `SG_RTC_TARGET` enables that device by default and restricts WebRTC to that address. With no target, enable WebRTC per device.
 
+## Video bitrate limits
+
+Built-in and custom presets accept **0.1–100 Mbps**. The site and device `encoder.max_mbps` ceilings default to 100 Mbps. The lower limit wins. Upgrading does not change preset targets or remove a saved limit: check both scopes and runtime YAML if a stream still stops at 10 Mbps. Start a new stream after changing encoder settings.
+
+Choose **Follow quality** to avoid an additional network tier cap. The device encoder may still limit the rate. In **Auto**, a single viewer needs an uplink budget of at least 125 Mbps to target 100 Mbps after the 20% reserve. This is a target, not guaranteed throughput.
+
 ## Automatic bitrate feedback
 
 For **Auto** network mode, set **Quality & transfer → Runtime settings → Video encoder** globally or per device.

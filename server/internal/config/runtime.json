@@ -151,10 +151,10 @@
     "kind": "float",
     "zh": "码率上限 (Mbps)",
     "en": "Bitrate ceiling (Mbps)",
-    "default": 10.0,
+    "default": 100.0,
     "rule": [
       0.1,
-      10
+      100
     ]
   },
   {

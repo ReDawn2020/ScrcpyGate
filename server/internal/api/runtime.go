@@ -190,7 +190,7 @@ func (s *Server) runtimeEditor(w http.ResponseWriter, r *http.Request) {
 		out["ok"] = true
 	}
 	if video {
-		out["ceiling"] = s.cfg.Float("max_mbps", 10)
+		out["ceiling"] = float64(s.bitrateCeiling(s.cfg)) / 1e6
 	}
 	if area == "quality" && id == "" {
 		out["rtc_helpers_available"] = rtc.Installed(s.cfg, s.root)

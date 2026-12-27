@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/config"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/device"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/mirror"
 	"github.com/go-chi/chi/v5"
@@ -54,6 +55,11 @@ func (s *Server) MonitorMirrors(ctx context.Context) {
 	}
 }
 
+// A device may lower but not raise the site ceiling, even with a legacy override.
+func (s *Server) bitrateCeiling(encoder *config.Config) int {
+	return min(maxVideoBitrate, s.cfg.Rate("max_mbps", maxVideoBitrate), encoder.Rate("max_mbps", maxVideoBitrate))
+}
+
 // openCapture rechecks the actual target after obtaining the per-device startup lock.
 func (s *Server) openCapture(ctx context.Context, d device.Device, o mirror.Options) (*mirror.Source, error) {
 	latest, e := s.devices.Get(d.ID)
@@ -65,7 +71,7 @@ func (s *Server) openCapture(ctx context.Context, d device.Device, o mirror.Opti
 		return nil, errors.New("device not ready")
 	}
 	cfg := s.cfg.Encoder(s.db.Setting("runtime_options_v1:"+d.ID, "{}"))
-	o.Bitrate = min(o.Bitrate, s.cfg.Rate("max_mbps", 10000000), cfg.Rate("max_mbps", 10000000))
+	o.Bitrate = min(o.Bitrate, s.bitrateCeiling(cfg))
 	return mirror.Open(ctx, cfg, s.root, s.devices.ADB, d, st.Codec, o, &s.rtcHub)
 }
 
