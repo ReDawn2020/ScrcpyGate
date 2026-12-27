@@ -1,6 +1,7 @@
 """Deployment preflight shared by ASGI startup and the read-only CLI."""
 import ipaddress
 import os
+from pathlib import Path
 import sqlite3
 import sys
 from urllib.parse import urlsplit
@@ -15,8 +16,63 @@ BOOLEAN_KEYS = {k for k, v in DEFAULTS.items() if type(v) is bool} | {
 }
 
 
+def _bridge_gateway(routes):
+    for line in routes.splitlines():
+        fields = line.split()
+        if (len(fields) < 4 or fields[1] != '00000000' or len(fields[2]) != 8 or fields[3] != '0003'
+                or (len(fields) > 7 and fields[7] != '00000000')):
+            continue
+        try:
+            address = ipaddress.IPv4Address(bytes.fromhex(fields[2])[::-1])
+        except ValueError:
+            continue
+        if any(address in ipaddress.ip_network(net) for net in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')):
+            return str(address)
+    return ''
+
+
+def _compose_overrides():
+    # Security, IP bans and diagnostics all consume the process environment.
+    for name in ('TRUST_PROXY', 'TRUSTED_PROXY_IPS'):
+        tagged = os.getenv('SCRCPYGATE_COMPOSE_' + name, '')
+        if tagged.startswith('set:'):
+            value = tagged[4:].strip()
+            if value:
+                os.environ[name] = value
+            else:
+                os.environ.pop(name, None)
+
+
+def _compose_proxy(url):
+    if (not url or os.getenv('SCRCPYGATE_BRIDGE_BIND') != '127.0.0.1'
+            or os.getenv('TRUSTED_PROXY_IPS', '').strip()
+            or not parse_bool_strict(os.getenv('TRUST_PROXY') or 'true')):
+        return
+    host = urlsplit(url).hostname.rstrip('.')
+    if not host or host == 'localhost':
+        return
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        pass  # DNS name
+    else:
+        if not address.is_global:
+            return
+    try:
+        gateway = _bridge_gateway(Path('/proc/net/route').read_text(encoding='ascii'))
+    except (OSError, UnicodeError):
+        return
+    if gateway:
+        os.environ['TRUSTED_PROXY_IPS'] = gateway
+        if not os.getenv('TRUST_PROXY'):
+            os.environ['TRUST_PROXY'] = 'true'
+
+
 def _environment():
     rt.rtc_udp_port()
+    compose = parse_bool_strict(os.getenv("SCRCPYGATE_COMPOSE_DEFAULTS") or "false")
+    if compose:
+        _compose_overrides()
     for key in sorted(BOOLEAN_KEYS | (rt.FIELDS.keys() & DEFAULTS.keys())):
         raw = rt.environment_value(key)
         if not raw:
@@ -46,6 +102,8 @@ def _environment():
                 raise ValueError
         except ValueError:
             raise ValueError("Invalid PUBLIC_BASE_URL") from None
+    if compose:
+        _compose_proxy(url)
     if parse_bool_strict(os.getenv("TRUST_PROXY") or "false"):
         for net in os.getenv("TRUSTED_PROXY_IPS", DEFAULTS["TRUSTED_PROXY_IPS"]).split(","):
             try:

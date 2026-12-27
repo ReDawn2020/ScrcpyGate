@@ -212,9 +212,11 @@ class AdbDeviceMonitor:
         if not device:
             self.forget_device(device_id)
             return self._default_status(device_id)
-        return await self.ensure_connected(dict(device), force=True)
+        return await self.ensure_connected(dict(device), force=True, connect=True)
 
-    async def ensure_connected(self, device: dict[str, Any], force: bool = False, *, capture: bool = False) -> dict[str, Any]:
+    async def ensure_connected(
+        self, device: dict[str, Any], force: bool = False, *, capture: bool = False, connect: bool = False
+    ) -> dict[str, Any]:
         device_id = str(device.get("id") or "").strip()
         if not device_id:
             return {"ok": False, "state": "unknown", "detail": "device id is empty"}
@@ -246,7 +248,10 @@ class AdbDeviceMonitor:
                 if not current.get("last_checked_at") or current.get("state") == "disabled":
                     self._set_status(device_id, "checking", ok=False, detail="checking network and adb state")
                 try:
-                    result = await asyncio.to_thread(self._probe, device_id, address)
+                    if connect:
+                        result = await asyncio.to_thread(self._probe, device_id, address, connect=True)
+                    else:
+                        result = await asyncio.to_thread(self._probe, device_id, address)
                 except Exception as exc:
                     log.exception("ADB_PROBE_ERROR device=%s", device_id)
                     result = {"ok": False, "state": "check-fail", "detail": str(exc)}
@@ -377,7 +382,7 @@ class AdbDeviceMonitor:
             )
         return result
 
-    def _probe(self, device_id: str, address: str) -> dict[str, Any]:
+    def _probe(self, device_id: str, address: str, *, connect: bool = False) -> dict[str, Any]:
         adb = ADBManager()
         detail: list[str] = []
         target = address or device_id
@@ -397,9 +402,8 @@ class AdbDeviceMonitor:
                 }
         state = adb.get_device_state(target, timeout=self.connect_timeout)
         adb_detail = _adb_error_detail(adb)
-        # ADB_AUTOCONNECT=false 时只做只读探测（TCP + get-state），不主动 connect；
-        # 设备需在宿主机侧预先 adb connect。
-        if state != "device" and endpoint and self.autoconnect:
+        # Manual save/test/reconnect can connect even when heartbeats are read-only.
+        if state != "device" and endpoint and (connect or self.autoconnect):
             ok, output = adb._run_adb_command(["connect", target], timeout=self.connect_timeout)
             if output:
                 detail.append(output.strip())
@@ -408,11 +412,10 @@ class AdbDeviceMonitor:
                 adb_detail = current_error
             state = adb.get_device_state(target, timeout=self.connect_timeout)
             adb_detail = _adb_error_detail(adb) or adb_detail
-            if not ok and not state:
-                if adb_detail and adb_detail not in detail:
-                    detail.append(adb_detail)
-                return {"ok": False, "state": "offline", "detail": "\n".join(detail), "latency_ms": latency_ms}
+            if not ok and not state and adb_detail and adb_detail not in detail:
+                detail.append(adb_detail)
 
+        # An unauthorized target may fail both commands but appear in `adb devices`.
         label = adb_state_label(state)
         if label == "unknown":
             devices = adb.get_devices(timeout=self.connect_timeout)

@@ -45,6 +45,31 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("SESSION_COOKIE_SECURE ON", result.stdout)
 
+    def test_bridge_proxy(self):
+        from app import deployment, security
+
+        base = dict(SCRCPYGATE_COMPOSE_DEFAULTS="true", SCRCPYGATE_BRIDGE_BIND="127.0.0.1",
+                    PUBLIC_BASE_URL="https://example.org")
+        route = "eth0 00000000 010012AC 0003 0 0 0 00000000"
+        with patch.dict(os.environ, base, clear=True), patch.object(Path, "read_text", return_value=route):
+            deployment._environment()
+            self.assertEqual(os.environ["TRUST_PROXY"], "true")
+            self.assertTrue(security.is_trusted_proxy("172.18.0.1"))
+            self.assertFalse(security.is_trusted_proxy("172.18.0.2"))
+        for overrides in ({"SCRCPYGATE_COMPOSE_DEFAULTS": "false"}, {"SCRCPYGATE_BRIDGE_BIND": ""},
+                          {"SCRCPYGATE_BRIDGE_BIND": "0.0.0.0"}, {"PUBLIC_BASE_URL": "http://127.0.0.1:5000"},
+                          {"PUBLIC_BASE_URL": ""}, {"TRUST_PROXY": "false"}, {"TRUSTED_PROXY_IPS": "127.0.0.1,::1"},
+                          {"SCRCPYGATE_COMPOSE_TRUST_PROXY": "set:false"}):
+            with self.subTest(overrides=overrides), patch.dict(os.environ, base | overrides, clear=True), \
+                    patch.object(Path, "read_text", return_value=route) as read:
+                deployment._environment()
+                read.assert_not_called()
+                self.assertNotEqual(os.getenv("TRUST_PROXY"), "true")
+                self.assertEqual(os.getenv("TRUSTED_PROXY_IPS"), overrides.get("TRUSTED_PROXY_IPS"))
+        for bad in ("", "eth0 00000000 XXXXXXXX 0003", "eth0 00000000 010012AC 0001",
+                    "eth0 000012AC 010012AC 0003", "eth0 00000000 08080808 0003"):
+            self.assertFalse(deployment._bridge_gateway(bad))
+
     def test_file_secrets(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "key"
@@ -67,6 +92,7 @@ import secrets
 from app import deployment, runtime_settings as rt, storage
 deployment.prepare()
 storage.init_db()
+storage.upsert_user('admin', secrets.token_urlsafe(22), 'admin')
 storage.upsert_user('viewer', secrets.token_urlsafe(22), 'user')
 rt.install({})
 first = storage.create_session('admin', remember=True)

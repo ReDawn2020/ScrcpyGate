@@ -174,6 +174,9 @@ func (s *Server) workbench(w http.ResponseWriter, r *http.Request) {
 	selected := ""
 	v, runtimeErr := s.runtimeSettings()
 	status := M{"ok": false, "mode": v.mode, "configured": false, "status": "not_selected", "config": "", "can_run": false, "can_edit": false, "checked_at": time.Now().Unix()}
+	if !v.enabled {
+		status["status"] = "disabled"
+	}
 	if ref := r.URL.Query().Get("device_id"); ref != "" {
 		id, e := s.db.ResolveDevice(ref)
 		if e != nil {
@@ -190,9 +193,11 @@ func (s *Server) workbench(w http.ResponseWriter, r *http.Request) {
 			fail(w, 400, "invalid config")
 			return
 		}
-		status["status"] = "unbound"
-		if a, ok := s.chooseRuntimeBinding(r.Context(), u, v, id, alas.Name(n)); ok {
-			if runtimeErr != nil {
+		if v.enabled {
+			a, ok := s.chooseRuntimeBinding(r.Context(), u, v, id, alas.Name(n))
+			if !ok {
+				status["status"] = "unbound"
+			} else if runtimeErr != nil {
 				status["status"] = "disconnected"
 				status["can_run"] = a.Run
 				status["can_edit"] = a.Edit

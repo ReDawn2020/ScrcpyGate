@@ -3523,11 +3523,22 @@ def _grant_device_to_admins(conn: sqlite3.Connection, device_id: str) -> None:
         )
 
 
+class DuplicateDeviceAddress(ValueError):
+    """A different device already owns the requested ADB address."""
+
+
+def _check_device_address(conn: sqlite3.Connection, address: str, device_id: str = "") -> None:
+    # Called under BEGIN IMMEDIATE so competing saves cannot both pass the check.
+    if conn.execute("SELECT 1 FROM devices WHERE address=? AND id<>? LIMIT 1", (address, device_id)).fetchone():
+        raise DuplicateDeviceAddress()
+
+
 def create_device(name: str, address: str, enabled: bool = True) -> str:
     """Create a device with an opaque ID without ever overwriting an existing row."""
     created_at = time.strftime("%Y-%m-%d %H:%M:%S")
     with db_connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
+        _check_device_address(conn, address)
         for _ in range(10):
             device_id = generate_device_id()
             try:
@@ -3547,6 +3558,8 @@ def create_device(name: str, address: str, enabled: bool = True) -> str:
 def update_device(device_id: str, name: str, address: str, enabled: bool = True) -> bool:
     """Update an existing device while preserving its identity and permissions."""
     with db_connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _check_device_address(conn, address, device_id)
         cursor = conn.execute(
             "UPDATE devices SET name=?, address=?, enabled=? WHERE id=?",
             (str(name or "").strip() or DEFAULT_DEVICE_LABEL, address, 1 if enabled else 0, device_id),

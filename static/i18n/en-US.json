@@ -1508,6 +1508,7 @@
       "user_not_found": "User not found",
       "cannot_delete_current_admin": "You cannot delete the administrator account currently signed in",
       "address_required": "ADB address is required",
+      "device_address_exists": "Device address already exists",
       "address_needs_port": "The ADB address must be host:port, for example 192.0.2.10:5555 (use the serial for USB devices)",
       "address_invalid": "Invalid ADB address: no control characters and at most 128 characters",
       "address_port_invalid": "Invalid ADB port: use a number between 1 and 65535, for example 192.0.2.10:5555",

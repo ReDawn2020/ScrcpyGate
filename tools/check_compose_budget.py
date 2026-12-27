@@ -118,6 +118,20 @@ class ComposeBudgetTests(unittest.TestCase):
             self.assertEqual(args, ["compose", "--env-file", str(root / ".env"), "--file",
                                     str(root / file), "--env-file", "ports.env", "config"])
 
+    def test_bridge_proxy_scope(self):
+        for variant in VARIANTS:
+            with self.subTest(variant=variant):
+                env = self.service(variant)["environment"]
+                host = variant in (("compose.host.yaml",), LAB)
+                self.assertEqual(env["SCRCPYGATE_BRIDGE_BIND"], "" if host else "127.0.0.1")
+        (self.directory / ".env").write_text("TRUST_PROXY=false\nTRUSTED_PROXY_IPS=127.0.0.1,::1\n", encoding="utf-8")
+        for env_file in (None, EMPTY):
+            env = self.service(("compose.yaml",), env_file=env_file)["environment"]
+            with patch.dict(os.environ, {k: v for k, v in env.items() if v is not None}, clear=True):
+                deployment._compose_overrides()
+                self.assertEqual(os.environ["TRUST_PROXY"], "false")
+                self.assertEqual(os.environ["TRUSTED_PROXY_IPS"], "127.0.0.1,::1")
+
     def test_layered_port_file_keeps_deployment(self):
         project = dict(SCRCPYGATE_IMAGE="local/audit:pinned", WEB_SCRCPY_DATA_HOST="./persistent",
                        SG_RTC_UDP_PORT="5101", SG_RTC_UDP_BIND="192.0.2.5", SG_RTC_IPS="192.0.2.5",

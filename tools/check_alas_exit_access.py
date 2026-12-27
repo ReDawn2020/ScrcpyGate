@@ -26,6 +26,7 @@ class ExitGuardAccessChecks(unittest.TestCase):
             db.execute("INSERT INTO users(username,password_hash,role,created_at) VALUES('viewer','-','user','now')")
             db.commit()
         self.device = storage.create_device("Lab tablet", "198.51.100.5:5555")
+        storage.set_setting("alas_enabled", "true")
         storage.set_permission("viewer", self.device, True, False)
         storage.upsert_user_alas_binding("viewer", "alpha", True, False, device_id=self.device)
         self.check = self.enterContext(patch.object(
@@ -39,6 +40,12 @@ class ExitGuardAccessChecks(unittest.TestCase):
 
     def test_disabled_device_never_restarts(self):
         storage.update_device(self.device, "Lab tablet", "198.51.100.5:5555", enabled=False)
+        self.assertEqual(alas_exit_guard._restart_stopped_configs("viewer"), [])
+        self.check.assert_not_called()
+        self.restart.assert_not_called()
+
+    def test_disabled_runtime_never_checks_or_restarts(self):
+        storage.set_setting("alas_enabled", "false")
         self.assertEqual(alas_exit_guard._restart_stopped_configs("viewer"), [])
         self.check.assert_not_called()
         self.restart.assert_not_called()

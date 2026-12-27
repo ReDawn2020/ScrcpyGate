@@ -49,6 +49,7 @@ class AlasExpiryGuardTests(unittest.TestCase):
         self.add_user("expired", expires=self.now)
         self.add_user("unbound-admin", role="admin")
         self.bind("expired")
+        storage.set_setting("alas_enabled", "true")
         storage.set_setting("stop_alas_on_expiry", "true")
         self.status = self.enterContext(patch.object(
             alas_expiry_guard.alas, "status_for_config",
@@ -374,6 +375,12 @@ class AlasExpiryGuardTests(unittest.TestCase):
                 self.assertEqual((close["code"], close["reason"]), (4403, "account expired"))
         self.wait_idle(worker)
         self.control.assert_called_once()
+
+    def test_disabled_runtime_skips_expiry_even_with_policy_enabled(self):
+        storage.set_setting("alas_enabled", "false")
+        self.assertEqual(self.guard(), [])
+        self.status.assert_not_called()
+        self.control.assert_not_called()
 
     def test_policy_disabled_does_no_runtime_work(self):
         storage.set_setting("stop_alas_on_expiry", "false")

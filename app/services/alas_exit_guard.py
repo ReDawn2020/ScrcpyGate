@@ -83,17 +83,23 @@ def note_disconnected(username: str, *, has_other_connections: bool) -> None:
 
 async def _run_after_grace(username: str, entry: dict) -> None:
     try:
+        if not await asyncio.to_thread(alas.runtime_enabled):
+            return
         await asyncio.sleep(EXIT_GUARD_GRACE_SECONDS)
-    except asyncio.CancelledError:
-        entry["task"] = None
-        raise
-    entry["task"] = None
+    except Exception:
+        log_event(log, "ALAS_EXIT_GUARD_PREFERENCE_FAILED", level=logging.WARNING, user=username)
+        return
+    finally:
+        if entry.get("task") is asyncio.current_task():
+            entry["task"] = None
     now = time.monotonic()
     last_run_at = entry.get("last_run_at")
     if last_run_at is not None and now - float(last_run_at) < EXIT_GUARD_MIN_INTERVAL_SECONDS:
         log_event(log, "ALAS_EXIT_GUARD_SKIPPED", user=username, reason="min_interval")
         return
     try:
+        if not await asyncio.to_thread(alas.runtime_enabled):
+            return
         preference = await asyncio.to_thread(storage.get_user_alas_preference, username)
     except Exception:
         log_event(log, "ALAS_EXIT_GUARD_PREFERENCE_FAILED", level=logging.WARNING, user=username)
@@ -117,6 +123,8 @@ async def _run_after_grace(username: str, entry: dict) -> None:
 
 def _may_restart(username: str, config_name: str, device_id: str) -> bool:
     """Apply the current account, binding and device gates to a deferred restart."""
+    if not alas.runtime_enabled():
+        return False
     user = storage.get_user(username)
     if not user or not storage.user_is_active(user) or user["must_change_password"]:
         return False

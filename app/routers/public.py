@@ -503,7 +503,9 @@ async def workbench_snapshot(request: Request):
     quality_result = await api_video_preferences(request)
     device_ref = str(request.query_params.get("device_id") or "").strip()
     selected_device_id = await asyncio.to_thread(alas_device_for_user, user, device_ref) if device_ref else None
-    alas_mode = await asyncio.to_thread(alas.current_mode)
+    alas_settings = await asyncio.to_thread(alas.public_settings)
+    alas_mode = alas_settings["mode"]
+    alas_enabled = alas_settings["enabled"]
     alas_result = {
         "ok": False,
         "mode": alas_mode,
@@ -514,7 +516,9 @@ async def workbench_snapshot(request: Request):
         "can_edit": False,
         "checked_at": int(time.time()),
     }
-    if selected_device_id:
+    if not alas_enabled:
+        alas_result["status"] = "disabled"
+    elif selected_device_id:
         requested_config = str(request.query_params.get("config") or "").strip() or None
         binding = await asyncio.to_thread(
             alas_binding_for_user,
@@ -559,15 +563,12 @@ async def workbench_snapshot(request: Request):
         "sessions": devices_result.get("sessions", {}),
         "selected_device_id": storage.public_device_id(selected_device_id) if selected_device_id else "",
         "alas": alas_result,
+        "alas_enabled": alas_enabled,
         # Non-sensitive presentation preference.  It does not enable/disable
         # ALAS or alter the user's binding; it only controls workbench chrome.
         # 两个来源取交集：后台的全局开关（ALAS 管理 → 工作台显示）与用户列表里
         # 该账号自己的「显示 ALAS」。
-        "workbench_alas_visible": bool(
-            str(await asyncio.to_thread(storage.get_setting, "workbench_alas_visible", "true")).strip().lower()
-            in ("1", "true", "yes", "on")
-        )
-        and bool(user.get("alas_visible", 1)),
+        "workbench_alas_visible": alas_settings["workbench_alas_visible"] and bool(user.get("alas_visible", 1)),
         # 投屏管理：按当前用户角色下发的工作台功能开关与底部菜单编排（缺省 = 默认）。
         # 只影响前端可见性，不参与任何权限判定。
         "workbench_features": workbench_features.switches_for_role(

@@ -1508,6 +1508,7 @@
       "user_not_found": "用户不存在",
       "cannot_delete_current_admin": "不能删除当前登录的管理员账户",
       "address_required": "必须填写 ADB 地址",
+      "device_address_exists": "设备地址已存在",
       "address_needs_port": "ADB 地址需为 主机:端口 格式，例如 192.0.2.10:5555（USB 设备直接填序列号）",
       "address_invalid": "ADB 地址无效：不能包含控制字符，且长度不超过 128 个字符",
       "address_port_invalid": "ADB 端口无效：应为 1-65535 之间的数字，例如 192.0.2.10:5555",

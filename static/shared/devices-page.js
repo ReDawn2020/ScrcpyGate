@@ -119,7 +119,7 @@
         return {
           id: d.id,
           internalId: d.internalId || d.internal_id || d.real_device_id || d.id,
-          name: d.name || d.displayName || d.serial || d.id || '未命名设备',
+          name: d.name === 'Device' && d.adb ? d.adb : d.name || d.displayName || d.serial || d.id || '未命名设备',
           codec: d.codec || null,
           quality: d.quality || null,
           adb: d.adb || d.address || d.endpoint || '',

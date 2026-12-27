@@ -246,6 +246,11 @@ def current_mode() -> str:
     return "redawn" if storage.get_setting("alas_mode") == "redawn" else "gyre"
 
 
+def runtime_enabled() -> bool:
+    """Cheap live gate for background work; do not load credentials here."""
+    return storage.get_setting("alas_enabled", "false").lower() in ("1", "true", "yes", "on")
+
+
 def legacy_config_name() -> str:
     return _settings(False).get("current_config") or "alas"
 

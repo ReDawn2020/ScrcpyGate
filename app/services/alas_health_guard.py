@@ -167,10 +167,24 @@ async def health_check_loop(state: Any) -> None:
         return
     delay = health_check_startup_delay_seconds()
     interval = health_check_interval_seconds()
-    if delay:
-        await asyncio.sleep(delay)
+    loop = asyncio.get_running_loop()
+    due = None
     while True:
         try:
+            # A daily sleep would miss activation until tomorrow. Poll only
+            # the switch while dormant, and discard stale running baselines.
+            if not await asyncio.to_thread(alas.runtime_enabled):
+                due = None
+                state.alas_health_status = {}
+                state.alas_health_last_result = {}
+                await asyncio.sleep(60.0)
+                continue
+            if due is None:
+                due = loop.time() + delay
+            remaining = due - loop.time()
+            if remaining > 0:
+                await asyncio.sleep(min(10.0, remaining))
+                continue
             result = await asyncio.to_thread(check_once, state.alas_health_status)
             state.alas_health_status = dict(result.get("statuses") or {})
             state.alas_health_last_result = dict(result)
@@ -187,7 +201,9 @@ async def health_check_loop(state: Any) -> None:
             raise
         except Exception as exc:  # pragma: no cover - loop safety net
             log_event(log, "ALAS_HEALTH_LOOP_FAILED", level=logging.ERROR, error_type=type(exc).__name__)
-        await asyncio.sleep(interval)
+            await asyncio.sleep(60.0)
+            continue
+        due = loop.time() + interval
 
 
 __all__ = [

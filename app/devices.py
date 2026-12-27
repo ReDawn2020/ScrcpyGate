@@ -1,3 +1,4 @@
+import ipaddress
 import re
 import sqlite3
 from typing import Any
@@ -6,8 +7,7 @@ from . import i18n, storage
 from .device_labels import DEFAULT_DEVICE_LABEL, public_device_label
 from .rtc_bridge import RTCBridge
 
-# 网络 ADB 地址必须带端口；只有点号而没有冒号的输入通常是漏写了端口
-# （例如把 192.0.2.10:5555 写成 192.0.2.105555），USB 序列号不含点号。
+# Bare IP literals are normalized before checking for malformed dotted hosts.
 _HOST_WITHOUT_PORT = re.compile(r"^[0-9A-Za-z](?:[0-9A-Za-z.\-]*[0-9A-Za-z])?$")
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 _BRACKET_ADDRESS = re.compile(r"^\[(?P<host>[^\]]+)\]:(?P<port>\d{1,6})$")
@@ -16,9 +16,23 @@ MAX_ADDRESS_LENGTH = 128
 MAX_DEVICE_NAME_LENGTH = 64
 
 
+def normalize_address(address: Any) -> str:
+    """Add the default ADB port only to bare IP literals, never serials."""
+    value = str(address or "").strip()
+    try:
+        ip = ipaddress.ip_address(value)
+    except ValueError:
+        return value
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is None:
+            return f"[{ip}]:5555"
+        ip = ip.ipv4_mapped
+    return f"{ip}:5555"
+
+
 def address_needs_port(address: Any) -> bool:
     """Return True when the value looks like a network host missing its port."""
-    value = str(address or "").strip()
+    value = normalize_address(address)
     if not value or ":" in value or "." not in value:
         return False
     return bool(_HOST_WITHOUT_PORT.match(value))
@@ -32,10 +46,10 @@ def address_error(address: Any) -> str | None:
     non-numeric port (a device saved with ``:999999`` stays permanently
     offline, the same failure class as ISSUE-062).
     """
-    value = str(address or "").strip()
+    value = normalize_address(address)
     if not value:
         return "address_required"
-    if len(value) > MAX_ADDRESS_LENGTH or _CONTROL_CHARS.search(value):
+    if len(value) > MAX_ADDRESS_LENGTH or value.startswith("-") or _CONTROL_CHARS.search(value) or any(c.isspace() for c in value):
         return "address_invalid"
     if address_needs_port(value):
         return "address_needs_port"
@@ -46,11 +60,13 @@ def address_error(address: Any) -> str | None:
         host, _, tail = value.partition(":")
         if not host.strip():
             return "address_invalid"
-        if not tail.isdigit():
+        if not tail.isascii() or not tail.isdigit():
             return "address_port_invalid"
         port = int(tail)
+    elif ":" in value or "[" in value or "]" in value:
+        return "address_invalid"
     else:
-        # USB serial (no colon) or an unbracketed IPv6 literal: no port to check.
+        # USB serial (no colon).
         return None
     if not 1 <= port <= 65535:
         return "address_port_invalid"
@@ -156,6 +172,9 @@ def device_payload(
     name = str(device.get("name") or "").strip() or DEFAULT_DEVICE_LABEL
     if not include_address:
         name = public_device_label(name, address=device.get("address"), device_id=real_id)
+    elif name == DEFAULT_DEVICE_LABEL and device.get("address"):
+        # Only administrators may see the ADB target as the fallback name.
+        name = str(device["address"])
     payload = {
         "id": exposed_id,
         "device_id": exposed_id,

@@ -11,8 +11,8 @@ from .. import runtime_settings as rt
 from ..account_access import account_connections
 from ..adb_monitor import adb_monitor
 from ..booleans import InvalidBooleanValue, parse_bool_strict
-from ..device_labels import public_device_label
-from ..devices import address_error, device_name_error, devices_payload
+from ..device_labels import DEFAULT_DEVICE_LABEL, public_device_label
+from ..devices import address_error, device_name_error, devices_payload, normalize_address
 from ..http_helpers import parse_body, public_error_detail
 from ..mirror_manager import manager
 from ..mirror_runtime import acquire_control_lock, invalidate_control_epoch
@@ -374,8 +374,8 @@ async def admin_upsert_device(request: Request):
     admin = security.require_admin(request)
     payload = await parse_body(request)
     device_id = str(payload.get("device_id", "")).strip()
-    address = str(payload.get("address", "")).strip()
-    name = str(payload.get("name", "")).strip()
+    address = normalize_address(payload.get("address"))
+    name = str(payload.get("name") or "").strip()
     previous = await asyncio.to_thread(storage.get_device, device_id) if device_id else None
     if device_id and not previous:
         raise HTTPException(status_code=404, detail=i18n.translate("server.error.device_not_found"))
@@ -385,6 +385,9 @@ async def admin_upsert_device(request: Request):
     if previous is not None:
         address = address or str(previous["address"] or "")
         name = name or str(previous["name"] or "")
+        # Editing a displayed fallback must not turn it into a stored endpoint label.
+        if previous["name"] == DEFAULT_DEVICE_LABEL and name == previous["address"]:
+            name = DEFAULT_DEVICE_LABEL
     _reject_invalid_device_fields(address, name)
     if "enabled" in payload:
         enabled = _strict_bool(payload, "enabled")
@@ -395,12 +398,15 @@ async def admin_upsert_device(request: Request):
         enabled = True
     disabling = bool(previous and bool(previous["enabled"]) and not enabled)
     notify_users = await manager.event_usernames_for_device(device_id) if disabling else None
-    if previous:
-        adb_monitor.invalidate_device(device_id)
-        if not await asyncio.to_thread(storage.update_device, device_id, name, address, enabled):
-            raise HTTPException(status_code=404, detail=i18n.translate("server.error.device_not_found"))
-    else:
-        device_id = await asyncio.to_thread(storage.create_device, name, address, enabled)
+    try:
+        if previous:
+            if not await asyncio.to_thread(storage.update_device, device_id, name, address, enabled):
+                raise HTTPException(status_code=404, detail=i18n.translate("server.error.device_not_found"))
+            adb_monitor.invalidate_device(device_id)
+        else:
+            device_id = await asyncio.to_thread(storage.create_device, name, address, enabled)
+    except storage.DuplicateDeviceAddress as exc:
+        raise HTTPException(status_code=409, detail=i18n.translate("server.error.device_address_exists")) from exc
     if admin["role"] == "admin":
         await asyncio.to_thread(storage.set_permission, admin["username"], device_id, True, True)
     address_changed = bool(previous and str(previous["address"]) != address)

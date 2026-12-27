@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"go.yaml.in/yaml/v3"
 	"io"
+	"net/netip"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -24,6 +26,7 @@ func Load() (*Config, error) {
 	if c.Bool("SCRCPYGATE_COMPOSE_DEFAULTS", false) {
 		c.file["VIDEO_QUEUE_SOFT_LIMIT"] = "0"
 		c.file["MAX_VIDEO_CONNECTIONS_PER_USER"] = "4"
+		c.bridgeDefaults(os.ReadFile)
 	}
 	path := os.Getenv("SCRCPYGATE_CONFIG_FILE")
 	if path == "" {
@@ -62,6 +65,46 @@ func Load() (*Config, error) {
 
 var fields = map[string]string{}
 
+// Only a loopback-published Compose bridge may infer the host as a proxy.
+func (c *Config) bridgeDefaults(readFile func(string) ([]byte, error)) {
+	if environment("SCRCPYGATE_BRIDGE_BIND") != "127.0.0.1" || environment("TRUSTED_PROXY_IPS") != "" ||
+		!c.Bool("TRUST_PROXY", true) {
+		return
+	}
+	u, err := url.Parse(environment("PUBLIC_BASE_URL"))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	ip, _ := netip.ParseAddr(host)
+	if host == "" || host == "localhost" || (ip.IsValid() && (!ip.IsGlobalUnicast() || ip.IsPrivate())) {
+		return
+	}
+	if routes, err := readFile("/proc/net/route"); err == nil {
+		if gateway := bridgeGateway(string(routes)); gateway != "" {
+			c.file["TRUST_PROXY"] = "true"
+			c.file["TRUSTED_PROXY_IPS"] = gateway
+		}
+	}
+}
+
+// Linux displays IPv4 routes in little-endian order on amd64 and arm64.
+func bridgeGateway(routes string) string {
+	for line := range strings.Lines(routes) {
+		cols := strings.Fields(line)
+		if len(cols) < 4 || cols[1] != "00000000" || len(cols[2]) != 8 || cols[3] != "0003" ||
+			(len(cols) > 7 && cols[7] != "00000000") {
+			continue
+		}
+		n, err := strconv.ParseUint(cols[2], 16, 32)
+		ip := netip.AddrFrom4([4]byte{byte(n), byte(n >> 8), byte(n >> 16), byte(n >> 24)})
+		if err == nil && ip.IsPrivate() {
+			return ip.String()
+		}
+	}
+	return ""
+}
+
 // Apply publishes an immutable runtime_options_v1 snapshot to concurrent readers.
 func (c *Config) Apply(raw []byte) error {
 	var m map[string]any
@@ -76,6 +119,11 @@ func (c *Config) Apply(raw []byte) error {
 func environment(key string) string {
 	name := ""
 	switch key {
+	case "TRUST_PROXY", "TRUSTED_PROXY_IPS":
+		switch strings.ToLower(strings.TrimSpace(os.Getenv("SCRCPYGATE_COMPOSE_DEFAULTS"))) {
+		case "true", "1", "on", "yes":
+			name = key
+		}
 	case "SG_AUTO_UPLINK_MBPS":
 		name = "AUTO_UPLINK_MBPS"
 	case "SG_RTC_ENABLED", "SG_RTC_TARGET", "SG_RTC_LAN_IP", "SG_RTC_PUBLIC_HOST", "SG_RTC_PUBLIC_PORT":

@@ -61,7 +61,8 @@ def stop_expired_user_alas(
     try:
         # A native user stop can close the emulator. Account expiry/disable
         # revokes Gate access but must never send that operation to ReDawn.
-        if alas.current_mode() == "redawn" or not storage.get_ui_settings().get("stop_alas_on_expiry"):
+        if (not alas.runtime_enabled() or alas.current_mode() == "redawn"
+                or not storage.get_ui_settings().get("stop_alas_on_expiry")):
             return []
     except Exception:
         log_event(log, "ALAS_EXPIRY_GUARD_SETTINGS_FAILED", level=logging.WARNING, user=name)
@@ -110,7 +111,7 @@ def stop_expired_user_alas(
         # The Runtime status request can take seconds. Re-read the policy and
         # current bindings so a renewal or a late co-runner can cancel the stop.
         def stop_allowed() -> bool:
-            return (should_continue() and alas.current_mode() == "gyre"
+            return (should_continue() and alas.runtime_enabled() and alas.current_mode() == "gyre"
                     and _may_stop(name, config_name, runtime_name, expected_access) and should_continue())
 
         if not stop_allowed():
