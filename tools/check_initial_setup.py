@@ -58,6 +58,13 @@ async def check_setup(go_binary, proxied):
             wrong = ("2" if code[0] != "2" else "3") + code[1:]
             await rejected(client, {**form, "setup_code": wrong}, 403, "SETUP_CODE_INVALID")
             form["setup_code"] = code
+        # Even a correct setup code does not replace the browser origin.
+        origin = client.headers.pop("Origin")
+        missing = await client.post(LOGIN, json=form)
+        assert missing.status_code == 403 and missing.json().get("detail") == "origin required"
+        for invalid in ("", "null", "https://elsewhere.invalid"):
+            assert (await client.post(LOGIN, json=form, headers={"Origin": invalid})).status_code == 403
+        client.headers["Origin"] = origin
         await rejected(client, {**form, "confirm_password": credentials["password"] + "x"}, 400, "SETUP_INVALID")
         assert not users(data_dir) and path.read_text(encoding="utf-8").strip() == code
 
@@ -70,6 +77,7 @@ async def check_setup(go_binary, proxied):
         state = (await client.get(STATUS)).raise_for_status().json()
         assert state.get("setup_required", False) is False
         await rejected(client, {**form, "username": "secondowner"}, 409, "SETUP_CLOSED")
+        del client.headers["Origin"]  # Ordinary login remains usable by non-browser clients.
         again = (await client.post(LOGIN, json=credentials)).raise_for_status().json()
         assert again["user"]["username"] == credentials["username"] and again["csrf_token"]
         assert users(data_dir) == [(credentials["username"], "admin")] and not path.exists()

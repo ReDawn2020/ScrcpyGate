@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -101,10 +102,10 @@ func TestRedawnRuntime(t *testing.T) {
 	if v.preferredInstance([]string{"Demo", "alas"}) != "alas" || v.preferredInstance(nil) != "" {
 		t.Fatal("invalid native default instance")
 	}
-	if status := request("GET", "", nil, 200)["status"].(M); status["config"] != "Demo" || status["status"] != "error" {
+	if status := request("GET", "", nil, 200)["status"].(M); status["config"] != "Demo" || status["status"] != "error" || status["connection_state"] != "connected" {
 		t.Fatal("overview should show the first real instance", status)
 	}
-	if status := request("GET", "?config=missing", nil, 200)["status"].(M); status["config"] != "missing" || status["status"] != "disconnected" {
+	if status := request("GET", "?config=missing", nil, 200)["status"].(M); status["config"] != "missing" || status["status"] != "disconnected" || status["connection_state"] != "connected" {
 		t.Fatal("overview changed an explicit target", status)
 	}
 	if _, ok := s.importSections(M{"alas": M{"base_url": v.gyreURL}}, map[string]string{}); ok {
@@ -146,6 +147,17 @@ func TestRedawnRuntime(t *testing.T) {
 	request("PUT", "", M{"mode": "redawn", "clear_token": true}, 200)
 	if v, e := s.runtimeSettings(); e != nil || v.configured() || v.tokenSet() || db.Setting("alas_token", "") != legacy {
 		t.Fatal("clearing native setup affected the wrong credential")
+	}
+}
+
+func TestOverviewTimeout(t *testing.T) {
+	s, _ := fixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	selected := M{"config": "Demo", "status": "idle", "ok": true}
+	states := s.configStatuses(ctx, runtimeSettings{enabled: true}, runtimeCatalog{}, selected, []string{"Demo", "Other"})
+	if states[0]["status"] != "idle" || states[1]["status"] != "unknown" || states[1]["error"] != nil {
+		t.Fatal(states)
 	}
 }
 

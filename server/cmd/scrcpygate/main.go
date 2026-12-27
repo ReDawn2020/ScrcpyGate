@@ -102,16 +102,7 @@ func run(args []string) error {
 	defer s.Close()
 	switch cmd {
 	case "serve", "bootstrap-admin", "initial-password":
-		pass, e := config.Secret("INITIAL_ADMIN_PASSWORD")
-		if e != nil {
-			return e
-		}
-		var created string
-		if cmd == "serve" && pass == "" {
-			e = s.PrepareAdminSetup()
-		} else {
-			created, e = s.InitAdmin(pass, c.Bool("SCRCPYGATE_ADMIN_PASSWORD_FILE", true))
-		}
+		created, e := initAdmin(s, c, cmd == "serve")
 		if e != nil {
 			return e
 		}
@@ -214,6 +205,19 @@ func run(args []string) error {
 		return e
 	}
 	return json.NewEncoder(os.Stdout).Encode(map[string]bool{"ok": true})
+}
+
+func initAdmin(s *storage.Store, c *config.Config, webSetup bool) (string, error) {
+	return s.ProvisionAdmin(func() (string, error) {
+		pass, err := config.Secret("INITIAL_ADMIN_PASSWORD")
+		if err != nil {
+			return "", err
+		}
+		if pass != "" && (!utf8.ValidString(pass) || !auth.ValidPassword("admin", pass, c.Int("MIN_PASSWORD_LENGTH", 12))) {
+			return "", errors.New("invalid administrator password")
+		}
+		return pass, nil
+	}, webSetup, c.Bool("SCRCPYGATE_ADMIN_PASSWORD_FILE", true))
 }
 
 // listenAddress resolves both bridge and host networking for the server and its health check.

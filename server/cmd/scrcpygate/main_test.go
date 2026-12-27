@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/config"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
 	"io"
 	"net/http"
@@ -44,6 +45,47 @@ func TestCommands(t *testing.T) {
 	var n, m int
 	if e = s.QueryRow("SELECT count(*),(SELECT count(*) FROM ip_ban_events) FROM sessions").Scan(&n, &m); e != nil || n != 0 || m != 2 {
 		t.Fatal(n, m, e)
+	}
+}
+
+func TestInitialAdminPreset(t *testing.T) {
+	s, err := storage.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	c := &config.Config{}
+	path := filepath.Join(s.Dir, "preset")
+	t.Setenv("INITIAL_ADMIN_PASSWORD_FILE", path)
+	t.Setenv("INITIAL_ADMIN_PASSWORD", "")
+	if _, err = initAdmin(s, c, true); err == nil {
+		t.Fatal("accepted missing preset file on fresh install")
+	}
+	preset := storage.Token(8) // 11 characters: an explicit minimum may also be below 12.
+	if err = os.WriteFile(path, []byte(preset+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MIN_PASSWORD_LENGTH", "12")
+	if _, err = initAdmin(s, c, true); err == nil || strings.Contains(err.Error(), preset) {
+		t.Fatal("short preset accepted or disclosed")
+	}
+	t.Setenv("MIN_PASSWORD_LENGTH", "11")
+	if out, err := initAdmin(s, c, true); err != nil || out != "" {
+		t.Fatal("valid preset rejected or returned", err)
+	}
+	t.Setenv("INITIAL_ADMIN_PASSWORD_FILE", filepath.Join(s.Dir, "unmounted"))
+	if _, err = initAdmin(s, c, true); err != nil {
+		t.Fatal("restart required a discarded secret", err)
+	}
+	t.Setenv("INITIAL_ADMIN_PASSWORD_FILE", "")
+	t.Setenv("INITIAL_ADMIN_PASSWORD", storage.Token(4))
+	if _, err = initAdmin(s, c, true); err != nil {
+		t.Fatal("restart validated a stale preset", err)
+	}
+	var hash string
+	if err = s.QueryRow(`SELECT password_hash FROM users
+		WHERE username='admin' AND must_change_password=0`).Scan(&hash); err != nil || !storage.CheckPassword(preset, hash) {
+		t.Fatal("preset account missing or changed", err)
 	}
 }
 

@@ -169,6 +169,11 @@ async def api_auth_challenge(request: Request):
 async def api_auth_login(request: Request):
     data = await parse_body(request)
     setup = data.get("setup") is True
+    if setup:
+        # The HTTP boundary validates supplied origins; setup also requires one.
+        origins = request.headers.getlist("origin")
+        if len(origins) != 1 or origins[0].strip().lower() in {"", "null"}:
+            raise HTTPException(status_code=403, detail="origin required")
     username = data.get("username")
     password = data.get("password")
     if (not isinstance(username, str) or not username.strip()

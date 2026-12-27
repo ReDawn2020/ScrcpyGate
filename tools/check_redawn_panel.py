@@ -280,6 +280,21 @@ class PanelChecks(unittest.TestCase):
 
 
 class SocketChecks(unittest.IsolatedAsyncioTestCase):
+    async def test_login_failure_close_requires_current_access_and_sends_no_session(self):
+        for state, current, code in (("token_missing", True, 4502), ("token_invalid", False, 4403),
+                                     ("unreachable", True, 1011)):
+            browser = AsyncMock()
+            with (self.subTest(state=state),
+                  patch.object(panel.redawn, "open_panel", side_effect=panel.redawn.RedawnError(state)),
+                  patch.object(panel, "_current_scope", return_value=current)):
+                await panel.proxy_websocket(
+                    browser, {"base_url": "unused", "token": ""}, ADMIN, {"username": "tester"}, None,
+                    session_check=AsyncMock(return_value=True), refresh_binding=AsyncMock(), audit=AsyncMock(),
+                )
+                self.assertEqual(browser.accept.await_count, int(code == 4502))
+                browser.send_json.assert_not_awaited()
+                browser.close.assert_awaited_once_with(code=code)
+
     async def test_revoked_admin_cannot_restart(self):
         browser, upstream = AsyncMock(), AsyncMock()
         upstream.recv.side_effect = asyncio.Event().wait

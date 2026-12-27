@@ -31,9 +31,26 @@ class RedawnWorkbenchTests(unittest.IsolatedAsyncioTestCase):
                     ]}
                     status = service.admin_alas_status_for_config(requested, bindings)
                     self.assertEqual((status["config"], status["status"], status["ok"]), expected)
+                    self.assertEqual(status["connection_state"], "connected")
                     self.assertEqual(status["bound_configs"], ["Old"])
                     rows = {row["config"]: row["status"] for row in status["config_statuses"]}
                     self.assertEqual(rows["Old"], "disconnected")
+
+    async def test_failed_catalog_leaves_bindings_unchecked(self):
+        settings = {"mode": "redawn", "enabled": True, "token_set": True}
+        bindings = [{"config_name": "Old"}]
+        failed = {"ok": False, "connection_state": "token_missing", "error": "private server detail"}
+        with (patch.object(service.alas, "public_settings", return_value=settings),
+              patch.object(service.alas, "list_configs", return_value=failed) as catalog):
+            status = service.admin_alas_status_for_config("other", bindings)
+            overview = await service.admin_alas_overview(bindings)
+        self.assertEqual(catalog.call_count, 2)
+        self.assertEqual((status["config"], status["connection_state"]), ("other", "token_missing"))
+        self.assertTrue(overview["catalog_error"])
+        for result in (status, overview):
+            self.assertEqual((result["ok"], result["status"], result["config_statuses"]), (False, "unknown", []))
+            self.assertEqual(result["bound_configs"], ["Old"])
+            self.assertNotIn("private server detail", repr(result))
 
     def test_catalog_keeps_the_device_default_and_appends_only_missing_names(self):
         bound = {"config_name": "Beta", "is_default": False}

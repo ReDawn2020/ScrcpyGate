@@ -511,7 +511,17 @@ async def proxy_websocket(websocket: WebSocket, settings: dict, decision: ProxyD
                 rules = await asyncio.to_thread(redawn_visibility.load_rules, user["username"])
             except (sqlite3.Error, OSError, ValueError, RecursionError):
                 raise PermissionError from None
-        upstream = await redawn.open_panel(settings["base_url"], settings["token"])
+        try:
+            upstream = await redawn.open_panel(settings["base_url"], settings["token"])
+        except redawn.RedawnError as exc:
+            if exc.state not in ("token_missing", "token_invalid"):
+                raise
+            # Only a still-authorized browser may see the non-retryable close.
+            await verify()
+            await websocket.accept()
+            close_code = 4502
+            await audit("alas_embed_proxy_failed", reason="upstream_auth_failed", outcome="failure", severity="error")
+            return
         await verify()
         await websocket.accept()
         await send({"v": 1, "type": "event", "seq": 1, "topic": "session", "data": {"authRequired": False}})

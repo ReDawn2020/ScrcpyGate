@@ -70,11 +70,13 @@ func (s *Server) overviewAlas(ctx context.Context, probe bool) (M, error) {
 	if probe && configured {
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		var ok bool
-		remote, _, ok = v.catalog(ctx, false)
-		if !ok {
+		catalog := v.catalog(ctx, false)
+		remote = catalog.names
+		if !catalog.ok {
 			message = "ALAS unavailable"
-			state = "unreachable"
+			if !v.client.IsRedawn() {
+				state = "unreachable"
+			}
 		} else if v.client.IsRedawn() && len(remote) == 0 {
 			state = "unknown"
 		} else {
@@ -85,7 +87,7 @@ func (s *Server) overviewAlas(ctx context.Context, probe bool) (M, error) {
 				names = append(names, n)
 			}
 		}
-		statuses = s.configStatuses(ctx, v, nil, names)
+		statuses = s.configStatuses(ctx, v, catalog, nil, names)
 	} else if !configured {
 		for _, name := range names {
 			statuses = append(statuses, M{"config": name, "status": state, "task": "", "ok": !v.enabled, "error": message})
@@ -102,7 +104,9 @@ func (s *Server) overviewAlas(ctx context.Context, probe bool) (M, error) {
 			selected = n
 			task, _ = st["task"].(string)
 		}
-		if st["ok"] != true {
+		if st["status"] == "unknown" {
+			state = "unknown"
+		} else if st["ok"] != true {
 			failed++
 		}
 	}

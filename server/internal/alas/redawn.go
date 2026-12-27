@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
+	"errors"
 	"io"
 	"maps"
 	"math/big"
@@ -48,6 +49,12 @@ func RedawnName(raw string) bool {
 // can echo request parameters, including the login credential and config data.
 type redawnError int
 
+// Only the initial session challenge and its matching login reply can produce
+// this error. A later RPC refusal must not pause the panel as a bad login.
+const ErrRedawnLogin = redawnError(http.StatusUnauthorized)
+
+var errRedawnProtocol = errors.New("invalid ReDawnUI response")
+
 func (e redawnError) Error() string { return http.StatusText(int(e)) }
 
 func redawnStatus(err error) int {
@@ -58,6 +65,27 @@ func redawnStatus(err error) int {
 		return int(code)
 	}
 	return 502
+}
+
+// Use the same fixed categories for an explicit probe and the admin catalog.
+func (c Client) connectionState(err error) string {
+	switch err {
+	case nil:
+		return "connected"
+	case ErrRedawnLogin:
+		if c.token == "" {
+			return "token_missing"
+		}
+		return "token_invalid"
+	case errTarget:
+		return "invalid_url"
+	case redawnError(403):
+		return "unprotected"
+	case redawnError(502), redawnError(503):
+		return "unreachable"
+	default:
+		return "invalid_response"
+	}
 }
 
 func redawnJSON(raw []byte) Payload {
@@ -73,10 +101,13 @@ func redawnJSON(raw []byte) Payload {
 	return obj
 }
 
-func readRedawn(ctx context.Context, conn *websocket.Conn, schema bool) Payload {
+func readRedawn(ctx context.Context, conn *websocket.Conn, schema bool) (Payload, error) {
 	kind, raw, err := conn.Read(ctx)
-	if err != nil || kind != websocket.MessageText {
-		return nil
+	if err != nil {
+		return nil, redawnError(502)
+	}
+	if kind != websocket.MessageText {
+		return nil, errRedawnProtocol
 	}
 	if schema {
 		// A map would lose the upstream menu order and materialize every
@@ -90,7 +121,7 @@ func readRedawn(ctx context.Context, conn *websocket.Conn, schema bool) Payload 
 			Error   Payload        `json:"error"`
 		}
 		if jsonv2.Unmarshal(raw, &frame) != nil || frame.Version != 1 {
-			return nil
+			return nil, errRedawnProtocol
 		}
 		msg := Payload{"type": frame.Type, "id": frame.ID, "error": frame.Error}
 		if frame.OK != nil {
@@ -99,13 +130,13 @@ func readRedawn(ctx context.Context, conn *websocket.Conn, schema bool) Payload 
 		if frame.Result != nil {
 			msg["result"] = frame.Result
 		}
-		return msg
+		return msg, nil
 	}
 	msg := redawnJSON(raw)
 	if msg["v"] != json.Number("1") {
-		return nil
+		return nil, errRedawnProtocol
 	}
-	return msg
+	return msg, nil
 }
 
 var redawnSequence atomic.Uint64
@@ -129,24 +160,30 @@ func redawnRequest(ctx context.Context, conn *websocket.Conn, method string, par
 		return nil, redawnError(502)
 	}
 	for ctx.Err() == nil {
-		msg := readRedawn(ctx, conn, method == "schema.get")
-		if msg["type"] == "event" { // e.g. a concurrent language/preference change
+		msg, err := readRedawn(ctx, conn, method == "schema.get")
+		if err != nil {
+			return nil, err
+		}
+		if msg["type"] == "event" && msg["topic"] != "session" { // e.g. a concurrent language/preference change
 			continue
 		}
 		if msg["type"] != "response" || msg["id"] != id {
-			break
+			return nil, errRedawnProtocol
 		}
 		result, present := msg["result"]
 		if msg["ok"] == true && present {
 			return result, nil
 		}
 		if msg["ok"] != false {
-			break
+			return nil, errRedawnProtocol
 		}
 		failure, _ := msg["error"].(Payload)
 		switch failure["code"] {
 		case "UNAUTHORIZED":
-			return nil, redawnError(401)
+			if method == "auth.login" {
+				return nil, ErrRedawnLogin
+			}
+			return nil, errRedawnProtocol
 		case "NOT_FOUND":
 			return nil, redawnError(404)
 		case "CONFLICT", "INSTANCE_RUNNING":
@@ -156,7 +193,7 @@ func redawnRequest(ctx context.Context, conn *websocket.Conn, method string, par
 		case "RUNTIME_DISABLED", "RUNTIME_NOT_READY":
 			return nil, redawnError(503)
 		}
-		break
+		return nil, errRedawnProtocol
 	}
 	return nil, redawnError(502)
 }
@@ -172,7 +209,7 @@ func (c Client) openRedawn(ctx context.Context, probe Payload) (*websocket.Conn,
 	tr, err := c.Transport(ctx)
 	if err != nil {
 		if err == errTarget {
-			probe["state"] = "invalid_url"
+			return nil, errTarget
 		}
 		return nil, redawnError(502)
 	}
@@ -195,48 +232,58 @@ func (c Client) openRedawn(ctx context.Context, probe Payload) (*websocket.Conn,
 	if err != nil {
 		return nil, redawnError(502)
 	}
-	probe["status_code"], probe["state"] = resp.StatusCode, "invalid_response"
+	probe["status_code"] = resp.StatusCode
 	body, err := io.ReadAll(io.LimitReader(resp.Body, (64<<10)+1))
 	resp.Body.Close()
 	health := redawnJSON(body)
-	if err != nil || len(body) > 64<<10 || resp.StatusCode != 200 || health["ok"] != true || health["ui"] != "ReDawnUI" {
-		return nil, redawnError(502)
-	}
-	endpoint := "ws" + strings.TrimPrefix(c.Base, "http") + "/api/v1/ws"
-	conn, _, err := websocket.Dial(ctx, endpoint, &websocket.DialOptions{HTTPClient: client})
 	if err != nil {
 		return nil, redawnError(502)
 	}
+	if len(body) > 64<<10 || resp.StatusCode != 200 || health["ok"] != true || health["ui"] != "ReDawnUI" {
+		return nil, errRedawnProtocol
+	}
+	endpoint := "ws" + strings.TrimPrefix(c.Base, "http") + "/api/v1/ws"
+	conn, response, err := websocket.Dial(ctx, endpoint, &websocket.DialOptions{HTTPClient: client})
+	if err != nil {
+		if response != nil {
+			return nil, errRedawnProtocol
+		}
+		return nil, redawnError(502)
+	}
 	conn.SetReadLimit(upstreamLimit())
-	session := readRedawn(ctx, conn, false)
+	session, err := readRedawn(ctx, conn, false)
+	if err != nil {
+		conn.CloseNow()
+		return nil, err
+	}
 	info, _ := session["data"].(Payload)
 	required, ok := info["authRequired"].(bool)
 	if session["type"] != "event" || session["topic"] != "session" || !ok {
 		conn.CloseNow()
-		return nil, redawnError(502)
+		return nil, errRedawnProtocol
 	}
 	probe["auth_required"] = required
 	switch {
 	case !required && !loopback.Load():
-		probe["state"] = "unprotected"
 		conn.CloseNow()
 		return nil, redawnError(403)
 	case !required:
 		return conn, nil
 	case c.token == "":
-		probe["state"], probe["status_code"] = "token_missing", 401
 		conn.CloseNow()
-		return nil, redawnError(401)
+		return nil, ErrRedawnLogin
 	}
 	result, err := redawnRequest(ctx, conn, "auth.login", Payload{"password": c.token}, nil)
 	login, _ := result.(Payload)
 	if err != nil || login["authenticated"] != true {
 		conn.CloseNow()
-		if err == redawnError(401) || login["authenticated"] == false {
-			probe["state"], probe["status_code"] = "token_invalid", 401
-			return nil, redawnError(401)
+		if err != nil {
+			return nil, err
 		}
-		return nil, redawnError(502)
+		if login["authenticated"] == false {
+			return nil, ErrRedawnLogin
+		}
+		return nil, errRedawnProtocol
 	}
 	return conn, nil
 }
@@ -248,17 +295,21 @@ func (c Client) OpenPanel(ctx context.Context) (*websocket.Conn, error) {
 }
 
 func (c Client) probeRedawn(ctx context.Context) Payload {
-	out := Payload{"base_url": c.Base, "mode": "redawn", "runtime_version": "ReDawnUI", "ok": false, "state": "unreachable", "token_configured": c.token != ""}
+	out := Payload{"base_url": c.Base, "mode": "redawn", "runtime_version": "ReDawnUI", "token_configured": c.token != ""}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	conn, err := c.openRedawn(ctx, out)
-	if err != nil {
-		return out
+	if err == nil {
+		defer conn.CloseNow()
+		var result any
+		result, err = redawnRequest(ctx, conn, "instances.list", nil, nil)
+		if _, valid := redawnInstances(result); err == nil && !valid {
+			err = errRedawnProtocol
+		}
 	}
-	defer conn.CloseNow()
-	result, err := redawnRequest(ctx, conn, "instances.list", nil, nil)
-	if _, valid := redawnInstances(result); err == nil && valid {
-		out["ok"], out["state"] = true, "connected"
+	out["ok"], out["state"] = err == nil, c.connectionState(err)
+	if out["status_code"] == http.StatusOK {
+		out["status_code"] = redawnStatus(err)
 	}
 	return out
 }
@@ -292,7 +343,7 @@ type instanceBatch struct {
 	ready   chan struct{}
 	expires time.Time
 	rows    []Payload
-	code    int
+	err     error
 }
 
 var instanceCache struct {
@@ -333,7 +384,7 @@ func redawnInstances(result any) ([]Payload, bool) {
 	return rows, true
 }
 
-func (c Client) instances(ctx context.Context, fresh bool) ([]Payload, int) {
+func (c Client) instances(ctx context.Context, fresh bool) ([]Payload, error) {
 	key := c.instanceKey()
 	instanceCache.Lock()
 	b := instanceCache.batch
@@ -341,9 +392,9 @@ func (c Client) instances(ctx context.Context, fresh bool) ([]Payload, int) {
 		instanceCache.Unlock()
 		select {
 		case <-b.ready:
-			return b.rows, b.code
+			return b.rows, b.err
 		case <-ctx.Done():
-			return nil, 502
+			return nil, redawnError(502)
 		}
 	}
 	b = &instanceBatch{key: key, ready: make(chan struct{})}
@@ -352,19 +403,18 @@ func (c Client) instances(ctx context.Context, fresh bool) ([]Payload, int) {
 
 	result, err := c.RPC(ctx, "instances.list", nil)
 	rows, valid := redawnInstances(result)
-	code := redawnStatus(err)
 	if err == nil && !valid {
-		code = 502
+		err = errRedawnProtocol
 	}
 	instanceCache.Lock()
-	b.rows, b.code = rows, code
+	b.rows, b.err = rows, err
 	b.expires = time.Now().Add(time.Second)
-	if code != 200 && instanceCache.batch == b {
+	if err != nil && instanceCache.batch == b {
 		instanceCache.batch = nil
 	}
 	close(b.ready)
 	instanceCache.Unlock()
-	return rows, code
+	return rows, err
 }
 
 func redawnInstanceStatus(rows []Payload, name string) (Payload, int) {
@@ -386,9 +436,12 @@ func (c Client) redawnDo(ctx context.Context, op, name, target string, data any,
 	input, _ := data.(Payload)
 	switch op {
 	case "configs", "status":
-		rows, code := c.instances(ctx, input["fresh"] == true)
-		if code != 200 {
-			return nil, code
+		rows, err := c.instances(ctx, input["fresh"] == true)
+		if err != nil {
+			if op == "configs" {
+				return Payload{"connection_state": c.connectionState(err)}, redawnStatus(err)
+			}
+			return nil, redawnStatus(err)
 		}
 		if allowed != nil && !allowed() {
 			return nil, 403

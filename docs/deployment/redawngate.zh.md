@@ -55,7 +55,13 @@ SCRCPYGATE_IMAGE=scrcpygate:redawngate docker compose -f compose.yaml up -d --no
 
 ## 升级、切换和回退
 
-本轮以 `44bf673` 为升级前版本，选择性同步 NEANC/ScrcpyGate `master` 截至 `807e9a0` 的适用变更。保留 ReDawnUI 原生面板与权限隔离、Gyre、Go/Python 两种后端和原部署入口。上游整套部署的固定设备绑定、首次克隆等待和镜像替换不适用于此分支。
+本轮从 `a4619e1` 合并 NEANC/ScrcpyGate `master` 至 `b6ea695`，保留双方历史，以本分支为底逐项移植。保留 ReDawnUI 原生面板与权限隔离、Gyre、Go/Python 两种后端和原部署入口。上游整套部署的固定设备绑定、首次克隆等待、镜像替换及移除代理不适用于此分支。后续同步从 `b6ea695` 往后比对；历史中包含上游提交不代表启用了所有上游功能。
+
+- `3ba7587`、`2207226`：管理页把 WebUI 连接与单个实例状态分开。原生概览用一次 `instances.list`，目录失败不按绑定重复登录，也不把未检查的实例显示成断开。目录成功但指定实例不存在时仍报断开；旧 Runtime 的批量查询超时保留已查结果。只根据原生登录交互判定凭据问题，不解析 PyWebIO 表单。
+- `9f29c0b`：上游改密或启用认证后，已授权的原生面板收到 `4502` 会暂停重连。管理员在「ALAS → 连接设置」检查并保存凭据，再点击「刷新面板」。网络断开仍走原生重试，`4403` 仍用于权限变化。`dd302c3` 的旧弹窗误关问题在本分支由浮窗的打开状态和动画代次检查处理，独立页不共用弹窗。
+- `ba3783d`：首次网页建号要求合法的 `Origin`，反代须保留浏览器来源；旧账号登录方式不变。新站点的预设管理员密码遵守 `MIN_PASSWORD_LENGTH`；已建号站点启动不再要求保留初始化密码挂载。无需迁移账号或绑定，回退至 `a4619e1` 前须恢复旧版本依赖的挂载或移除旧挂载配置。
+
+`44bf673` 到 `a4619e1` 已选择性同步上游至 `807e9a0`：
 
 - `b16eb64`：定时巡检改为默认关闭。已有显式值继续生效；需要沿用原行为的站点，在常规 Compose 项目的 `.env` 中设置 `ALAS_HEALTH_CHECK_ENABLED=true` 并重建 Gate 服务。普通用户撤权时面板连接关闭；日志快照和实时事件中的私有链接、认证信息会被隐藏，管理员日志不变。
 - `ef6e480`、`7cf7663`：原生管理概览未指定目标时，优先显示目录中存在的默认实例，否则显示首个真实实例。显式查询不改目标，不会改写旧绑定。手动按地址匹配时，无新增及读取失败也会显示提示。
@@ -106,9 +112,10 @@ SCRCPYGATE_IMAGE=scrcpygate:redawngate docker compose -f compose.yaml up -d --no
 ```sh
 python -m unittest tools.check_redawn_client tools.check_redawn_panel tools.check_runtime_setup
 python -m unittest tools.check_redawn_visibility tools.check_redawn_workbench
+node --test tools/check_redawn_embed.js
 python tools/check_initial_setup.py --python
 python tools/check_initial_setup.py --go /path/to/scrcpygate
-go -C server test -mod=readonly ./internal/alas ./internal/api -run Redawn
+go -C server test -mod=readonly ./cmd/scrcpygate ./internal/alas ./internal/api -run 'Redawn|OverviewTimeout|InitialAdminPreset'
 python tools/check_redawn_integration.py --python
 python tools/check_redawn_integration.py --go /path/to/scrcpygate
 ```

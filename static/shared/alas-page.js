@@ -1511,10 +1511,14 @@
          setLoading(btn, true, '保存中…');
          window.ScrcpyGateApi.configured('alas.settings.update', { method: 'PUT', body: body }).then(function () {
            if (closeAfter) { closeDrawer('alasConnDrawer'); }
-           $('alasTokenInput').value = '';
-           toast('连接设置已保存', 'success');
-           return loadOverview(false);
-         }).catch(function (error) { toast(apiError(error), 'error'); }).finally(function () { btn.disabled = false; setLoading(btn, false); renderStats(); });
+            $('alasTokenInput').value = '';
+            toast('连接设置已保存', 'success');
+            return loadOverview(false);
+          }).catch(function (error) {
+            var state = error.detail?.payload?.detail;
+            var known = body.mode === 'redawn' && typeof state === 'string' && Object.hasOwn(webuiMessages, state);
+            toast(known ? webuiMessages[state] : apiError(error), 'error');
+          }).finally(function () { btn.disabled = false; setLoading(btn, false); renderStats(); });
        }
       $('alasTokenClearBtn').addEventListener('click', function () {
         var mode = $('alasMode').value, native = mode === 'redawn';

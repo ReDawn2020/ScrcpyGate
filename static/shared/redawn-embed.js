@@ -23,9 +23,15 @@
         }
       }
       super(target.href, protocols);
-      // A changed access policy invalidates both the rendered controls and the
-      // last data snapshot. Reauthorize this document, not the original ticket.
       if (native) this.addEventListener('close', event => {
+        if (event.code === 4502) {
+          // No session was issued. Stop the native onclose from scheduling another login.
+          event.stopImmediatePropagation();
+          showAuthPause();
+          return;
+        }
+        // A changed access policy invalidates both the rendered controls and the
+        // last data snapshot. Reauthorize this document, not the original ticket.
         if (event.code !== 4403 || rechecking) return;
         rechecking = true;
         event.stopImmediatePropagation(); // Do not replay edits on the client's reconnect timer.
@@ -57,13 +63,27 @@
       window.parent.postMessage({type: ready}, parentOrigin);
     }
   }
-  function accessNotice() {
+  function panelNotice(zh, en) {
     const notice = document.createElement('p');
     notice.setAttribute('role', 'alert');
     notice.dataset.gateNotice = '';
-    notice.textContent = root.lang.startsWith('zh') ? '实例不可用或访问权限已变更，请重新打开 ALAS 面板。' :
-      'Instance unavailable or access changed. Reopen the ALAS panel.';
+    notice.textContent = root.lang.startsWith('zh') ? zh : en;
     return notice;
+  }
+  function accessNotice() {
+    return panelNotice('实例不可用或访问权限已变更，请重新打开 ALAS 面板。',
+      'Instance unavailable or access changed. Reopen the ALAS panel.');
+  }
+  function showAuthPause() {
+    const notice = admin ? panelNotice('ReDawnUI 认证失败，已暂停自动重试。请在 ALAS 管理中检查连接设置。',
+      'ReDawnUI authentication failed. Automatic retries paused. Check the connection settings in ALAS management.') :
+      panelNotice('ALAS 面板暂时不可用，已暂停自动重试。请联系管理员，恢复后刷新面板。',
+        'The ALAS panel is unavailable. Automatic retries paused. Contact your administrator, then refresh the panel.');
+    const refresh = document.createElement('button');
+    refresh.type = 'button';
+    refresh.textContent = root.lang.startsWith('zh') ? '刷新面板' : 'Refresh panel';
+    refresh.addEventListener('click', () => location.reload());
+    document.body.replaceChildren(notice, refresh);
   }
   window.addEventListener('message', event => {
     if (event.source !== window.parent || event.data?.type !== ready + '-request' ||

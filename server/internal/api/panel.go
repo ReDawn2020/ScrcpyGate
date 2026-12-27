@@ -469,6 +469,14 @@ func (s *Server) panelSocket(w http.ResponseWriter, r *http.Request, id string, 
 	remote, e := bridge.open(dial)
 	cancelDial()
 	if e != nil {
+		// An HTTP rejection looks like a retryable network failure to the browser.
+		// Recheck the Gate grant before sending a terminal close, never a session.
+		if e == alas.ErrRedawnLogin && valid() {
+			if browser, err := acceptSocket(w, r); err == nil {
+				browser.Close(4502, "ALAS unavailable")
+			}
+			return
+		}
 		fail(w, 502, "ALAS unreachable")
 		return
 	}

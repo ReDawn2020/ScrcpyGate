@@ -1607,7 +1607,7 @@
       // A verified native WebUI with an empty catalog has no instance status.
       var emptyWebui = settings.mode === 'redawn' && settings.enabled && settings.token_set &&
         !runtimeConfigs.length && status.status === 'unknown' && status.ok !== false && !status.error;
-      var connection = emptyWebui ? 'connected' : alasConnState(status.status);
+      var connection = status.connection_state || (emptyWebui ? 'connected' : alasConnState(status.status));
       var summary = '服务' + (settings.enabled ? '已启用' : '未启用') + ' · 绑定 ' + configs.length + ' 个配置';
       return {
         ok: true,

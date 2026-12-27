@@ -40,6 +40,15 @@ class RedawnError(RuntimeError):
         super().__init__(f"ReDawnUI: {state}")
 
 
+def connection_failure(state: object) -> str:
+    """Use the same public failure categories for probes and catalog reads."""
+    if isinstance(state, str) and state in (
+        "invalid_url", "unreachable", "token_missing", "token_invalid", "unprotected", "token_error",
+    ):
+        return state
+    return "invalid_response"
+
+
 def valid_name(name: str) -> bool:
     return bool(isinstance(name, str) and re.fullmatch(r"(?! )(?!.* $)[\w -]{1,64}", name)
                 and not name.startswith("template")  # Gate excludes template variants from all bindings.
@@ -134,7 +143,7 @@ async def _exchange(ws, method, params, end, before_open):
             raise RedawnError()
         code = frame["error"].get("code")
         if code == "UNAUTHORIZED":
-            raise RedawnError("token_invalid", 401)
+            raise RedawnError("token_invalid" if method == "auth.login" else "invalid_response", 401)
         if code == "CONFLICT":
             raise RedawnError("revision_conflict" if method == "config.patch" else "conflict", 409)
         if code == "NOT_FOUND":
@@ -179,8 +188,10 @@ async def _connect(base_url, target, secret, end, before_open=None, info=None):
             if not isinstance(secret, str) or len(secret) > 256:
                 raise RedawnError("token_invalid", 401)
             result = await _exchange(ws, "auth.login", {"password": secret}, end, before_open)
-            if not isinstance(result, dict) or result.get("authenticated") is not True:
+            if not isinstance(result, dict) or type(result.get("authenticated")) is not bool:
                 raise RedawnError()
+            if not result["authenticated"]:
+                raise RedawnError("token_invalid", 401)
         elif not peer.is_loopback:
             raise RedawnError("unprotected", 403)
         return ws
@@ -262,8 +273,7 @@ def probe(base_url: str, secret: str) -> dict:
         _execute(info["base_url"], secret, _instances, time.monotonic() + 4.0, info=info)
         info.update(ok=True, state="connected", status_code=200, runtime_version="ReDawnUI")
     except RedawnError as exc:
-        states = ("invalid_url", "unreachable", "token_missing", "token_invalid", "unprotected")
-        info.update(state=exc.state if exc.state in states else "invalid_response", status_code=exc.code)
+        info.update(state=connection_failure(exc.state), status_code=exc.code)
     return info
 
 
@@ -421,6 +431,8 @@ def request(settings, path, method="GET", params=None, body=None, timeout=3.0, *
     except RedawnError as exc:
         if deadline is not None and time.monotonic() >= deadline:
             return None, 503, "ALAS operation deadline exceeded"
+        if path == "configs":
+            return {"connection_state": connection_failure(exc.state)}, exc.code, str(exc)
         payload = {"error": exc.state} if exc.state == "revision_conflict" else None
         return payload, exc.code, str(exc)
     finally:

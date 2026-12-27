@@ -21,29 +21,27 @@ var (
 const setupPending = `SELECT EXISTS(SELECT 1 FROM settings WHERE key='_admin_setup_pending' AND value='1')
 	AND NOT EXISTS(SELECT 1 FROM users)`
 
-// PrepareAdminSetup is called only by serve without a preconfigured administrator.
-// Serialize file provisioning with both the CLI and other servers using this DB.
+// PrepareAdminSetup enables first-run web setup without a preset administrator.
 func (s *Store) PrepareAdminSetup() error {
-	s.PruneInitialPassword(time.Now())
-	tx, err := s.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
+	_, err := s.ProvisionAdmin(func() (string, error) { return "", nil }, true, false)
+	return err
+}
+
+func (s *Store) prepareAdminSetup(tx *sql.Tx) error {
 	var pending bool
-	if err = tx.QueryRow(setupPending).Scan(&pending); err != nil {
+	if err := tx.QueryRow(setupPending).Scan(&pending); err != nil {
 		return err
 	}
 	if !pending {
 		return s.closeAdminSetup(tx)
 	}
-	if _, err = os.Lstat(filepath.Join(s.Dir, "users.json")); !os.IsNotExist(err) {
+	if _, err := os.Lstat(filepath.Join(s.Dir, "users.json")); !os.IsNotExist(err) {
 		return errors.New("migrate legacy users with the original service before administrator setup")
 	}
-	if _, err = s.adminSetupCode(true); err != nil {
+	if _, err := s.adminSetupCode(true); err != nil {
 		return err
 	}
-	if err = tx.Commit(); err != nil {
+	if err := tx.Commit(); err != nil {
 		return err
 	}
 	s.adminSetup.Store(true)

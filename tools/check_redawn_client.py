@@ -19,6 +19,7 @@ class RedawnClientTests(unittest.TestCase):
         self.connect = self.enterContext(patch.object(redawn, "_PinnedConnect", AsyncMock(return_value=self.ws)))
         self.session = 0
         self.protected = False
+        self.login_result = None
         self.state = "stopped"
         self.sent = []
         self.ws.recv.side_effect = self.receive
@@ -35,7 +36,9 @@ class RedawnClientTests(unittest.TestCase):
         frame = self.sent[-1]
         reply = {"v": 1, "type": "response", "ok": True, "id": frame["id"]}
         method = frame["method"]
-        if method == "auth.login":
+        if method == "auth.login" and self.login_result is not None:
+            reply["result"] = self.login_result
+        elif method in ("auth.login", "system.ping"):
             reply.update(ok=False, error={"code": "UNAUTHORIZED", "message": "private server detail"})
         elif method == "instances.list":
             reply["result"] = [{"name": "demo", "status": self.state, "currentTask": "Exercise"},
@@ -66,6 +69,17 @@ class RedawnClientTests(unittest.TestCase):
         self.assertEqual(result["state"], "token_invalid")
         self.assertNotIn("unused-test-value", repr(result))
         self.assertNotIn("private server detail", repr(result))
+
+    def test_only_an_explicit_login_rejection_means_invalid_credentials(self):
+        self.protected = True
+        with patch.object(alas, "_settings", return_value={**self.settings, "token_set": True, "token": "test"}):
+            for login, expected in (({"authenticated": False}, "token_invalid"), ({}, "invalid_response")):
+                self.login_result = login
+                self.assertEqual(alas.list_configs()["connection_state"], expected)
+        self.login_result = {"authenticated": True}
+        with self.assertRaises(redawn.RedawnError) as denied:
+            redawn.rpc(self.settings["base_url"], "test", "system.ping", {})
+        self.assertEqual(denied.exception.state, "invalid_response")
 
     def test_restart_is_a_fresh_conditional_start(self):
         self.assertEqual(self.request("configs")[0]["configs"], ["demo"])

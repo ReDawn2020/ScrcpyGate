@@ -9,7 +9,7 @@ import time
 
 from fastapi import HTTPException
 
-from .. import alas, i18n, redawn_visibility, storage
+from .. import alas, i18n, redawn, redawn_visibility, storage
 from ..http_helpers import (
     alas_embed_route_class,
     public_error_detail,
@@ -909,25 +909,30 @@ def admin_alas_status_for_config(
             catalog = runtime_catalog(runtime, settings=settings)
         except Exception as exc:
             catalog = {"ok": False, "error": _alas_internal_error(exc)}
-        catalog_names = _runtime_config_names(catalog)
+            if isinstance(exc, OSError):
+                catalog["connection_state"] = "unreachable"
+        connected = catalog.get("ok") is True
+        catalog_names = _runtime_config_names(catalog) if connected else []
         # Only the overview follows the live catalog. Retain stale bindings as separate rows.
-        if not explicit and catalog.get("ok"):
+        if not explicit and connected:
             selected = ""
             if catalog_names:
                 preferred = alas.legacy_config_name()
                 selected = preferred if preferred in catalog_names else catalog_names[0]
         names = list(dict.fromkeys(([selected] if selected else []) + bound_configs + catalog_names))
-        statuses = _redawn_statuses(catalog, names)
-        config_statuses = _admin_status_payload(statuses, names)["config_statuses"] if names else []
-        if selected:
+        # A failed catalog tells us nothing about the existence or state of a binding.
+        statuses = _redawn_statuses(catalog, names) if connected else {}
+        config_statuses = _admin_status_payload(statuses, names)["config_statuses"] if statuses else []
+        if selected in statuses:
             result = statuses[selected]
         else:
             # An empty WebUI is a valid target for the first explicit creation.
-            result = {"ok": bool(catalog.get("ok")), "config": "", "status": "unknown", "task": "",
+            result = {"ok": connected, "config": selected, "status": "unknown", "task": "",
                       "error": public_error_detail(catalog.get("error"))}
         return {
             **result, "mode": "redawn", "settings": settings, "enabled": enabled, "token_set": token_set,
             "configured": True, "configs": names, "bound_configs": bound_configs, "runtime_configs": catalog_names,
+            "connection_state": "connected" if connected else redawn.connection_failure(catalog.get("connection_state")),
             "config_statuses": config_statuses,
         }
     if not selected:
@@ -1109,6 +1114,9 @@ async def admin_alas_overview(bindings: list[dict] | None = None) -> dict:
     native = summary["settings"].get("mode") == "redawn"
     if native:
         catalog = await load_catalog()
+        if not catalog.get("ok"):
+            error = public_error_detail(catalog.get("error") or "ALAS Runtime request failed")
+            return {**summary, "ok": False, "error": error, "catalog_error": error}
         runtime_configs = runtime_config_names(catalog)
     elif bound_configs:
         selected = bound_configs[0]

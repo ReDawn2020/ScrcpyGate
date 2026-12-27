@@ -184,7 +184,8 @@ func (s *Server) redawnConnection(ctx context.Context, v runtimeSettings, candid
 			return M{"ok": false, "state": "invalid"}
 		}
 		result = client.Probe(ctx, false)
-		if ctx.Err() == nil && result["state"] == "unreachable" {
+		// A WebSocket disconnect after /healthz must not send a login to another port.
+		if ctx.Err() == nil && result["state"] == "unreachable" && result["status_code"] == nil {
 			continue
 		}
 		if changes == nil || result["ok"] != true {
@@ -426,7 +427,11 @@ func (s *Server) updateRuntime(w http.ResponseWriter, r *http.Request) bool {
 		}
 		candidates = alas.Candidates(raw)
 		if len(candidates) == 0 {
-			fail(w, 400, "Invalid ALAS URL")
+			if v.mode == "redawn" {
+				fail(w, 400, "invalid_url")
+			} else {
+				fail(w, 400, "Invalid ALAS URL")
+			}
 			return false
 		}
 		dest = candidates[0]
@@ -503,28 +508,41 @@ func (s *Server) boundConfigs() ([]string, error) {
 	return names, rows.Err()
 }
 
-// catalog includes native serials for matching, never for workbench responses.
-// A refresh primes the client's short-lived status snapshot for the same request.
-func (v runtimeSettings) catalog(ctx context.Context, fresh bool) ([]string, map[string]string, bool) {
+// Keep the native status and serials local to this read. Never serialize raw
+// instance records or repeat a rejected login for each saved assignment.
+type runtimeCatalog struct {
+	names      []string
+	instances  map[string]M
+	connection string
+	ok         bool
+}
+
+func (v runtimeSettings) catalog(ctx context.Context, fresh bool) runtimeCatalog {
 	c := v.activeClient()
+	var catalog runtimeCatalog
 	if !c.IsRedawn() {
-		names, ok := c.Catalog(ctx)
-		return names, nil, ok
+		catalog.names, catalog.ok = c.Catalog(ctx)
+		return catalog
 	}
 	data, _ := c.Do(ctx, "configs", "", "", alas.Payload{"fresh": fresh})
 	instances, ok := data["instances"].([]any)
-	names := []string{}
-	serials := map[string]string{}
+	catalog.names = []string{}
+	if !ok {
+		catalog.connection, _ = data["connection_state"].(string)
+		return catalog
+	}
+	catalog.ok, catalog.connection = true, "connected"
+	catalog.instances = make(map[string]M, len(instances))
 	for _, raw := range instances {
 		item, _ := raw.(M)
 		name, _ := item["name"].(string)
-		if _, seen := serials[name]; seen || !alas.RedawnName(name) {
+		if _, seen := catalog.instances[name]; seen || !alas.RedawnName(name) {
 			continue
 		}
-		serials[name], _ = item["serial"].(string)
-		names = append(names, name)
+		catalog.instances[name] = item
+		catalog.names = append(catalog.names, name)
 	}
-	return names, serials, ok
+	return catalog
 }
 
 // alasCatalog merges the observed catalog with the retained local assignments.
@@ -539,18 +557,18 @@ func (s *Server) alasCatalog(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "ALAS unavailable")
 		return
 	}
-	names, _, ok := v.catalog(r.Context(), r.URL.Query().Get("refresh") == "1")
+	catalog := v.catalog(r.Context(), r.URL.Query().Get("refresh") == "1")
 	all := slices.Clone(bound)
-	for _, n := range names {
+	for _, n := range catalog.names {
 		if !slices.Contains(all, n) {
 			all = append(all, n)
 		}
 	}
 	msg := ""
-	if !ok && v.enabled && v.tokenSet() {
+	if !catalog.ok && v.enabled && v.tokenSet() {
 		msg = "ALAS unavailable"
 	}
-	reply(w, 200, M{"mode": v.mode, "configs": all, "runtime_configs": names, "bound_configs": bound, "error": msg})
+	reply(w, 200, M{"mode": v.mode, "configs": all, "runtime_configs": catalog.names, "bound_configs": bound, "error": msg})
 }
 
 // runtimeStatus whitelists the fields that can be returned to workbench users.
@@ -559,20 +577,26 @@ func (v runtimeSettings) runtimeStatus(ctx context.Context, n string) M {
 }
 
 func (v runtimeSettings) readStatus(ctx context.Context, n string, fresh bool) M {
-	out := M{"ok": true, "mode": v.mode, "configured": v.configured(), "checked_at": time.Now().Unix(), "config": n, "status": "disabled", "task": ""}
-	if !v.enabled {
-		return out
-	}
-	if n == "" && v.client.IsRedawn() && v.configured() {
-		// No instance has been created yet.
-		out["status"] = "unknown"
-		return out
+	if !v.enabled || n == "" && v.client.IsRedawn() {
+		return v.statusRow(n, nil)
 	}
 	var payload any
 	if fresh && v.client.IsRedawn() {
 		payload = alas.Payload{"fresh": true}
 	}
 	data, _ := v.activeClient().Do(ctx, "status", n, "", payload)
+	return v.statusRow(n, data)
+}
+
+func (v runtimeSettings) statusRow(n string, data M) M {
+	out := M{"ok": true, "mode": v.mode, "configured": v.configured(), "checked_at": time.Now().Unix(), "config": n, "status": "disabled", "task": ""}
+	if !v.enabled {
+		return out
+	}
+	if n == "" && v.client.IsRedawn() && v.configured() {
+		out["status"] = "unknown" // No instance has been created yet.
+		return out
+	}
 	state, _ := data["status"].(string)
 	if state == "" {
 		out["ok"] = false
@@ -585,6 +609,17 @@ func (v runtimeSettings) readStatus(ctx context.Context, n string, fresh bool) M
 		out["task"] = task
 	}
 	return out
+}
+
+func (v runtimeSettings) overviewStatus(ctx context.Context, n string, catalog runtimeCatalog) M {
+	if !v.client.IsRedawn() || !v.configured() {
+		return v.runtimeStatus(ctx, n)
+	}
+	if !catalog.ok {
+		return M{"ok": false, "mode": v.mode, "configured": true, "checked_at": time.Now().Unix(), "config": n, "status": "unknown", "task": "", "error": "ALAS unavailable"}
+	}
+	row := catalog.instances[n]
+	return v.statusRow(n, M{"status": row["status"], "task": row["currentTask"]})
 }
 
 // alasSettings exposes the administrator's selected configuration and connection status.
@@ -610,13 +645,18 @@ func (s *Server) alasSettings(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "ALAS unavailable")
 		return
 	}
-	names, _, ok := v.catalog(r.Context(), r.URL.Query().Get("refresh") == "1")
-	if v.client.IsRedawn() && ok && r.URL.Query().Get("config") == "" {
-		n = v.preferredInstance(names)
+	catalog := v.catalog(r.Context(), r.URL.Query().Get("refresh") == "1")
+	if v.client.IsRedawn() && catalog.ok && r.URL.Query().Get("config") == "" {
+		n = v.preferredInstance(catalog.names)
 	}
-	status := v.runtimeStatus(r.Context(), n)
-	status["configs"] = names
-	status["runtime_configs"] = names
+	status := v.overviewStatus(r.Context(), n, catalog)
+	if catalog.connection != "" {
+		status["connection_state"] = catalog.connection
+	} else if v.client.IsRedawn() && v.enabled && v.keyFailed {
+		status["connection_state"] = "token_error"
+	}
+	status["configs"] = catalog.names
+	status["runtime_configs"] = catalog.names
 	all, e := s.assignments(nil, "")
 	if e != nil {
 		fail(w, 503, "ALAS unavailable")
@@ -627,7 +667,7 @@ func (s *Server) alasSettings(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "accounts unavailable")
 		return
 	}
-	status["config_statuses"] = s.configStatuses(r.Context(), v, status, bound, names)
+	status["config_statuses"] = s.configStatuses(r.Context(), v, catalog, status, bound, catalog.names)
 	status["settings"], status["enabled"], status["token_set"], status["bound_configs"] = v.public(), v.enabled, v.tokenSet(), bound
 	if status["error"] == nil {
 		status["error"] = ""

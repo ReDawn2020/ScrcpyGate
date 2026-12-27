@@ -85,6 +85,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(data.Username)
 	u.Name = clip(name, 64)
 	if data.Setup {
+		// The HTTP boundary validates supplied origins; setup also requires one.
+		if origins := r.Header.Values("Origin"); len(origins) != 1 || strings.TrimSpace(origins[0]) == "" || strings.EqualFold(origins[0], "null") {
+			fail(w, 403, "origin required")
+			return
+		}
 		if !validAccountName(name) || data.Password != data.ConfirmPassword || !auth.ValidPassword(name, data.Password, s.cfg.Int("MIN_PASSWORD_LENGTH", 12)) {
 			reply(w, 400, M{"code": "SETUP_INVALID", "message": "请检查用户名、密码和确认密码"})
 			return

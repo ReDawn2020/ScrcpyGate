@@ -124,8 +124,9 @@ def prepare():
             raise ValueError("Invalid ALAS_EMBED_ORIGIN")
         if gateway == security.normalize_origin(os.getenv("PUBLIC_BASE_URL")):
             raise ValueError("ALAS_EMBED_ORIGIN must differ from PUBLIC_BASE_URL")
-    for name in ("INITIAL_ADMIN_PASSWORD", "GEO_LICENSE_KEY"):
-        secret_value(name)
+    # Startup resolves the initial administrator secret only after migration,
+    # inside storage's empty-user transaction. Existing sites may unmount it.
+    secret_value("GEO_LICENSE_KEY")
     guard = {field: os.environ[key] for field, (_, key, *_) in security.LOGIN_GUARD_FIELDS.items()
              if os.getenv(key, "").strip()}
     security.normalize_login_guard_config(guard, base=security.login_guard_defaults())
@@ -163,12 +164,18 @@ def main():
     try:
         prepare()
         from . import storage_core
+        from .config import secret_value
+        has_users = False
         if storage_core.DB_PATH.exists():
             with storage_core.readonly_db_connect() as conn:
+                if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='users'").fetchone():
+                    has_users = bool(conn.execute("SELECT 1 FROM users LIMIT 1").fetchone())
                 if conn.execute("SELECT 1 FROM sqlite_master WHERE name='settings'").fetchone():
                     row = conn.execute("SELECT value FROM settings WHERE key=?", (rt.KEY,)).fetchone()
                     if row:
                         rt.decode(row[0], strict=True)
+        if not has_users:
+            secret_value("INITIAL_ADMIN_PASSWORD")
         for name, value in diagnostics():
             print(name, value)
         print("Configuration OK")

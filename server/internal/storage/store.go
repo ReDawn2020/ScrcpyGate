@@ -271,6 +271,17 @@ func (s *Store) PruneInitialPassword(now time.Time) {
 
 // InitAdmin returns a generated password only to the invocation that actually created the account.
 func (s *Store) InitAdmin(password string, writeFile bool) (string, error) {
+	return s.ProvisionAdmin(func() (string, error) {
+		if password != "" && len([]rune(password)) < 12 {
+			return "", errors.New("administrator password must have at least 12 characters")
+		}
+		return password, nil
+	}, false, writeFile)
+}
+
+// ProvisionAdmin resolves the validated preset only for an empty user table,
+// under the same writer lock as web setup. Only the CLI may generate a password.
+func (s *Store) ProvisionAdmin(loadPreset func() (string, error), webSetup, writeFile bool) (string, error) {
 	tx, e := s.Begin()
 	if e != nil {
 		return "", e
@@ -284,11 +295,16 @@ func (s *Store) InitAdmin(password string, writeFile bool) (string, error) {
 	if exists {
 		return "", s.closeAdminSetup(tx)
 	}
+	password, e := loadPreset()
+	if e != nil {
+		return "", e
+	}
+	if webSetup && password == "" {
+		return "", s.prepareAdminSetup(tx)
+	}
 	generated := password == ""
 	if generated {
 		password = Token(24)
-	} else if len([]rune(password)) < 12 {
-		return "", errors.New("administrator password must have at least 12 characters")
 	}
 	if _, e = tx.Exec("INSERT INTO users(username,password_hash,role,created_at,must_change_password) VALUES('admin',?,'admin',?,?)", HashPassword(password), time.Now().Format(time.DateTime), generated); e != nil {
 		return "", e

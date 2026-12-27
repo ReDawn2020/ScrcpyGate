@@ -472,7 +472,7 @@ def verified_redawn_settings(url: str, secret: object, settings: dict) -> dict:
     """Stage a complete verified pair for either save or setup; no DB writes here."""
     result, secret = _redawn_probe(url, secret, settings)
     if not result.get("ok"):
-        raise ConnectionCheckError(result.get("state") or "unreachable")
+        raise ConnectionCheckError(redawn.connection_failure(result.get("state")))
     if result.get("auth_required") is False:
         secret = ""  # Do not store an unused credential for a local, open WebUI.
     return {
@@ -487,8 +487,11 @@ def _save_redawn(payload: dict, changes: dict, clear_token: bool) -> None:
     settings = _settings(True, mode="redawn")
     raw = payload.get("base_url", payload.get("url"))
     if raw is not None and not isinstance(raw, str):
-        raise ValueError(INVALID_RUNTIME_URL_DETAIL)
-    url = settings["base_url"] if raw is None else runtime_url_candidates(raw.strip() or DEFAULT_URL)[0]
+        raise ConnectionCheckError("invalid_url")
+    try:
+        url = settings["base_url"] if raw is None else runtime_url_candidates(raw.strip() or DEFAULT_URL)[0]
+    except ValueError:
+        raise ConnectionCheckError("invalid_url") from None
     changed_url = url != settings["base_url"]
     secret = payload.get(WEBUI_PASSWORD_FIELD, UNSET)
     if ("api_token" in payload or "token" in payload or
@@ -500,8 +503,8 @@ def _save_redawn(payload: dict, changes: dict, clear_token: bool) -> None:
     elif secret is not UNSET or (enabled and (changed_url or "enabled" in payload or "mode" in payload)):
         try:
             changes.update(verified_redawn_settings(url, secret, settings))
-        except alas_secrets.AlasTokenError as exc:
-            raise ValueError("ALAS token encryption is not configured") from exc
+        except alas_secrets.AlasTokenError:
+            raise ConnectionCheckError("key_missing") from None
     storage.set_settings(changes)
 
 
@@ -667,7 +670,8 @@ def request_api(
     if not settings.get("enabled"):
         return None, 400, "ALAS control is disabled"
     if settings.get("token_error"):
-        return None, 503, "ALAS token encryption is unavailable"
+        payload = {"connection_state": "token_error"} if settings.get("mode") == "redawn" and path == "configs" else None
+        return payload, 503, "ALAS token encryption is unavailable"
     if settings.get("mode") == "redawn":
         if not settings.get("token_set"):
             return None, 400, "ALAS WebUI is not verified"
@@ -755,7 +759,10 @@ def list_configs(*, fresh: bool = False) -> dict:
     options = {"params": {"fresh": True}, "expected_mode": "redawn"} if fresh else {}
     payload, _, err = request_api("configs", timeout=2.0, **options)
     if err:
-        return {"ok": False, "configs": [], "error": err}
+        result = {"ok": False, "configs": [], "error": err}
+        if isinstance(payload, dict) and "connection_state" in payload:
+            result["connection_state"] = payload["connection_state"]
+        return result
     if not isinstance(payload, dict) or not isinstance(payload.get("configs"), list):
         return {"ok": False, "configs": [], "error": "ALAS API returned an invalid config catalog"}
     configs: list[str] = []

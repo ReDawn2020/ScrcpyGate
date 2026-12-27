@@ -40,6 +40,7 @@ class WebUI:
         self.tasks = {"alpha": "Exercise", "beta": "FutureTask"}
         self.actions = []
         self.health_checks = 0
+        self.reject_catalog = False
         self.values = {name: {task: {"Scheduler": {"Enable": False}} for task in TASKS} for name in self.states}
 
     async def http(self, path, headers):
@@ -69,7 +70,7 @@ class WebUI:
             if method == "auth.login" and params == {"password": self.password}:
                 authenticated = True
                 reply["result"] = {"authenticated": True}
-            elif not authenticated:
+            elif not authenticated or method == "instances.list" and self.reject_catalog:
                 reply.update(ok=False, error={"code": "UNAUTHORIZED", "message": "Authentication is required"})
             elif method in ('app.restart', 'update.status', 'update.check', 'update.apply', 'settings.remote', 'settings.ocrRestart'):
                 reply['result'] = {'fixture': method, 'params': params}
@@ -311,6 +312,37 @@ async def check_panel(admin, ui):
             wrong = {"config": "alpha", "device_id": rows[0]["device_id"], "standalone": "1"}
             assert (await viewer.get("/alas/embed/", params=wrong)).status_code == 403
             await check_visibility(admin, viewer, ui, rows[0]["device_id"])
+            return rows[0]["device_id"]
+
+
+async def check_credential_change(client, ui, form, device_id):
+    # A refusal after a successful login is not a password error.
+    ui.reject_catalog = True
+    probe = (await client.post(ADMIN + "/check", json={"mode": "redawn"})).raise_for_status()
+    assert probe.json()["state"] == "invalid_response"
+    ui.reject_catalog = False
+    ui.password = secrets.token_urlsafe(24)
+    for url in (ADMIN + "?refresh=1", "/api/admin/overview/alas?runtime=1"):
+        before = ui.health_checks
+        result = (await client.get(url)).raise_for_status()
+        assert ui.health_checks == before + 1, "repeated a rejected login for a saved binding"
+        assert form["webui_password"] not in result.text and ui.password not in result.text
+        data = result.json()
+        if url.startswith(ADMIN):
+            data = data["status"]
+            assert data["connection_state"] == "token_invalid"
+        assert not data["ok"] and data["status"] == "unknown" and not data["config_statuses"]
+        assert "beta" in data["bound_configs"]
+    selection = {"config": "beta", "device_id": device_id}
+    url = client.base_url.copy_with(scheme="ws", path=PROXY + "api/v1/ws", params=selection)
+    headers = {"Cookie": "; ".join(f"{k}={v}" for k, v in client.cookies.items())}
+    async with connect(str(url), origin=client.headers["Origin"], extra_headers=headers, close_timeout=2) as ws:
+        await asyncio.wait_for(ws.wait_closed(), 5)
+        assert ws.close_code == 4502 and ui.password not in ws.close_reason
+    saved = await client.put(ADMIN, json={**form, "webui_password": ui.password})
+    assert saved.raise_for_status().json()["status"]["connection_state"] == "connected"
+    async with panel(client, ui, **selection) as rpc:
+        assert await rpc("instances.list")
 
 
 async def check(go_binary):
@@ -336,7 +368,8 @@ async def check(go_binary):
             current = (await client.get("/api/alas/status?config=alpha")).raise_for_status().json()
             assert current["ok"] and (current["mode"], current["status"], current["task"]) == ("redawn", expected, task)
         assert ui.actions == ["scheduler.start", "scheduler.stop"]
-        await check_panel(client, ui)
+        device_id = await check_panel(client, ui)
+        await check_credential_change(client, ui, form, device_id)
     backend = "Go" if go_binary else "Python"
     print(f"{backend} ReDawn OK: login, save, health, catalog, start/stop, standalone panel, WS scopes and task rules")
 

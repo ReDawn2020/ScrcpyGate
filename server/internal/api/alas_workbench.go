@@ -26,7 +26,10 @@ func deviceAllowed(db interface{ QueryRow(string, ...any) *sql.Row }, user, id s
 }
 
 // configStatuses keeps a bounded pool and overall deadline for the administrator overview.
-func (s *Server) configStatuses(ctx context.Context, v runtimeSettings, selected M, groups ...[]string) []M {
+func (s *Server) configStatuses(ctx context.Context, v runtimeSettings, catalog runtimeCatalog, selected M, groups ...[]string) []M {
+	if v.activeClient().IsRedawn() && !catalog.ok {
+		return []M{}
+	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	var names []string
@@ -51,9 +54,17 @@ func (s *Server) configStatuses(ctx context.Context, v runtimeSettings, selected
 			for i := range jobs {
 				if names[i] == selected["config"] {
 					out[i] = M{"config": names[i], "status": selected["status"], "task": selected["task"], "ok": selected["ok"]}
-				} else {
-					out[i] = v.runtimeStatus(ctx, names[i])
+					continue
 				}
+				// Native rows were already checked by instances.list. Only an
+				// unfinished per-instance request is affected by the shared deadline.
+				if catalog.instances != nil || ctx.Err() == nil {
+					out[i] = v.overviewStatus(ctx, names[i], catalog)
+					if catalog.instances != nil || ctx.Err() == nil || out[i]["ok"] == true {
+						continue
+					}
+				}
+				out[i] = M{"config": names[i], "status": "unknown", "task": "", "ok": false}
 			}
 		})
 	}

@@ -89,8 +89,8 @@ func (s *Server) alasMatches(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	names, serials, ok := v.catalog(ctx, true)
-	if !ok || len(names) == 0 {
+	catalog := v.catalog(ctx, true)
+	if !catalog.ok || len(catalog.names) == 0 {
 		out["error"] = "ALAS_RUNTIME_CATALOG_EMPTY"
 		reply(w, 200, out)
 		return
@@ -118,10 +118,10 @@ func (s *Server) alasMatches(w http.ResponseWriter, r *http.Request) {
 		linked[strings.ToLower(a.Name)] = a.Device
 	}
 	truncated := false
-	for _, name := range names {
+	for _, name := range catalog.names {
 		// Native instances.list already contains the serial; do not fetch
 		// an entire (potentially sensitive) configuration for each instance.
-		serial := serials[name]
+		serial, _ := catalog.instances[name]["serial"].(string)
 		if !v.client.IsRedawn() {
 			data, code := v.client.Do(ctx, "config", name, "", nil)
 			truncated = code != 200 || data == nil
@@ -181,7 +181,7 @@ func (s *Server) alasMatches(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	out = M{"ok": true, "configs": len(names), "devices": count}
+	out = M{"ok": true, "configs": len(catalog.names), "devices": count}
 	if save {
 		out["admin"], out["created"], out["skipped"] = u.Name, created, skipped
 	} else {
@@ -295,19 +295,19 @@ func (s *Server) configFields(w http.ResponseWriter, r *http.Request) {
 
 // checkRuntimeHealth keeps a failed catalog from erasing the previous running baseline.
 func (s *Server) checkRuntimeHealth(ctx context.Context, v runtimeSettings, previous map[string]string) map[string]string {
-	names, _, ok := v.catalog(ctx, true)
-	if !ok {
+	catalog := v.catalog(ctx, true)
+	if !catalog.ok {
 		if v.client.IsRedawn() && ctx.Err() == nil && s.events != nil {
 			s.events.Write(audit.Event{User: "system", Action: "alas_health_check", Reason: "runtime_unavailable", Status: 503, Method: "SYSTEM"})
 		}
 		return previous
 	}
 	states := map[string]string{}
-	for _, name := range names {
+	for _, name := range catalog.names {
 		if ctx.Err() != nil {
 			return previous
 		}
-		st := v.runtimeStatus(ctx, name)
+		st := v.overviewStatus(ctx, name, catalog)
 		state, _ := st["status"].(string)
 		state = strings.ToLower(state)
 		states[name] = state
