@@ -307,11 +307,11 @@ ScrcpyGate 引导式安装与管理脚本
   ./deploy.sh --pull         更新源码构建的基础镜像后安装或更新
   ./deploy.sh --skip-build   显式复用已有 scrcpygate:local 镜像
 
-默认安装会拉取 ghcr.io/ange-katrina/scrcpygate:dev，并在启动前固定实际
-运行镜像的 digest。拉取失败不会回退源码构建。可在 .env 中设置
-SCRCPYGATE_IMAGE 为完整 tag 或 digest；直接指定 digest 时还必须设置
-SCRCPYGATE_UPDATE_IMAGE，避免更新通道被猜测。源码安装必须显式使用
---build-from-source；--pull 只刷新源码构建的基础镜像。
+ReDawnGate 默认从当前源码构建 Go 镜像 scrcpygate:local，不猜测发布通道。
+更新源码后使用 --build-from-source 重建；--pull 同时刷新基础镜像。
+显式提供 SCRCPYGATE_IMAGE 或 SCRCPYGATE_UPDATE_IMAGE 时，安装器按指定来源
+拉取发布镜像并固定实际运行的 digest；失败不切换来源。直接指定 digest 时
+还必须设置 SCRCPYGATE_UPDATE_IMAGE。请先确认镜像与本分支兼容。
 
 更新到已发布的镜像:
   ./deploy.sh --update [--image <引用>] [--skip-update-backup]
@@ -321,7 +321,7 @@ SCRCPYGATE_UPDATE_IMAGE，避免更新通道被猜测。源码安装必须显式
       拉取失败或健康检查不通过时保留配置与数据，自动回滚到更新前的镜像，
       不会退回源码构建。--image 支持 tag（ghcr.io/owner/scrcpygate:v1.2.3）
       或 digest（ghcr.io/owner/scrcpygate@sha256:...）；默认取 .env 的
-      SCRCPYGATE_UPDATE_IMAGE，未设置时沿用当前非 digest 镜像；全新部署默认使用 :dev。
+      SCRCPYGATE_UPDATE_IMAGE，未设置时沿用当前非 digest 的发布镜像。
       成功后记住所选目标；以后直接 --update 即可继续跟随该 tag（dev / edge / latest）。
       菜单输入 s 可切换 GHCR 官方、南京大学国内镜像或自定义镜像源；保存完整目标地址。
       管理菜单可自动查询 GHCR 版本并按编号选择，也可手动输入；确认后才更新。
@@ -329,7 +329,7 @@ SCRCPYGATE_UPDATE_IMAGE，避免更新通道被猜测。源码安装必须显式
 
 服务管理:
   ./deploy.sh --start | --stop | --restart
-  预构建镜像支持 SCRCPYGATE_NETWORK_MODE=bridge、ws（仅 TCP）或 host，切换需 --restart
+  支持 SCRCPYGATE_NETWORK_MODE=bridge、ws（仅 TCP）或 host，切换需 --restart
   --compose --env-file ports.env config  在项目 .env 上叠加端口文件后运行 Compose
   ./deploy.sh --status | --logs [行数] | --reset-admin
   ./deploy.sh --uninstall [--purge]   卸载服务；默认保留数据和配置
@@ -746,12 +746,22 @@ load_settings() {
   ALAS_ALLOWED_CIDRS=${ALAS_ALLOWED_CIDRS:-}
   NOTIFICATION_ALLOWED_HOSTS=${NOTIFICATION_ALLOWED_HOSTS:-}
   SCRCPYGATE_HEALTH_TIMEOUT=${SCRCPYGATE_HEALTH_TIMEOUT:-90}
-  SCRCPYGATE_WS_MAX_SIZE=${SCRCPYGATE_WS_MAX_SIZE:-65536}
   PYTHON_IMAGE=${PYTHON_IMAGE:-$DEFAULT_PYTHON_IMAGE}
   SCRCPYGATE_PYTHON_IMAGE_MIRRORS=${SCRCPYGATE_PYTHON_IMAGE_MIRRORS:-$DEFAULT_PYTHON_IMAGE_MIRRORS}
   SCRCPYGATE_REGISTRY_IP_FAMILY=${SCRCPYGATE_REGISTRY_IP_FAMILY:-auto}
   SCRCPYGATE_REGISTRY_CONNECT_TIMEOUT_SECONDS=${SCRCPYGATE_REGISTRY_CONNECT_TIMEOUT_SECONDS:-8}
   SCRCPYGATE_IMAGE_PULL_TIMEOUT_SECONDS=${SCRCPYGATE_IMAGE_PULL_TIMEOUT_SECONDS:-120}
+}
+
+validate_ws_limit() {
+  # The Go service sets a protocol-specific limit even without a global ceiling.
+  case "$SCRCPYGATE_WS_MAX_SIZE" in
+    '') return 0 ;;
+    *[!0-9]*) die "SCRCPYGATE_WS_MAX_SIZE must be an integer" ;;
+  esac
+  if ! [ "$SCRCPYGATE_WS_MAX_SIZE" -ge 1024 ] || ! [ "$SCRCPYGATE_WS_MAX_SIZE" -le 67108864 ]; then
+    die "SCRCPYGATE_WS_MAX_SIZE must be between 1024 and 67108864 bytes"
+  fi
 }
 
 validate_settings() {
@@ -767,12 +777,7 @@ validate_settings() {
   if [ "$SCRCPYGATE_HEALTH_TIMEOUT" -lt 10 ] || [ "$SCRCPYGATE_HEALTH_TIMEOUT" -gt 600 ]; then
     die "SCRCPYGATE_HEALTH_TIMEOUT must be between 10 and 600 seconds"
   fi
-  case "$SCRCPYGATE_WS_MAX_SIZE" in
-    ''|*[!0-9]*) die "SCRCPYGATE_WS_MAX_SIZE must be an integer" ;;
-  esac
-  if [ "$SCRCPYGATE_WS_MAX_SIZE" -lt 1024 ] || [ "$SCRCPYGATE_WS_MAX_SIZE" -gt 67108864 ]; then
-    die "SCRCPYGATE_WS_MAX_SIZE must be between 1024 and 67108864 bytes"
-  fi
+  validate_ws_limit
   case "$PYTHON_IMAGE" in
     ''|*[[:space:]]*) die "PYTHON_IMAGE must be a single image reference" ;;
   esac
@@ -876,20 +881,11 @@ validate_production_boundary() {
   [ "$ALLOW_MISSING_WEBSOCKET_ORIGIN" = false ] || die "生产边界要求 ALLOW_MISSING_WEBSOCKET_ORIGIN=false"
   [ "$SESSION_COOKIE_SECURE" = true ] || die "HTTPS 生产边界要求 SESSION_COOKIE_SECURE=true"
   [ "$ENABLE_API_DOCS" = false ] || die "生产边界要求 ENABLE_API_DOCS=false"
-  case "$SCRCPYGATE_WS_MAX_SIZE" in
-    ''|*[!0-9]*) die "SCRCPYGATE_WS_MAX_SIZE must be an integer" ;;
-  esac
-  if [ "$SCRCPYGATE_WS_MAX_SIZE" -lt 1024 ] || [ "$SCRCPYGATE_WS_MAX_SIZE" -gt 67108864 ]; then
-    die "SCRCPYGATE_WS_MAX_SIZE must be between 1024 and 67108864 bytes"
-  fi
+  validate_ws_limit
 
   [ "$TRUST_PROXY" = true ] || die "WAF 终止 TLS 时必须设置 TRUST_PROXY=true"
   valid_production_proxy_list "$TRUSTED_PROXY_IPS" || die "TRUSTED_PROXY_IPS 必须是非空且不能覆盖全部地址空间的 IP/CIDR 列表"
   [ "$WEB_SCRCPY_BIND" = 127.0.0.1 ] || die "生产边界要求 WEB_SCRCPY_BIND=127.0.0.1"
-  grep -Eq -- '--workers[[:space:]]+1([[:space:]]|$)' docker-entrypoint.sh \
-    || die "docker-entrypoint.sh 未固定为单 worker"
-  grep -Eq -- '--ws-max-size[[:space:]]+"\$max_size"' docker-entrypoint.sh \
-    || die "docker-entrypoint.sh 未统一使用 SCRCPYGATE_WS_MAX_SIZE"
   validate_env_file_permissions
 
   [ -n "$ALAS_ALLOWED_CIDRS" ] || die "生产边界要求 ALAS_ALLOWED_CIDRS 使用 ReDawnUI 固定地址"
@@ -1744,11 +1740,28 @@ set_compose_file_for_mode() {
 }
 
 set_install_compose_file() {
-  if [ "$build_from_source" = true ] || [ "$skip_build" = true ]; then
-    set_compose_file_for_mode source
-  else
-    set_compose_file_for_mode image
+  install_image=${SCRCPYGATE_IMAGE:-$(dotenv_value SCRCPYGATE_IMAGE)}
+  install_channel=${SCRCPYGATE_UPDATE_IMAGE:-$(dotenv_value SCRCPYGATE_UPDATE_IMAGE)}
+  if [ -z "$install_image$install_channel" ] || [ "$install_image" = scrcpygate:local ]; then
+    build_from_source=true
   fi
+  if [ "$build_from_source" = true ] || [ "$skip_build" = true ]; then
+    case "$install_image" in
+      scrcpygate:rollback-*) die "禁止覆盖回滚镜像；请先备份配置并清除回滚镜像引用" ;;
+      ''|scrcpygate:*) ;;
+      *) die "源码构建与已配置的 SCRCPYGATE_IMAGE 冲突；请先备份配置并清除发布镜像引用" ;;
+    esac
+    if [ "$skip_build" != true ]; then
+      [ -f "$SCRIPT_DIR/Dockerfile" ] && [ -f "$SCRIPT_DIR/server/cmd/scrcpygate/main.go" ] && [ -f "$SCRIPT_DIR/compose.build.yaml" ] \
+        || die "缺少 ReDawnGate 构建源码；请使用完整源码、--skip-build 复用本地镜像或显式配置兼容的 SCRCPYGATE_IMAGE"
+      if [ "$(deployment_network_mode)" = bridge ]; then
+        set_compose_file_for_mode source
+        return 0
+      fi
+    fi
+  fi
+  # host/ws start with their own network file after the separate build step.
+  set_compose_file_for_mode image
 }
 
 image_reference_is_digest() {
@@ -1785,16 +1798,14 @@ runtime_image_ref() {
     printf '%s\n' "$DEPLOY_IMAGE_REF"
   elif [ -n "${SCRCPYGATE_IMAGE:-}" ]; then
     printf '%s\n' "$SCRCPYGATE_IMAGE"
-  elif [ "${DEPLOY_COMPOSE_MODE:-image}" = source ]; then
-    printf '%s\n' "scrcpygate:local"
   else
-    printf '%s\n' "ghcr.io/ange-katrina/scrcpygate:dev"
+    printf '%s\n' "scrcpygate:local"
   fi
 }
 
 application_image_source() {
-  configured_image=$(dotenv_value SCRCPYGATE_IMAGE)
-  update_source=$(dotenv_value SCRCPYGATE_UPDATE_IMAGE)
+  configured_image=${SCRCPYGATE_IMAGE:-$(dotenv_value SCRCPYGATE_IMAGE)}
+  update_source=${SCRCPYGATE_UPDATE_IMAGE:-$(dotenv_value SCRCPYGATE_UPDATE_IMAGE)}
   if [ -n "$configured_image" ] && image_reference_is_digest "$configured_image" && [ -n "$update_source" ]; then
     printf '%s\n' "$update_source"
   elif [ -n "$configured_image" ]; then
@@ -1802,7 +1813,7 @@ application_image_source() {
   elif [ -n "$update_source" ]; then
     printf '%s\n' "$update_source"
   else
-    printf '%s\n' "ghcr.io/ange-katrina/scrcpygate:dev"
+    die "未指定发布镜像；请使用完整源码构建或显式设置 SCRCPYGATE_IMAGE"
   fi
 }
 
@@ -1833,28 +1844,19 @@ pin_pulled_application_image() {
 
 prepare_application_image() {
   if [ "$build_from_source" = true ] || [ "$skip_build" = true ]; then
-    if [ "$skip_build" = true ]; then
-      docker image inspect scrcpygate:local >/dev/null 2>&1 \
-        || die "scrcpygate:local 不存在，请使用 --build-from-source 构建"
-      SCRCPYGATE_IMAGE=scrcpygate:local
-      export SCRCPYGATE_IMAGE
-      DEPLOY_IMAGE_REF=scrcpygate:local
-      success_msg "复用镜像 scrcpygate:local"
-    else
-      build_image
-      DEPLOY_IMAGE_REF=scrcpygate:local
-      SCRCPYGATE_IMAGE=scrcpygate:local
-      export SCRCPYGATE_IMAGE
-    fi
+    SCRCPYGATE_IMAGE=${SCRCPYGATE_IMAGE:-scrcpygate:local}
+    export SCRCPYGATE_IMAGE
+    DEPLOY_IMAGE_REF=$SCRCPYGATE_IMAGE
+    build_image
     return 0
   fi
 
-  configured_image=$(dotenv_value SCRCPYGATE_IMAGE)
-  configured_update_source=$(dotenv_value SCRCPYGATE_UPDATE_IMAGE)
+  configured_image=${SCRCPYGATE_IMAGE:-$(dotenv_value SCRCPYGATE_IMAGE)}
+  configured_update_source=${SCRCPYGATE_UPDATE_IMAGE:-$(dotenv_value SCRCPYGATE_UPDATE_IMAGE)}
   if [ -n "$configured_image" ] && image_reference_is_digest "$configured_image" && [ -z "$configured_update_source" ]; then
     die "当前运行镜像只有 digest，未配置 SCRCPYGATE_UPDATE_IMAGE；拒绝猜测更新通道"
   fi
-  application_source=$(application_image_source)
+  application_source=$(application_image_source) || die "未获取到有效的应用镜像来源"
   image_reference_is_registry "$application_source" \
     || die "预构建安装要求 GHCR ScrcpyGate 镜像引用: $(safe_display "$application_source")"
   panel_line "应用镜像来源" "$application_source"
@@ -2742,24 +2744,18 @@ select_python_image() {
 
 build_image() {
   if [ "$skip_build" = true ]; then
-    docker image inspect scrcpygate:local >/dev/null 2>&1 || die "scrcpygate:local 不存在，请不要使用 --skip-build"
-    success_msg "复用镜像 scrcpygate:local"
-  elif [ "$pull_images" = true ]; then
-    select_python_image
-    log "正在更新基础镜像并构建 ScrcpyGate..."
-    if ! compose build --pull; then
-      error_msg "镜像构建失败；已收集诊断信息"
-      show_diagnostics
-      die "镜像构建失败；请检查上方构建日志"
-    fi
-  else
-    select_python_image
-    log "正在构建 ScrcpyGate..."
-    if ! compose build; then
-      error_msg "镜像构建失败；已收集诊断信息"
-      show_diagnostics
-      die "镜像构建失败；请检查上方构建日志"
-    fi
+    docker image inspect "$SCRCPYGATE_IMAGE" >/dev/null 2>&1 || die "本地镜像不存在，请使用 --build-from-source 构建"
+    success_msg "复用镜像 $(safe_display "$SCRCPYGATE_IMAGE")"
+    return 0
+  fi
+  select_python_image
+  set -- -f "$SCRIPT_DIR/compose.build.yaml" build
+  if [ "$pull_images" = true ]; then set -- "$@" --pull; fi
+  log "正在从源码构建 ReDawnGate Go 镜像..."
+  if ! compose "$@"; then
+    error_msg "镜像构建失败；已收集诊断信息"
+    show_diagnostics
+    die "镜像构建失败；请检查上方构建日志"
   fi
 }
 
@@ -2832,7 +2828,7 @@ initialize_admin() {
   fi
   log "正在应用预设的管理员密码（已有账号不变）..."
   export INITIAL_ADMIN_PASSWORD
-  compose run --rm --no-deps -e INITIAL_ADMIN_PASSWORD -e SCRCPYGATE_SHOW_GENERATED_PASSWORD=true scrcpygate python -m app.cli bootstrap-admin >/dev/null \
+  compose run --rm --no-deps -e INITIAL_ADMIN_PASSWORD -e SCRCPYGATE_SHOW_GENERATED_PASSWORD=true scrcpygate bootstrap-admin >/dev/null \
     || die "管理员初始化失败"
   unset INITIAL_ADMIN_PASSWORD
 }
@@ -2980,7 +2976,12 @@ configure_and_install_flow() {
     panel_line_raw "访问地址" "$PUBLIC_BASE_URL"
     panel_line_raw "监听" "${WEB_SCRCPY_BIND}:${WEB_SCRCPY_PORT}"
     panel_line_raw "数据目录" "$WEB_SCRCPY_DATA_HOST"
-    panel_line "将执行" "拉取预构建应用镜像 → 按配置应用预设账号 → 启动容器并等待健康检查"
+    if [ "$build_from_source" = true ]; then
+      panel_line "应用镜像" "从当前源码构建 ReDawnGate Go 镜像"
+    else
+      panel_line "应用镜像" "拉取显式配置的发布镜像"
+    fi
+    panel_line "将执行" "准备镜像 → 按配置应用预设账号 → 启动容器并等待健康检查"
     print_rule
     if ! prompt_confirm_no "开始安装？"; then
       warn_msg "配置已保存，已取消安装；稍后可用“使用当前配置安装/更新”或 ./deploy.sh --install 继续"
@@ -3015,7 +3016,7 @@ install_service() {
     *) initialize_admin ;;
   esac
   log "正在启动 ScrcpyGate..."
-  compose_up_checked -d
+  compose_up_checked -d --no-build --pull never
   wait_for_health
   success_msg "安装/更新完成：$(display_url "$PUBLIC_BASE_URL")"
   log "  状态: docker compose ps"
@@ -3248,9 +3249,9 @@ default_update_image() {
     die "当前运行镜像只有 digest，未配置 SCRCPYGATE_UPDATE_IMAGE；拒绝猜测更新通道"
   fi
   case "$configured_image" in
-    scrcpygate:*) die "当前运行的是本地源码镜像，请使用 --image 明确指定已发布镜像" ;;
+    ''|scrcpygate:*) die "本地源码部署请更新源码后使用 --build-from-source；切换发布镜像需使用 --image 明确指定" ;;
   esac
-  printf '%s\n' "${configured_image:-ghcr.io/ange-katrina/scrcpygate:dev}"
+  printf '%s\n' "$configured_image"
 }
 
 # Discover public image tags, not Git tags: a source tag may not have a
@@ -3385,7 +3386,7 @@ select_update_registry() {
 
 select_update_image() {
   UPDATE_IMAGE=""
-  menu_default_image=$(default_update_image)
+  menu_default_image=$(default_update_image) || return 1
   menu_registry=ghcr.io
   case "$menu_default_image" in
     */ange-katrina/scrcpygate:*|*/ange-katrina/scrcpygate@sha256:*)
@@ -3411,7 +3412,7 @@ select_update_image() {
       menu_reload_images=false
     fi
     menu_group "更新目标"
-    menu_item 1 "使用默认目标（配置优先，未设置则 dev；可用性以拉取结果为准）" "$C_CYAN"
+    menu_item 1 "使用默认目标（配置优先，可用性以拉取结果为准）" "$C_CYAN"
     menu_image_index=2
     while IFS= read -r menu_image_ref; do
       [ -n "$menu_image_ref" ] || continue
@@ -3758,16 +3759,15 @@ show_logs() {
 # 与 reset-admin 同样走「运行中就用 exec，否则用一次性容器」，
 # 这样即使服务起不来（例如管理员把自己封了导致后台进不去）也能恢复。
 ban_cli() {
-  # $1..: python -m app.cli 之后的参数
   prepare_deployment
   prepare_data_directory
   ensure_data_permissions
   container_state=$(docker inspect --format '{{.State.Status}}' scrcpygate 2>/dev/null || true)
   if [ "$container_state" = running ]; then
-    compose exec -T scrcpygate python -m app.cli "$@"
+    compose exec -T scrcpygate /app/bin/scrcpygate "$@"
   else
     warn_msg "容器未运行，将使用一次性容器执行"
-    compose run --rm --no-deps scrcpygate python -m app.cli "$@"
+    compose run --rm --no-deps scrcpygate "$@"
   fi
 }
 
@@ -3821,10 +3821,10 @@ reset_admin() {
   ensure_data_permissions
   container_state=$(docker inspect --format '{{.State.Status}}' scrcpygate 2>/dev/null || true)
   if [ "$container_state" = running ]; then
-    reset_output=$(compose exec -T -e SCRCPYGATE_SHOW_GENERATED_PASSWORD=true scrcpygate python -m app.cli reset-admin) || die "管理员密码重置失败"
+    reset_output=$(compose exec -T -e SCRCPYGATE_SHOW_GENERATED_PASSWORD=true scrcpygate /app/bin/scrcpygate reset-admin) || die "管理员密码重置失败"
   else
     warn_msg "容器未运行，将使用一次性容器执行重置"
-    reset_output=$(compose run --rm --no-deps -e SCRCPYGATE_SHOW_GENERATED_PASSWORD=true scrcpygate python -m app.cli reset-admin) || die "管理员密码重置失败"
+    reset_output=$(compose run --rm --no-deps -e SCRCPYGATE_SHOW_GENERATED_PASSWORD=true scrcpygate reset-admin) || die "管理员密码重置失败"
   fi
   if ! password=$(parse_single_output_line "$reset_output"); then
     die "管理员密码重置返回了无法识别的多行输出"
@@ -4418,12 +4418,12 @@ check_service() {
   else
     panel_line "容器" "未创建"
   fi
-  check_image_ref=$(dotenv_value SCRCPYGATE_IMAGE)
-  check_image_ref=${check_image_ref:-ghcr.io/ange-katrina/scrcpygate:dev}
+  check_image_ref=${SCRCPYGATE_IMAGE:-$(dotenv_value SCRCPYGATE_IMAGE)}
+  check_image_ref=${check_image_ref:-scrcpygate:local}
   if docker image inspect "$check_image_ref" >/dev/null 2>&1; then
     panel_line "应用镜像" "$(safe_display "$check_image_ref") 已存在"
   else
-    panel_line "应用镜像" "$(safe_display "$check_image_ref") 尚未拉取"
+    panel_line "应用镜像" "$(safe_display "$check_image_ref") 尚未构建或拉取"
   fi
   if [ -f .env ]; then
     alas_origin=$(dotenv_value ALAS_EMBED_ORIGIN)
@@ -4460,10 +4460,10 @@ token_cli() {
     running|restarting|paused)
       # Use the existing single instance when it is running; a second Compose
       # container could race on SQLite during a credential migration.
-      compose exec -T scrcpygate python -m app.cli "$@"
+      compose exec -T scrcpygate /app/bin/scrcpygate "$@"
       ;;
     *)
-      compose run --rm --no-deps scrcpygate python -m app.cli "$@"
+      compose run --rm --no-deps scrcpygate "$@"
       ;;
   esac
 }

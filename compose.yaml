@@ -2,7 +2,8 @@ name: scrcpygate
 
 services:
   scrcpygate:
-    image: ${SCRCPYGATE_IMAGE:-ghcr.io/ange-katrina/scrcpygate:dev}
+    # Build the local Go image with compose.build.yaml before using the runtime files.
+    image: ${SCRCPYGATE_IMAGE:-scrcpygate:local}
     container_name: scrcpygate
     env_file:
       - path: .env
@@ -77,7 +78,7 @@ services:
       # Compose 2.24.0 misformats integer env values across nested extends.
       WEB_SCRCPY_INTERNAL_PORT: "5000"
       SG_RTC_UDP_PORT: ${SG_RTC_UDP_PORT:-5001}
-      SCRCPYGATE_IMAGE: ${SCRCPYGATE_IMAGE:-ghcr.io/ange-katrina/scrcpygate:dev}
+      SCRCPYGATE_IMAGE: ${SCRCPYGATE_IMAGE:-scrcpygate:local}
       SCRCPYGATE_VERSION: ${SCRCPYGATE_VERSION:-}
       # 首次初始化、访问边界及空值需回退的配置。
       INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-}
@@ -92,7 +93,7 @@ services:
       ALAS_TOKEN_ENCRYPTION_KEY:
       ALAS_TOKEN_ENCRYPTION_KEY_PREVIOUS:
       ALAS_TOKEN_ENCRYPTION_KEY_FILE: /app/data/.alas-token-encryption-key
-      SCRCPYGATE_WS_MAX_SIZE: ${SCRCPYGATE_WS_MAX_SIZE:-65536}
+      SCRCPYGATE_WS_MAX_SIZE: ${SCRCPYGATE_WS_MAX_SIZE:-}
       GEO_DATABASE_DIR: ${GEO_DATABASE_DIR:-/app/data/geoip}
       # 仅指定容器默认策略，运行参数由应用统一解析。
       SCRCPYGATE_COMPOSE_DEFAULTS: "true"

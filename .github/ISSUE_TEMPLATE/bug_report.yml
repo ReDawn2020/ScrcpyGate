@@ -23,7 +23,7 @@ body:
         - Docker Compose (bridge)
         - Docker Compose (host network)
         - docker run
-        - Python / Uvicorn
+        - Go executable
     validations:
       required: true
   - type: textarea

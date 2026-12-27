@@ -1,4 +1,4 @@
-# Prebuilt image, HTTP/WebSocket only. No UDP publication or WebRTC helper.
+# Local or explicitly selected image, HTTP/WebSocket only. No UDP publication or WebRTC helper.
 name: scrcpygate
 services:
   scrcpygate:

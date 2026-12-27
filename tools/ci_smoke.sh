@@ -19,22 +19,27 @@ check_running() {
             && curl --fail --silent --max-time 5 "$base_url/healthz" >/dev/null \
             && curl --fail --silent --max-time 5 "$base_url/login" >/dev/null; then
             [ "$(docker exec "$name" id -u)" != 0 ]
-            docker exec -e EXPECTED_VERSION="${EXPECTED_VERSION:-}" "$name" python -c '
+            docker exec "$name" /app/bin/scrcpygate healthcheck
+            version=$(docker exec "$name" /app/bin/scrcpygate version)
+            docker exec -e GO_VERSION_OUTPUT="$version" -e EXPECTED_VERSION="${EXPECTED_VERSION:-}" "$name" python -B -c '
 import os, shutil, subprocess
+from importlib.util import find_spec
 from pathlib import Path
-from adb_manager import ADBManager
-from app.version import get_version, validate_version
-version = validate_version(Path("/app/VERSION").read_text().strip())
-assert get_version() == version
+import workers.onepush.sender
+assert Path("/proc/1/cmdline").read_bytes().split(b"\0")[:2] == [b"/app/bin/scrcpygate", b"serve"]
+version = Path("/app/VERSION").read_text().strip()
+assert version and os.environ["GO_VERSION_OUTPUT"] == version
 if os.environ.get("EXPECTED_VERSION"):
     assert version == os.environ["EXPECTED_VERSION"]
-adb = ADBManager().adb_path
-assert adb == shutil.which("adb") and os.access(adb, os.X_OK)
+adb = shutil.which("adb")
+assert adb and os.access(adb, os.X_OK)
 subprocess.run([adb, "version"], check=True, stdout=subprocess.DEVNULL)
+assert not Path("/app/app/main.py").exists()
+assert find_spec("fastapi") is None and find_spec("uvicorn") is None
 assert not os.path.exists("/app/tools")
 assert not os.path.exists("/app/tests")
 assert "Apache License" in Path("/app/LICENSE").read_text()
-for notice in ("THIRD_PARTY.md", "adb/linux/NOTICE.txt", "static/vendor/JMUXER_LICENSE", "static/icons/LUCIDE_LICENSE"):
+for notice in ("THIRD_PARTY.md", "static/vendor/JMUXER_LICENSE", "static/icons/LUCIDE_LICENSE"):
     assert Path("/app", notice).stat().st_size > 0
 '
             return 0
@@ -90,4 +95,4 @@ from pathlib import Path
 snapshot = json.loads(Path("/app/data/.ci-identities.json").read_text())
 assert all(hashlib.sha256(Path(p).read_bytes()).hexdigest() == digest for p, digest in snapshot.items())
 '
-echo "Bridge, host-network and persisted identity smoke checks passed"
+echo "Go entrypoint, bridge, host-network and persisted identity smoke checks passed"

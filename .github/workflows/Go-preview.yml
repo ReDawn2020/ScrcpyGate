@@ -87,8 +87,10 @@ jobs:
             compose up -d --no-build --pull never --wait --wait-timeout 100 "$mode"
             python3 -m tools.smoke_go --container-port 15000
             compose exec -T "$mode" /app/bin/scrcpygate healthcheck
-            compose exec -T "$mode" python -m app.cli alas-token-status --check | python3 -c 'import json,sys; assert json.load(sys.stdin)["current_key_valid"]'
+            compose exec -T "$mode" /app/bin/scrcpygate alas-token-status --check | python3 -c 'import json,sys; assert json.load(sys.stdin)["current_key_valid"]'
             if [ "$mode" = bridge ]; then
+              # Old docker exec clients still reach the Go CLI, never a second server.
+              compose exec -T bridge python -m app.cli geo-status | python3 -c 'import json,sys; assert json.load(sys.stdin)["ok"]'
               compose exec -T bridge python -c 'import os, onepush, workers.onepush.sender; assert os.geteuid() != 0'
               compose exec -T bridge test -s /app/app/codec/codec-probe.jar
               compose exec -T bridge test -x /app/bin/sg-bridge

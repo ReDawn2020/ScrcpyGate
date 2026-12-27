@@ -37,16 +37,20 @@ RUN set -eu; \
       cp "$dir"/LICENSE* "/go-licenses/$name/"; \
     done
 
+# Keep the old target for isolated installations. Go owns the HTTP server;
+# Python supports OnePush, SQLite maintenance and the legacy CLI adapter.
 FROM ${PYTHON_IMAGE} AS go-preview
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    WEB_SCRCPY_INTERNAL_BIND=0.0.0.0 \
+    WEB_SCRCPY_BIND=0.0.0.0 \
     WEB_SCRCPY_DATA_DIR=/app/data \
     HOME=/app/data
 RUN apk add --no-cache android-tools libstdc++ curl && \
-    addgroup -S app && adduser -S -G app app && mkdir /app/data && chown app:app /app/data
+    addgroup -S app && adduser -S -G app app && mkdir -m 700 /app/data && chown app:app /app/data
 COPY workers/onepush/requirements.txt workers/onepush/
-RUN python -m pip install --no-cache-dir -r workers/onepush/requirements.txt
+ARG PIP_INDEX_URL
+RUN if [ -z "$PIP_INDEX_URL" ]; then unset PIP_INDEX_URL; fi; \
+    python -m pip install --no-cache-dir -r workers/onepush/requirements.txt
 COPY --from=go-build /src/scrcpygate /app/bin/scrcpygate
 COPY --from=go-build /go-licenses/ /app/licenses/server/
 COPY --from=rtc-build /src/build/rtc/ /app/bin/
@@ -56,64 +60,25 @@ COPY server/cmd/scrcpygate/cli.py app/cli.py
 COPY workers/onepush/ workers/onepush/
 COPY static/ static/
 COPY LICENSE THIRD_PARTY.md VERSION scrcpy-server scrcpy-server-auto-5.1 ./
+# Bake the verified release or development version into the same file the Go CLI reads.
+ARG SCRCPYGATE_VERSION
+RUN python - <<'PY'
+import os, re
+from pathlib import Path
+path = Path('VERSION')
+version = os.getenv('SCRCPYGATE_VERSION') or path.read_text().strip()
+number = r'(?:0|[1-9][0-9]*)'
+part = rf'(?:{number}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)'
+if len(version) > 127 or not re.fullmatch(rf'{number}\.{number}\.{number}(?:-{part}(?:\.{part})*)?', version):
+    raise ValueError('Invalid ScrcpyGate version')
+path.write_text(version + '\n')
+PY
 USER app
+LABEL io.scrcpygate.managed="true"
 EXPOSE 5000/tcp 5001/udp
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD ["/app/bin/scrcpygate", "healthcheck"]
 ENTRYPOINT ["/app/bin/scrcpygate"]
 CMD ["serve"]
 
-FROM ${PYTHON_IMAGE}
-
-# Local builds use VERSION; CI supplies a validated release/development version.
-ARG SCRCPYGATE_VERSION
-
-WORKDIR /app
-
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    APP_ENV=production \
-    WEB_SCRCPY_DATA_DIR=/app/data \
-    PATH="/app/venv/bin:$PATH" \
-    HOME=/app/data
-
-RUN apk add --no-cache android-tools libstdc++ libffi curl && \
-    addgroup -S app && \
-    adduser -S -G app app
-
-COPY requirements.txt .
-ARG PIP_INDEX_URL=
-RUN python -m venv /app/venv && \
-    . /app/venv/bin/activate && \
-    pip install --no-cache-dir --upgrade pip && \
-    if [ -n "$PIP_INDEX_URL" ]; then \
-      pip install --no-cache-dir -i "$PIP_INDEX_URL" -r requirements.txt; \
-    else \
-      pip install --no-cache-dir -r requirements.txt; \
-    fi
-
-COPY --from=rtc-build /src/build/rtc/ /app/bin/
-COPY --from=rtc-build /licenses/ /app/licenses/rtc/
-COPY app/ app/
-COPY workers/onepush/ workers/onepush/
-COPY static/ static/
-COPY LICENSE THIRD_PARTY.md VERSION ./
-COPY adb_manager.py scrcpy.py scrcpy-server scrcpy-server-auto-5.1 docker-entrypoint.sh ./
-COPY adb/linux/ adb/linux/
-
-RUN python -c 'import os; from pathlib import Path; from app.version import validate_version; p = Path("/app/VERSION"); value = os.environ.get("SCRCPYGATE_VERSION") or p.read_text().strip(); p.write_text(validate_version(value) + "\n", encoding="utf-8")'
-
-RUN mkdir -p /app/data /tmp && \
-    chmod +x /app/adb/linux/adb || true && \
-    chmod +x /app/docker-entrypoint.sh && \
-    chown -R app:app /app /tmp
-
-USER app
-# Scope opt-in dangling-image cleanup to this product. Keep rollback tags intact.
-LABEL io.scrcpygate.managed="true"
-EXPOSE 5000/tcp 5001/udp
-# 端口跟随 WEB_SCRCPY_PORT（宿主网络模式下容器直接绑宿主端口，默认 5000 不变）。
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD python -m app.container_health || exit 1
-
-CMD ["/app/docker-entrypoint.sh"]
+FROM go-preview AS go-runtime

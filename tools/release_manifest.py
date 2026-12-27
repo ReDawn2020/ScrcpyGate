@@ -20,7 +20,6 @@ ROOT_FILES = (
     "LICENSE",
     "THIRD_PARTY.md",
     "VERSION",
-    "adb_manager.py",
     "compose.go.yaml",
     "compose.host.yaml",
     "compose.unpublished.yaml",
@@ -31,8 +30,6 @@ ROOT_FILES = (
     "compose.yaml",
     "config.example.yaml",
     "deploy.sh",
-    "docker-entrypoint.sh",
-    "requirements.txt",
     "scrcpy-server",
     "scrcpy-server-auto-5.1",
     "rtc/README.md",
@@ -46,9 +43,8 @@ ROOT_FILES = (
     "rtc/bridge.go",
     "rtc/gateway.go",
     "rtc/media.go",
-    "scrcpy.py",
 )
-ROOT_DIRECTORIES = ("app", "static", "adb/linux", "server", "workers/onepush")
+ROOT_DIRECTORIES = ("app/codec", "static", "server", "workers/onepush")
 SKIPPED_NAMES = {"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"}
 FORBIDDEN_NAMES = {
     ".geo-credentials.json",

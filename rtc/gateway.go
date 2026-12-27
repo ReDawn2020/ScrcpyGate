@@ -121,8 +121,8 @@ type capture struct {
 	commands chan message
 }
 
-// One stdin/stdout pair per ASGI process. The stream ID and request ID are
-// generated in Python. The individual mirror sockets remain token protected.
+// The Go gateway multiplexes stream and request IDs on one stdin/stdout pair.
+// The individual mirror sockets remain token protected.
 func runGateway(ctx context.Context) error {
 	mux, err := gatewayMux()
 	if err != nil {

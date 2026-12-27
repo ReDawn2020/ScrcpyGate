@@ -32,7 +32,7 @@ class ReleaseManifestChecks(unittest.TestCase):
         docker.chmod(0o700)
         self.env = {**os.environ, "PATH": str(bindir) + os.pathsep + os.environ["PATH"],
                     "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-        for name in {*release_manifest.ROOT_FILES, *LAN_INPUTS, ".gitignore",
+        for name in {*release_manifest.ROOT_FILES, *LAN_INPUTS, ".gitignore", "app/unrelated.txt",
                      *(f"{d}/input.txt" for d in release_manifest.ROOT_DIRECTORIES)}:
             path = self.repo / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -57,17 +57,19 @@ class ReleaseManifestChecks(unittest.TestCase):
         return {item["path"] for item in json.loads(self.output.read_text())["files"]}
 
     def test_lan_preset_and_build_tools_are_manifest_inputs(self):
-        self.assertTrue((LAN_INPUTS | {"compose.go.yaml"}) <= self.manifest_paths())
+        paths = self.manifest_paths()
+        self.assertTrue((LAN_INPUTS | {"compose.go.yaml", "server/input.txt", "workers/onepush/input.txt"}) <= paths)
+        self.assertNotIn("app/unrelated.txt", paths)
 
     def test_clean_status_does_not_admit_ignored_files(self):
-        (self.repo / "app/operator.local").write_text("synthetic local-only marker")
+        (self.repo / "app/codec/operator.local").write_text("synthetic local-only marker")
         self.assertEqual(self.git("status", "--porcelain").stdout, "")
         paths = self.manifest_paths()
-        self.assertIn("app/input.txt", paths)
-        self.assertNotIn("app/operator.local", paths)
+        self.assertIn("app/codec/input.txt", paths)
+        self.assertNotIn("app/codec/operator.local", paths)
 
     def test_modified_checkout_still_rejected(self):
-        (self.repo / "app/input.txt").write_text("changed\n")
+        (self.repo / "server/input.txt").write_text("changed\n")
         result = self.manifest()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("a clean git worktree", result.stderr)

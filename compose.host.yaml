@@ -1,9 +1,7 @@
 # 宿主网络变体：容器直接使用宿主的网络栈，没有 ports: 映射。
 #
-#   docker compose -f compose.host.yaml up -d --pull always
-#
-# For an explicit source build, use compose.build.yaml as the base and add the
-# host-network overrides in a separate operator-managed Compose file.
+#   docker compose -f compose.build.yaml build
+#   docker compose -f compose.host.yaml up -d --pull never
 #
 # 什么时候用它：
 #   * 想让容器复用宿主已有的 adb server（宿主 `adb devices` 能看到 USB 直连的手机），

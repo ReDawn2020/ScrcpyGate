@@ -73,9 +73,9 @@ def check(root, image, mode, port):
     file = "compose.yaml" if mode == "bridge" else f"compose.{mode}.yaml"
     (root / "ci.yaml").write_text(f"services:\n  scrcpygate:\n    container_name: {project}\n")
 
-    def compose(*args, capture=False):
+    def compose(*args, capture=False, stdin=None):
         cmd = ["docker", "compose", "-p", project, "-f", file, "-f", "ci.yaml", *args]
-        return subprocess.run(cmd, cwd=root, env=env, check=True, text=True,
+        return subprocess.run(cmd, cwd=root, env=env, check=True, text=True, input=stdin,
                               stdout=subprocess.PIPE if capture else None).stdout
 
     def inside(code):
@@ -87,7 +87,7 @@ def check(root, image, mode, port):
 
     def owner(user):
         subprocess.run(["docker", "run", "--rm", "--user", "0", "-v", f"{data}:/data",
-                        image, "chown", "-R", user, "/data"], check=True)
+                        "--entrypoint", "chown", image, "-R", user, "/data"], check=True)
 
     probe = "from pathlib import Path; p=Path('/app/data/admin_setup_code.txt'); "
     print(f"Checking {file}: fresh data", flush=True)
@@ -96,12 +96,19 @@ def check(root, image, mode, port):
             candidate = env.pop("SCRCPYGATE_IMAGE")
             defaults = json.loads(compose("config", "--format", "json", capture=True))
             service = defaults["services"]["scrcpygate"]
-            if service["image"] != "ghcr.io/ange-katrina/scrcpygate:dev" or "build" in service:
-                raise RuntimeError("Default deployment must use the prebuilt dev image")
+            if service["image"] != "scrcpygate:local" or "build" in service:
+                raise RuntimeError("Default Compose deployment must select the local image")
             env["SCRCPYGATE_IMAGE"] = candidate
         if source:
+            config = json.loads(compose("config", "--format", "json", capture=True))
+            if config["services"]["scrcpygate"]["build"].get("target") != "go-runtime":
+                raise RuntimeError("Source builds must use the Go runtime target")
             compose("build")
         owner("app:app")
+        version = compose("run", "--rm", "--no-deps", "-T", "scrcpygate", "version", capture=True)
+        expected = (root / "VERSION").read_text().strip() if source else os.environ["EXPECTED_VERSION"]
+        if version.strip() != expected:
+            raise RuntimeError("Unexpected Go CLI version")
         start()
         password = configured or secrets.token_urlsafe(24)
         if configured:
@@ -110,7 +117,8 @@ def check(root, image, mode, port):
             code = inside(probe + "assert p.stat().st_mode & 0o777 == 0o600; print(p.read_text())")
             if not code:
                 raise RuntimeError("Empty setup code")
-            inside("from app import storage; assert not storage.init_db()")
+            inside("import sqlite3; db = sqlite3.connect('file:/app/data/webscrcpy.db?mode=ro', uri=True); "
+                   "assert not db.execute('SELECT 1 FROM users LIMIT 1').fetchone()")
         print(f"Checking {file}: recreate before login", flush=True)
         start()
         if not configured:
@@ -121,7 +129,7 @@ def check(root, image, mode, port):
         if mode == "host":
             authenticate(base, password)
             password = compose("exec", "-T", "-e", "SCRCPYGATE_SHOW_GENERATED_PASSWORD=true",
-                               "scrcpygate", "python", "-m", "app.cli", "reset-admin",
+                               "scrcpygate", "/app/bin/scrcpygate", "reset-admin",
                                capture=True).strip()
             inside(probe + "assert not p.exists()")
         replacement = secrets.token_urlsafe(24)
@@ -137,6 +145,13 @@ def check(root, image, mode, port):
                 raise RuntimeError("Remembered login lost across container recreation")
         authenticate(base, replacement)
         authenticate(base, password, rejected=True)
+        if source:
+            reset = secrets.token_urlsafe(24)
+            output = compose("exec", "-T", "scrcpygate", "/app/bin/scrcpygate", "reset-admin", "--stdin",
+                             stdin=reset + "\n", capture=True)
+            if output.strip():
+                raise RuntimeError("Unexpected output from non-echoing reset")
+            authenticate(base, reset, forced=False)
     finally:
         try:
             compose("down", "--timeout", "10")

@@ -8,12 +8,11 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      target: go-runtime
       args:
         PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.12-alpine}
         PIP_INDEX_URL: ${PIP_INDEX_URL:-}
-    image: ${SCRCPYGATE_IMAGE:-scrcpygate:local}
-    environment:
-      SCRCPYGATE_IMAGE: ${SCRCPYGATE_IMAGE:-scrcpygate:local}
+    pull_policy: never
 
 networks:
   scrcpygate-net:

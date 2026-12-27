@@ -47,23 +47,40 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "24"
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: |
+            server/go.sum
+            rtc/go.sum
       - name: Install check dependencies
         run: python -m pip install -r requirements-dev.txt
       - name: Check source syntax and repository boundaries
         run: |
           python tools/ci.py check-files
-          python -m ruff check --no-cache app adb_manager.py scrcpy.py tools
+          python -m ruff check --no-cache tools workers rtc/check_lab.py server/cmd/scrcpygate/cli.py
+          python -m tools.export_panel --check
           while IFS= read -r -d '' file; do node --check "$file"; done < <(git ls-files -z 'static/*.js' 'static/**/*.js')
-          for file in deploy.sh docker-entrypoint.sh tools/*.sh; do sh -n "$file"; done
+          for file in deploy.sh tools/*.sh rtc/*.sh; do sh -n "$file"; done
           git diff --check
-      - name: Validate both Compose deployment modes
+      - name: Verify Go runtime, first login, notifications and native ReDawnUI
+        env:
+          SG_PYTHON_INTEROP: '1'
+          SG_RTC_INTEROP: '1'
+        run: |
+          go -C server test -mod=readonly ./...
+          go -C rtc test -mod=readonly ./...
+          go -C server build -mod=readonly -o "$RUNNER_TEMP/scrcpygate" ./cmd/scrcpygate
+          python tools/check_initial_setup.py --go "$RUNNER_TEMP/scrcpygate"
+          python tools/check_redawn_integration.py --go "$RUNNER_TEMP/scrcpygate"
+      - name: Validate Compose deployment modes
         run: |
           docker compose --env-file .env.example config --quiet
           docker compose --env-file .env.example -f compose.build.yaml config --quiet
           docker compose --env-file .env.example -f compose.host.yaml config --quiet
           docker compose --env-file .env.example -f compose.ws.yaml config --quiet
-      - name: Audit runtime dependencies
-        run: pip-audit -r requirements.txt --progress-spinner off
+      - name: Audit OnePush worker dependencies
+        run: pip-audit -r workers/onepush/requirements.txt --progress-spinner off
       - name: Install verified workflow and secret scanners
         env:
           GH_TOKEN: ${{ github.token }}
@@ -134,14 +151,17 @@ jobs:
             test -s /app/licenses/rtc/Go
             timeout 20 python -
           ' <<'PY'
-          import secrets
-          from app.rtc_bridge import GatewayStream
-          stream = GatewayStream("/app/bin/sg-bridge", secrets.token_hex(24))
-          try:
-              if not stream.expect("ready", 10)["sdp"]:
-                  raise RuntimeError("Missing gateway offer")
-          finally:
-              stream.stop()
+          import json, os, secrets, subprocess
+          os.environ.update(SG_RTC_LOOPBACK="1", SG_RTC_IPS="127.0.0.1", SG_RTC_ICE_JSON="[]")
+          with subprocess.Popen(["/app/bin/sg-bridge", "gateway"], text=True,
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE) as bridge:
+              assert json.loads(bridge.stdout.readline())["type"] == "listening"
+              cmd = {"type": "start", "stream": "ci", "id": "probe", "token": secrets.token_hex(24)}
+              print(json.dumps(cmd), file=bridge.stdin, flush=True)
+              reply = json.loads(bridge.stdout.readline())
+              assert reply["type"] == "ready" and reply["id"] == "probe" and "m=video" in reply["sdp"]
+              bridge.stdin.close()
+              assert bridge.wait(timeout=5) == 0
           PY
       - name: Check bridge and host-network startup
         env:
@@ -149,6 +169,8 @@ jobs:
           EXPECTED_VERSION: ${{ needs.checks.outputs.version }}
         run: sh tools/ci_smoke.sh "$IMAGE"
       - name: Verify Compose first login, password rotation and persistence
+        env:
+          EXPECTED_VERSION: ${{ needs.checks.outputs.version }}
         run: python3 tools/ci_compose.py scrcpygate-ci:${{ matrix.arch }}
       - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567
         with:
