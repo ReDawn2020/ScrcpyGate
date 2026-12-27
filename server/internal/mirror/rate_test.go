@@ -69,6 +69,10 @@ func TestRateControl(t *testing.T) {
 	if src.rate.target != 700000 {
 		t.Fatal("sample counted twice")
 	}
+	// A healthy high-bandwidth capture can recover all the way to 100 Mbps.
+	session.viewers = map[string]*Viewer{"a": {Frames: make(chan []byte, 2)}}
+	src.rate = &rateState{ceiling: 100_000_000, target: 80_000_000, budget: 120_000_000, windows: 2}
+	read(100_000_000)
 }
 
 // TestRateIntervals ignores empty browser windows and bounds the delay baseline to the current path.

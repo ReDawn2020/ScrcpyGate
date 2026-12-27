@@ -265,7 +265,7 @@ func TestOpenUsesSyncServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src, err := Open(ctx, cfg, root, adb, device.Device{Address: "emulator-5554"}, nil, Options{Mode: "raw", Bitrate: 3000000, Size: 1280, FPS: 30}, nil)
+	src, err := Open(ctx, cfg, root, adb, device.Device{Address: "emulator-5554"}, nil, Options{Mode: "raw", Bitrate: 100_000_000, Size: 1280, FPS: 30}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,6 +277,9 @@ func TestOpenUsesSyncServer(t *testing.T) {
 	}
 	if src.syncRequests == nil || !strings.Contains(pushed.Load().(string), "scrcpy-server-auto-5.1") {
 		t.Fatal("marked package was not selected")
+	}
+	if !strings.Contains(launcher.Load().(string), " video_bit_rate=100000000 ") {
+		t.Fatal("capture did not request 100 Mbps", launcher.Load())
 	}
 	if len(sockets) != 3 || sockets[0] != sockets[1] || sockets[1] != sockets[2] || !strings.Contains(launcher.Load().(string), "scid="+sockets[0][7:]) {
 		t.Fatalf("video and control did not connect to one capture: %v", sockets)

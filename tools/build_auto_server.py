@@ -32,7 +32,7 @@ def build(repo, platform, tools, tmp):
     replace(reader, "        int type = dis.readUnsignedByte();", """        int type = dis.readUnsignedByte();
         while (type == 125) {
             int rate = dis.readInt();
-            if (rate >= 100000 && rate <= 10000000) {
+            if (rate >= 100000 && rate <= 100000000) {
                 com.genymobile.scrcpy.video.SurfaceEncoder.requestedRate = rate;
             }
             type = dis.readUnsignedByte();

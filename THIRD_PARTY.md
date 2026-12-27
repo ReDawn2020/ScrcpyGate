@@ -115,8 +115,11 @@ license and this attribution when updating or redistributing the sprite.
 `scrcpy-server-auto-5.1` is a modified Apache-2.0 build of
 [Genymobile scrcpy v5.1](https://github.com/Genymobile/scrcpy/releases/tag/v5.1).
 The archive includes the upstream license.
-Its SHA-256 is `2fd11ae71f2ad8f0aed1e070a62620e482efdafec1c35ac9d0dfb658e6c8b543`.
-Automatic bitrate uses private message 125 (big-endian bitrate).
+Its SHA-256 is `7be15ef09fb4c8b67abe347c211eab1483a5dc81bd04aedc6eaeb8b63d88ecc5`.
+Automatic bitrate uses private message 125 (big-endian bitrate, 100,000–100,000,000 bps,
+never above the encoder's startup bitrate). The packaged DEX updates only the previous
+build's 10 Mbps comparison constant and its integrity fields; the source patch below
+uses the same 100 Mbps ceiling.
 Raw and WebRTC streams also use this build at fixed rates
 to request a sync frame (126, no payload) without restarting capture.
 Both operations call MediaCodec.setParameters on the encoder thread.
