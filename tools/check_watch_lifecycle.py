@@ -303,8 +303,8 @@ def main():
           const settle = () => new Promise(r => setTimeout(r, 0));
           const realRequest = ScrcpyGateApi.request, oldPlayer = window.JMuxer;
           const host = document.createElement('div'), controlMode = document.createElement('button');
-          const grid = ScrcpyGateMirrorGrid.create();
-          document.body.append(controlMode, host);
+          const syncControl = document.createElement('button'), grid = ScrcpyGateMirrorGrid.create();
+          document.body.append(controlMode, syncControl, host);
           const devices = ['A','B','C'].map(id => ({id, name:id, online:true, permission:true, canControl:true}));
           const tile = id => host.querySelector(`[data-device-id="${id}"]`);
           const button = id => tile(id).querySelector('[data-action="control"]');
@@ -323,9 +323,9 @@ def main():
             receive(ws, {type:'hello', device_id:id, client_id:kind+id, video_transport:'legacy-annexb'});
             return ws;
           }
-          const tap = video => {
+          const tap = (video, types=['mousedown','mouseup']) => {
             const rect = video.getBoundingClientRect();
-            for (const type of ['mousedown','mouseup']) video.dispatchEvent(new MouseEvent(type, {
+            for (const type of types) video.dispatchEvent(new MouseEvent(type, {
               bubbles:true, cancelable:true, button:0, buttons:type==='mousedown'?1:0,
               clientX:rect.left+40, clientY:rect.top+240
             }));
@@ -333,7 +333,7 @@ def main():
           try {
             window.JMuxer = class { feed() {} destroy() {} };
             ScrcpyGateApi.request = async path => { requests.push(path); return {ok:true, viewer_token:path}; };
-            grid.mount(host, {controlMode});
+            grid.mount(host, {controlMode, syncControl});
             grid.render([]); check(!host.querySelector('.mg-tile'), 'no empty grid slots');
             grid.render(devices.slice(0,1)); check(host.querySelectorAll('.mg-tile').length===1, 'one device, one tile');
             grid.render(devices); await grid.setActive(true);
@@ -360,16 +360,40 @@ def main():
             const {A,B,C} = controls;
             tap(source);
             check(A.frames.length===2 && !B.frames.length && !C.frames.length, 'single input stays local');
-            videos.B.readyState=3; await videos.B.onclose({code:1006});
-            check(B.closed && !A.closed && !pressed(button('B')), 'disconnect releases only its control channel');
+            syncControl.click(); check(pressed(syncControl), 'enable sync');
+            tap(source);
+            check(A.frames.length===4 && B.frames.length===2 && !C.frames.length, 'sync only granted devices');
+            B.frames.forEach((target, i) => {
+              const origin = A.frames[2+i];
+              check(origin.getInt32(10)===80 && origin.getInt32(14)===479, 'tap at 25%, 75% of source');
+              check(target.getUint8(0)===2 && target.getUint8(1)===i && target.getUint16(18)===640 && target.getUint16(20)===1280,
+                'target touch order and dimensions');
+              for (const [pos,size] of [[10,18],[14,20]]) check(target.getInt32(pos)===Math.round(
+                origin.getInt32(pos)/(origin.getUint16(size)-1)*(target.getUint16(size)-1)), 'scaled touch position');
+            });
+            const other = tile('B').querySelector('video');
+            tap(other, ['mousedown']);
+            syncControl.click();
+            check([A,B].every(ws=>ws.frames.slice(-2).map(f=>f.getUint8(1)).join()==='0,1'), 'turning sync off releases both touches');
+            tap(other);
+            check(A.frames.length===6 && B.frames.length===6, 'independent after switching source');
+            syncControl.click(); tap(source, ['mousedown']);
+            grid.render(devices.map(d=>d.id==='B'?{...d,canControl:false}:d));
+            check(B.closed && !videos.B.closed && !pressed(button('B')) && !pressed(syncControl) && syncControl.disabled,
+              'losing control permission exits sync but retains the preview');
+            check([A,B].every(ws=>ws.frames.at(-1).getUint8(1)===1), 'permission change closes the old gesture');
+            tap(source);
+            check(A.frames.length===10 && B.frames.length===8 && !C.frames.length, 'no input after revocation');
+            videos.A.readyState=3; await videos.A.onclose({code:1006});
+            check(A.closed && !pressed(button('A')), 'video disconnect releases control');
             await grid.setActive(false);
-            check(A.closed && C.closed && videos.A.closed && videos.C.closed, 'leave grid closes remaining channels');
+            check(C.closed && videos.B.closed && videos.C.closed, 'leave grid closes remaining channels');
             const acquire = commands.filter(m => m.type==='acquire_control');
             check(acquire.length===3 && acquire.every(m => m.only_if_free && !m.force) &&
               !commands.some(m => ['release_control','takeover_control'].includes(m.type)) &&
               !requests.some(path => path.includes('/control/')), 'never force, take over or release another lease');
           } finally {
-            grid.destroy(); host.remove(); controlMode.remove();
+            grid.destroy(); host.remove(); controlMode.remove(); syncControl.remove();
             ScrcpyGateApi.request=realRequest; window.JMuxer=oldPlayer;
           }
         }""")

@@ -44,6 +44,7 @@
     var order = [];
     var controls = null;
     var controlMode = false;
+    var syncControl = false;
     var control = global.ScrcpyGateGridControl.create({
       wsBase: wsBase, tr: tr, onNotice: onNotice, onChange: renderControls, canControl: canControl
     });
@@ -234,6 +235,11 @@
       return canControl(tile) && !control.owned(tile) && !control.pending(tile);
     }
 
+    function setSync(enabled) {
+      control.setSync(enabled);
+      syncControl = enabled;
+    }
+
     function controlLabel(button, text) {
       var label = button.querySelector('span');
       if (label && label.textContent !== text) label.textContent = text;
@@ -246,6 +252,7 @@
       var list = tileList();
       var count = list.filter(control.owned).length;
       var pending = list.some(control.pending);
+      if (syncControl && count < 2) setSync(false);
       if (controls.controlMode) {
         controls.controlMode.disabled = !active || !order.length;
         controls.controlMode.setAttribute('aria-pressed', String(controlMode));
@@ -257,8 +264,13 @@
         controls.controlAll.disabled = !available && !count && !pending;
         controlLabel(controls.controlAll, tr(available || (!count && !pending) ? '选择可控窗口' : '全部释放'));
       }
+      if (controls.syncControl) {
+        controls.syncControl.disabled = !controlMode || count < 2 || (pending && !syncControl);
+        controls.syncControl.setAttribute('aria-pressed', String(syncControl));
+      }
       if (controls.controlStatus) {
-        controls.controlStatus.textContent = pending ? tr('正在申请控制权…') : count ? noticeText('已控制 {0} 台 · 各自操作', [count]) :
+        controls.controlStatus.textContent = syncControl ? noticeText('正在同步 {0} 台 · 操作任一选中窗口', [count]) :
+          pending ? tr('正在申请控制权…') : count ? noticeText('已控制 {0} 台 · 各自操作', [count]) :
           list.some(unselected) ? tr('点击窗口下方的「控制」选择设备') : tr('请先开始截图，等待可控画面就绪');
       }
       list.forEach(function (tile) {
@@ -269,7 +281,8 @@
         button.setAttribute('aria-pressed', String(owned));
         controlLabel(button, tr(owned ? '释放控制' : waiting ? '取消申请' : tile.device.canControl === false ? '仅观看' : '控制'));
         tile.element.classList.toggle('is-controlled', owned);
-        tile.meta.textContent = owned ? tr('控制中') : statusText(tile.device);
+        tile.element.classList.toggle('is-synced', owned && syncControl);
+        tile.meta.textContent = owned ? tr(syncControl ? '同步中' : '控制中') : statusText(tile.device);
         tile.stage.tabIndex = controlMode ? -1 : 0;
         tile.stage.setAttribute('role', controlMode ? 'group' : 'button');
         tile.stage.setAttribute('aria-label', controlMode ? String(tile.device.name || tile.deviceId) :
@@ -279,6 +292,7 @@
 
     function setControlMode(enabled) {
       if (!enabled) {
+        setSync(false);
         control.releaseAll();
       }
       controlMode = enabled;
@@ -286,6 +300,10 @@
     }
 
     function toggleMode() { setControlMode(!controlMode); }
+    function toggleSync() {
+      setSync(!syncControl);
+      renderControls();
+    }
     function toggleAll() {
       var available = tileList().filter(unselected);
       if (available.length) available.forEach(control.toggle);
@@ -886,6 +904,7 @@
       tiles = Object.create(null);
       order = [];
       if (controls.controlMode) controls.controlMode.addEventListener('click', toggleMode);
+      if (controls.syncControl) controls.syncControl.addEventListener('click', toggleSync);
       if (controls.controlAll) controls.controlAll.addEventListener('click', toggleAll);
       if (hostObserver) hostObserver.observe(host);
       else global.addEventListener('resize', scheduleWidthSync);
@@ -1041,6 +1060,7 @@
       else global.removeEventListener('resize', scheduleWidthSync);
       if (widthSyncRaf) global.cancelAnimationFrame(widthSyncRaf);
       if (controls && controls.controlMode) controls.controlMode.removeEventListener('click', toggleMode);
+      if (controls && controls.syncControl) controls.syncControl.removeEventListener('click', toggleSync);
       if (controls && controls.controlAll) controls.controlAll.removeEventListener('click', toggleAll);
       stopAll();
       control.destroy();

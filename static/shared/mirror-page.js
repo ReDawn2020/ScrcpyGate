@@ -562,6 +562,7 @@ document.addEventListener('DOMContentLoaded',function(){
           controlMode:document.getElementById('mg-control-mode'),
           controlBar:document.getElementById('mg-control-bar'),
           controlAll:document.getElementById('mg-control-all'),
+          syncControl:document.getElementById('mg-sync-control'),
           controlStatus:document.getElementById('mg-control-status')
         });
         gridView.setThumbnailFps(pendingGridFps||1);

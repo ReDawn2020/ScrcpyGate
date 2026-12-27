@@ -939,6 +939,8 @@
     '拖动滑块可切换为手动缩放': 'Drag the slider for manual sizing',
     '控制模式': 'Control mode', '退出控制': 'Exit control', '多窗口控制': 'Multi-view control',
     '选择可控窗口': 'Select available', '全部释放': 'Release all', '取消申请': 'Cancel request',
+    '同步控制': 'Sync controls', '同步中': 'Syncing',
+    '正在同步 {0} 台 · 操作任一选中窗口': 'Syncing {0} devices · Use any selected window',
     '正在申请控制权…': 'Requesting control…', '已控制 {0} 台 · 各自操作': 'Controlling {0} devices independently',
     '点击窗口下方的「控制」选择设备': 'Select devices using Control below each video',
     '请先开始截图，等待可控画面就绪': 'Start snapshots and wait for a controllable video',

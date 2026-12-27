@@ -1327,6 +1327,8 @@
     .mg-tile.is-controlled { border-color:#0064d6; box-shadow:inset 0 0 0 1px #0064d6; }
     .mg-tile.is-controlled .mg-video { cursor:crosshair; object-fit:contain; }
     .mg-tile.is-controlled .mg-video:focus-visible { outline:2px solid var(--brand-400); outline-offset:-3px; }
+    .mg-tile.is-synced { border-color:#007e68; box-shadow:inset 0 0 0 1px #007e68; }
+    #mg-sync-control[aria-pressed="true"], .mg-tile.is-synced [data-action="control"] { color:#fff; background:#007e68; }
     #mg-auto-layout[aria-pressed="true"] [data-lucide] { color:inherit; }
     /* One compact status rail; full labels remain available to keyboard and screen readers. */
     .mg-alas { display:flex; align-items:center; gap:8px; flex:0 0 auto; min-width:0; padding:2px 0; }
