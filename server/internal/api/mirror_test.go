@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"io"
@@ -88,9 +89,10 @@ func TestMirrorSockets(t *testing.T) {
 	id := result["device_id"].(string)
 	pub := db.PublicID(id)
 	prefix := "/api/devices/" + pub
-	grant := func(view string) {
+	grant := func(view, control bool) {
 		t.Helper()
-		if w := call(s, "PUT", "/api/admin/permissions", `{"device_id":"`+pub+`","username":"viewer","can_control":true,"can_view":`+view+`}`, admin, key); w.Code != 200 {
+		body := fmt.Sprintf(`{"device_id":%q,"username":"viewer","can_view":%t,"can_control":%t}`, pub, view, control)
+		if w := call(s, "PUT", "/api/admin/permissions", body, admin, key); w.Code != 200 {
 			t.Fatal(w.Code, w.Body)
 		}
 	}
@@ -98,7 +100,7 @@ func TestMirrorSockets(t *testing.T) {
 	if w = call(s, "POST", start, "{}", sid, csrf); w.Code != 403 {
 		t.Fatal(w.Code, w.Body)
 	}
-	grant("true")
+	grant(true, false)
 	w = call(s, "POST", start+"?compact=1", `{"profile":"balanced"}`, sid, csrf)
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || result["ok"] != true || strings.Contains(w.Body.String(), "test-USB") {
 		t.Fatal(w.Code, w.Body)
@@ -116,9 +118,12 @@ func TestMirrorSockets(t *testing.T) {
 		}
 		return m
 	}
+	connect := func(suffix, cookie string) (*websocket.Conn, *http.Response, error) {
+		return websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+"/ws/devices/"+pub+suffix, &websocket.DialOptions{HTTPHeader: http.Header{"Cookie": {"wsid=" + cookie}, "Origin": {server.URL}}})
+	}
 	dial := func(suffix, cookie string) (*websocket.Conn, M) {
 		t.Helper()
-		c, _, e := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+"/ws/devices/"+pub+suffix, &websocket.DialOptions{HTTPHeader: http.Header{"Cookie": {"wsid=" + cookie}, "Origin": {server.URL}}})
+		c, _, e := connect(suffix, cookie)
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -137,11 +142,38 @@ func TestMirrorSockets(t *testing.T) {
 	if e != nil || typ != websocket.MessageBinary || !strings.HasPrefix(string(wire), "SGV2") {
 		t.Fatal(typ, e, wire)
 	}
-	wsjson.Write(ctx, video, M{"type": "video_ping", "token": 2})
-	if receive(video, "video_pong")["token"] != float64(2) {
-		t.Fatal("ping")
+	// A view-only user and an administrator's grid tile share the same capture.
+	if c, resp, err := connect("/control", sid); err == nil {
+		c.CloseNow()
+		t.Fatal("view-only user opened a control socket")
+	} else if resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected control rejection before upgrade: %v", err)
 	}
-	wsjson.Write(ctx, video, M{"type": "video_cadence", "token": 3, "windowMs": 3000})
+	var gridStart M
+	w = call(s, "POST", start+"?compact=1", `{"profile":"balanced"}`, admin, key)
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &gridStart) != nil || gridStart["ok"] != true {
+		t.Fatal(w.Code, w.Body)
+	}
+	grid, tile := dial("/video?view=grid&viewer_token="+gridStart["viewer_token"].(string), admin)
+	if tile["session"].(M)["viewer_count"] != float64(2) || tile["client_id"] == hello["client_id"] {
+		t.Fatal("viewers did not get separate subscriptions")
+	}
+	if kind, frame, err := grid.Read(ctx); err != nil || kind != websocket.MessageBinary || !bytes.Equal(frame, wire) {
+		t.Fatalf("grid did not receive the shared keyframe: %v", err)
+	}
+	stopTile := `{"client_id":"` + tile["client_id"].(string) + `"}`
+	if w = call(s, "POST", prefix+"/mirror/stop-self", stopTile, sid, csrf); w.Code != 404 {
+		t.Fatal("viewer could stop another user's tile", w.Code)
+	}
+	if w = call(s, "POST", prefix+"/mirror/stop-self", stopTile, admin, key); w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
+	if _, _, err := grid.Read(ctx); websocket.CloseStatus(err) != 4412 {
+		t.Fatal("grid tile still attached", err)
+	}
+	if err := wsjson.Write(ctx, video, M{"type": "video_cadence", "token": 3, "windowMs": 3000}); err != nil {
+		t.Fatal(err)
+	}
 	if receive(video, "video_cadence")["sample"].(M)["gatewayFrames"] != float64(1) {
 		t.Fatal("cadence")
 	}
@@ -150,6 +182,7 @@ func TestMirrorSockets(t *testing.T) {
 		t.Fatal(probe)
 	}
 	wsjson.Write(ctx, video, M{"type": "rate_ack", "token": probe["token"]})
+	grant(true, true)
 	ctrl, _ := dial("/control", sid)
 	wsjson.Write(ctx, ctrl, M{"type": "bind_viewer", "id": hello["client_id"]})
 	wsjson.Write(ctx, ctrl, M{"type": "acquire_control"})
@@ -274,8 +307,25 @@ func TestMirrorSockets(t *testing.T) {
 		inject(ctrl, touch(1, finger, 60))
 	}
 	inject(ctrl, touch(0, 1, 24))
-	grant("false")
+	grant(true, false)
 	if got := next(); !bytes.Equal(got, touch(1, 1, 24)) {
+		t.Fatalf("control downgrade release %x", got)
+	}
+	if _, _, err := ctrl.Read(ctx); websocket.CloseStatus(err) != 4403 {
+		t.Fatal("control not revoked", err)
+	}
+	if err := wsjson.Write(ctx, video, M{"type": "video_ping", "token": 4}); err != nil || receive(video, "video_pong")["token"] != float64(4) {
+		t.Fatal("control downgrade interrupted viewing", err)
+	}
+	grant(true, true)
+	ctrl, _ = dial("/control", sid)
+	wsjson.Write(ctx, ctrl, M{"type": "acquire_control"})
+	if receive(ctrl, "control_lock")["ok"] != true {
+		t.Fatal("restoring control permission did not allow a new lease")
+	}
+	inject(ctrl, touch(0, 1, 25))
+	grant(false, false)
+	if got := next(); !bytes.Equal(got, touch(1, 1, 25)) {
 		t.Fatalf("revocation release %x", got)
 	}
 	for _, c := range []*websocket.Conn{video, ctrl} {
