@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -146,14 +147,28 @@ func TestWorkbenchSettings(t *testing.T) {
 		t.Fatal(w.Code)
 	}
 	check := func(user string, enabled bool) {
+		t.Helper()
 		w := call(s, "GET", "/api/workbench/snapshot", "", user, "")
 		var data M
-		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &data) != nil || data["workbench_features"].(M)["status"] != enabled || !strings.Contains(w.Body.String(), "@alas") {
-			t.Fatal("bad menu")
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &data) != nil {
+			t.Fatal(w.Code, w.Body)
+		}
+		flags := data["workbench_features"].(M)
+		layout := data["workbench_layout"].(M)
+		primary := layout["level1"].([]any)
+		if flags["status"] != enabled || flags["nav"] != enabled || slices.Contains(primary, "nav") != enabled ||
+			!slices.Contains(primary, "@alas") || !slices.Contains(primary, "rotate") || slices.Contains(layout["level2"].([]any), "nav") {
+			t.Fatal("unexpected navigation", flags["nav"], layout)
 		}
 	}
 	check(sid, false)
 	check(admin, true)
+	// A saved secondary group migrates once without reverting the other role's layout.
+	if w := call(s, "PUT", path, `{"layout":{"admin":{"level1":["watch"],"level2":["nav","nav"]}}}`, admin, key); w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
+	check(admin, true)
+	check(sid, false)
 	if w := call(s, "POST", path+"/reset", "{}", admin, key); w.Code != 200 {
 		t.Fatal(w.Code)
 	}
