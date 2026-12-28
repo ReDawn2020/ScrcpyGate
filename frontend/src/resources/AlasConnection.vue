@@ -1,23 +1,40 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { onMounted, ref } from 'vue';
+import type { Overview } from './Alas.vue';
 import { ApiError, request } from '../api';
 import { errorText, t } from '../app';
 import Dialog from '../components/Dialog.vue';
 
 const props = defineProps<{
   initial: boolean;
-  settings: { base_url: string; enabled: boolean; workbench_alas_visible: boolean; token_set: boolean };
+  settings?: Overview['settings'];
   hasBindings: boolean;
 }>();
-const emit = defineEmits<{ close: []; saved: [] }>();
-const address = ref(props.settings.base_url);
+const emit = defineEmits<{ close: []; saved: [data?: Overview] }>();
+const settings = ref(props.settings);
+const address = ref(props.settings?.base_url ?? '');
 const password = ref('');
-const enabled = ref(props.settings.enabled);
-const visible = ref(props.settings.workbench_alas_visible);
+const enabled = ref(props.settings?.enabled ?? false);
+const visible = ref(props.settings?.workbench_alas_visible ?? false);
 const passwordless = ref(false);
 const busy = ref(false);
 const error = ref('');
 const checked = ref('');
+
+// These refs belong to this dialog only. Late reads cannot affect a reopened form.
+async function readSettings() {
+  error.value = '';
+  try {
+    const data = await request<Pick<Overview, 'settings'>>('/api/admin/alas', { query: { settings: '1' } });
+    address.value = data.settings.base_url;
+    enabled.value = data.settings.enabled;
+    visible.value = data.settings.workbench_alas_visible;
+    settings.value = data.settings;
+  } catch (reason) {
+    error.value = errorText(reason);
+  }
+}
+onMounted(() => { if (!settings.value) void readSettings(); });
 
 function failure(state: string) {
   switch (state) {
@@ -31,7 +48,7 @@ function failure(state: string) {
 }
 
 async function submit(action: 'check' | 'save' | 'skip' | 'clear') {
-  if (busy.value) return;
+  if (busy.value || !settings.value) return;
   if (action === 'clear' && !window.confirm(t('清除已保存的连接凭据并停用服务？', 'Clear credentials and disable the service?'))) return;
   busy.value = true;
   error.value = '';
@@ -49,8 +66,16 @@ async function submit(action: 'check' | 'save' | 'skip' | 'clear') {
       : action === 'clear' ? { mode: 'redawn', clear_token: true }
       : props.initial ? { ...connection, action: 'connect' }
       : { ...connection, enabled: enabled.value, workbench_alas_visible: visible.value };
-    const result = await request<{ ok?: boolean; state: string; runtime_enabled?: boolean; launcher_connected?: boolean }>(check ? '/api/admin/alas/check' : props.initial ? '/api/admin/alas/setup' : '/api/admin/alas', {
-      method: check || props.initial ? 'POST' : 'PUT', body, timeout: 22000,
+    if (!check && !props.initial) {
+      const result = await request<Overview & { ok: boolean; state: string }>('/api/admin/alas', {
+        method: 'PUT', query: { overview: '1' }, body, timeout: 22000,
+      });
+      if (result.ok) emit('saved', result);
+      else error.value = failure(result.state);
+      return;
+    }
+    const result = await request<{ ok?: boolean; state: string; runtime_enabled?: boolean; launcher_connected?: boolean }>(check ? '/api/admin/alas/check' : '/api/admin/alas/setup', {
+      method: 'POST', body, timeout: 22000,
     });
     if (action === 'skip') emit('close');
     else if (!result.ok) error.value = failure(result.state);
@@ -73,8 +98,12 @@ async function submit(action: 'check' | 'save' | 'skip' | 'clear') {
 
 <template>
   <Dialog :title="initial ? t('连接 ReDawnUI', 'Connect ReDawnUI') : t('ALAS 连接设置', 'ALAS connection settings')" :locked="busy" @close="initial ? submit('skip') : emit('close')">
-    <form id="connection-form" class="stack" novalidate @submit.prevent="submit('save')" @input="checked = ''">
+    <p v-if="!settings && !error" role="status">{{ t('正在读取连接设置…', 'Loading connection settings…') }}</p>
+    <form v-if="settings" id="connection-form" class="stack" novalidate @submit.prevent="submit('save')" @input="checked = ''">
       <fieldset class="stack" :disabled="busy">
+        <p v-if="settings.token_error || settings.token_key?.valid === false" role="alert">
+          {{ t('凭据或加密密钥不可用，请检查密钥配置或重新输入密码。', 'Credential or encryption key unavailable. Check the key or re-enter the password.') }}
+        </p>
         <label>{{ t('WebUI 地址', 'WebUI address') }}
           <input v-model="address" type="url" required placeholder="http://127.0.0.1:22267" />
         </label>
@@ -90,12 +119,13 @@ async function submit(action: 'check' | 'save' | 'skip' | 'clear') {
         </template>
       </fieldset>
       <p v-if="checked" role="status">{{ checked }}</p>
-      <p v-if="error" role="alert">{{ error }}</p>
     </form>
+    <p v-if="error" role="alert">{{ error }}</p>
     <template #footer>
-      <button class="btn" :disabled="busy || !address.trim()" @click="submit('check')">{{ t('检查连接', 'Check connection') }}</button>
+      <button v-if="!settings && error" class="btn" @click="readSettings">{{ t('重试', 'Retry') }}</button>
+      <button v-if="settings" class="btn" :disabled="busy || !address.trim()" @click="submit('check')">{{ t('检查连接', 'Check connection') }}</button>
       <button class="btn" :disabled="busy" @click="initial ? submit('skip') : emit('close')">{{ initial ? t('稍后设置', 'Set up later') : t('取消', 'Cancel') }}</button>
-      <button class="btn primary" type="submit" form="connection-form" :disabled="busy || !address.trim()">{{ initial ? t('连接并启用', 'Connect and enable') : t('保存', 'Save') }}</button>
+      <button v-if="settings" class="btn primary" type="submit" form="connection-form" :disabled="busy || !address.trim()">{{ initial ? t('连接并启用', 'Connect and enable') : t('保存', 'Save') }}</button>
     </template>
   </Dialog>
 </template>

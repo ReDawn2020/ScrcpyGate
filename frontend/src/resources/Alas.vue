@@ -52,8 +52,10 @@ interface Settings {
   base_url: string;
   workbench_alas_visible: boolean;
   token_set: boolean;
+  token_error?: boolean;
+  token_key?: { valid: boolean };
 }
-interface Overview {
+export interface Overview {
   settings: Settings;
   status: {
     connection_state?: string;
@@ -76,6 +78,9 @@ const configSearch = ref('');
 const selectedUser = ref('');
 const selectedConfig = ref('');
 const connectionOpen = ref(false);
+const connectionSettings = ref<Settings>();
+let overviewRead = 0;
+let connectionRead = 0;
 const bindingOpen = ref(false);
 const menuOpen = ref(false);
 const editorConfig = ref<string>();
@@ -202,24 +207,26 @@ const configState = computed(() =>
   overview.value?.status.config_statuses?.find((item) => item.config === selectedConfig.value),
 );
 
-// Fetch one authoritative ALAS snapshot and preserve a still-valid selection.
+function applyOverview(data: Overview) {
+  ++statusRead;
+  overview.value = data;
+  if (!data.users.some(user => user.username === selectedUser.value)) selectedUser.value = data.users[0]?.username ?? '';
+  const available = configNames.value;
+  selectedConfig.value = [selectedConfig.value, data.status.config].find(name => available.includes(name)) ?? available[0] ?? '';
+}
+
+// An earlier discovery must not replace a later save, even if discovery fails.
 async function load() {
-  const oldUser = selectedUser.value;
-  const oldConfig = selectedConfig.value;
+  const stamp = ++overviewRead;
   loading.value = true;
   error.value = '';
   try {
     const data = await request<Overview>('/api/admin/alas', { query: { overview: '1', refresh: '1' }, timeout: 22000 });
-    overview.value = data;
-    selectedUser.value = data.users.some((user) => user.username === oldUser)
-      ? oldUser
-      : (data.users[0]?.username ?? '');
-    const available = configNames.value;
-    selectedConfig.value = [oldConfig, data.status.config].find(name => available.includes(name)) ?? available[0] ?? '';
+    if (stamp === overviewRead) applyOverview(data);
   } catch (reason) {
-    error.value = errorText(reason);
+    if (stamp === overviewRead) error.value = errorText(reason);
   } finally {
-    loading.value = false;
+    if (stamp === overviewRead) loading.value = false;
   }
 }
 
@@ -399,17 +406,35 @@ async function autoBind() {
   }
 }
 
+function openConnection(wizard = false) {
+  ++connectionRead;
+  initial.value = wizard;
+  connectionSettings.value = loading.value || error.value ? undefined : overview.value?.settings;
+  connectionOpen.value = true;
+}
+
+function connectionSaved(data?: Overview) {
+  initial.value = connectionOpen.value = false;
+  if (!data) return load(); // First-run setup returns only a probe result.
+  ++overviewRead;
+  loading.value = false;
+  error.value = '';
+  applyOverview(data);
+}
+
 onMounted(async () => {
   await load();
-  if (!overview.value || overview.value.settings.token_set) return;
+  if (connectionRead || !overview.value || overview.value.settings.token_set) return;
+  const stamp = overviewRead;
   try {
     const setup = await request<{ initial: boolean }>('/api/admin/alas/setup');
-    if (setup.initial && !connectionOpen.value) initial.value = connectionOpen.value = true;
+    if (setup.initial && !connectionRead && stamp === overviewRead) openConnection(true);
   } catch (reason) {
-    error.value = errorText(reason);
+    if (!connectionRead && stamp === overviewRead) error.value = errorText(reason);
   }
 });
 onBeforeUnmount(() => {
+  ++overviewRead;
   ++statusRead;
   overview.value = undefined;
 });
@@ -436,7 +461,7 @@ onBeforeUnmount(() => {
         <button type="button" class="btn" :disabled="!overview?.settings.enabled" @click="openCreate">
           <Plus /> {{ t('创建实例', 'Create instance') }}
         </button>
-        <button class="btn" type="button" :disabled="!overview" @click="connectionOpen = true">
+        <button class="btn" type="button" @click="openConnection()">
           <Settings />
           {{ t('连接设置', 'Connection') }}
         </button>
@@ -707,7 +732,7 @@ onBeforeUnmount(() => {
         </div>
       </section>
     </section>
-    <AlasConnection v-if="connectionOpen && overview" :initial="initial" :settings="overview.settings" :has-bindings="!!overview.assignments.length" @close="initial = connectionOpen = false" @saved="initial = connectionOpen = false; load()" />
+    <AlasConnection v-if="connectionOpen" :initial="initial" :settings="connectionSettings" :has-bindings="!overview || !!overview.assignments.length" @close="initial = connectionOpen = false" @saved="connectionSaved" />
     <AlasVisibility v-if="menuOpen && overview" :users="overview.users" @close="menuOpen = false" />
     <Dialog v-if="creating" :title="t('创建实例', 'Create instance')" :locked="busy" @close="creating = false">
       <p v-if="error" role="alert" class="error">{{ error }}</p>

@@ -462,6 +462,14 @@ func (v runtimeSettings) overviewStatus(ctx context.Context, n string, catalog r
 	return v.statusRow(n, M{"status": row["status"], "task": row["currentTask"]})
 }
 
+// Report an unreadable credential separately: a replacement key may itself be valid.
+func (s *Server) connectionSettings(v runtimeSettings) M {
+	settings := v.public()
+	settings["token_key"] = s.db.CurrentKeyStatus()
+	settings["token_error"] = v.keyFailed
+	return settings
+}
+
 // alasSettings exposes the administrator's selected configuration and connection status.
 func (s *Server) alasSettings(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "PUT" && !s.updateRuntime(w, r) {
@@ -470,6 +478,11 @@ func (s *Server) alasSettings(w http.ResponseWriter, r *http.Request) {
 	v, e := s.runtimeSettings()
 	if e != nil {
 		fail(w, 503, "ALAS unavailable")
+		return
+	}
+	// Repair must not wait for a remote login or instance discovery.
+	if r.Method == "GET" && r.URL.Query().Get("settings") == "1" {
+		reply(w, 200, M{"settings": s.connectionSettings(v)})
 		return
 	}
 	n := v.name
@@ -512,9 +525,8 @@ func (s *Server) alasSettings(w http.ResponseWriter, r *http.Request) {
 	if status["error"] == nil {
 		status["error"] = ""
 	}
-	settings := v.public()
-	settings["token_key"] = s.db.CurrentKeyStatus()
-	if r.Method == "GET" && r.URL.Query().Get("overview") == "1" {
+	settings := s.connectionSettings(v)
+	if r.URL.Query().Get("overview") == "1" {
 		devices, err := s.alasEditorChoices(users)
 		if err != nil {
 			fail(w, 503, "permissions unavailable")

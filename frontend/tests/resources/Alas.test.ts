@@ -35,6 +35,67 @@ describe('Alas', () => {
     request.mockReset();
   });
 
+  it('repairs from local settings while discovery hangs and ignores stale discovery after save', async () => {
+    let discover!: (data: unknown) => void;
+    const saved = { ...overview, ok: true, settings: { ...overview.settings, base_url: 'http://other:22267' } };
+    request.mockReturnValueOnce(new Promise(resolve => { discover = resolve; }))
+      .mockResolvedValueOnce({ settings: { ...overview.settings, token_error: true } })
+      .mockResolvedValueOnce(saved);
+    const wrapper = mount(Alas);
+    const open = wrapper.findAll('button').find(b => b.text() === '连接设置')!;
+    await open.trigger('click');
+    await flushPromises();
+    expect(request).toHaveBeenCalledWith('/api/admin/alas', { query: { settings: '1' } });
+    expect(wrapper.get('dialog [role=alert]').text()).toContain('加密密钥');
+    expect((wrapper.get('input[type=password]').element as HTMLInputElement).value).toBe('');
+    await wrapper.get('input[type=url]').setValue(saved.settings.base_url);
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+    expect(request).toHaveBeenLastCalledWith('/api/admin/alas', expect.objectContaining({ method: 'PUT', query: { overview: '1' } }));
+    discover(overview);
+    await flushPromises();
+    await open.trigger('click');
+    expect((wrapper.get('input[type=url]').element as HTMLInputElement).value).toBe(saved.settings.base_url);
+    wrapper.unmount();
+  });
+
+  it('isolates reopened forms from delayed settings and discovery responses', async () => {
+    let discover!: (data: unknown) => void;
+    let local!: (data: unknown) => void;
+    request.mockReturnValueOnce(new Promise(resolve => { discover = resolve; }))
+      .mockReturnValueOnce(new Promise(resolve => { local = resolve; }))
+      .mockResolvedValueOnce({ settings: overview.settings });
+    const wrapper = mount(Alas);
+    const open = wrapper.findAll('button').find(b => b.text() === '连接设置')!;
+    await open.trigger('click');
+    expect(wrapper.find('dialog [role=status]').exists()).toBe(true);
+    expect(wrapper.find('dialog input').exists()).toBe(false);
+    await wrapper.findAll('dialog button').find(b => b.text() === '取消')!.trigger('click');
+    await open.trigger('click');
+    await flushPromises();
+    await wrapper.get('input[type=url]').setValue('http://edited:22267');
+    local({ settings: overview.settings });
+    discover(overview);
+    await flushPromises();
+    expect((wrapper.get('input[type=url]').element as HTMLInputElement).value).toBe('http://edited:22267');
+    wrapper.unmount();
+  });
+
+  it('offers retry rather than an empty editable form when local settings fail', async () => {
+    request.mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce(new Error('retry'))
+      .mockResolvedValueOnce({ settings: overview.settings });
+    const wrapper = mount(Alas);
+    await flushPromises();
+    await wrapper.findAll('button').find(b => b.text() === '连接设置')!.trigger('click');
+    await flushPromises();
+    expect(wrapper.get('dialog [role=alert]').text()).toContain('retry');
+    expect(wrapper.find('dialog form').exists()).toBe(false);
+    await wrapper.findAll('dialog button').find(b => b.text() === '重试')!.trigger('click');
+    await flushPromises();
+    expect(wrapper.find('dialog input[type=url]').exists()).toBe(true);
+    wrapper.unmount();
+  });
+
   it('separates explicit admin bindings from automatic catalog access and retained records', async () => {
     request.mockResolvedValue({
       ...overview,
