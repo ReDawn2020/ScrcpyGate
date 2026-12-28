@@ -88,6 +88,7 @@ test('direct ban and access settings routes retain methods, CSRF and IP encoding
 
 test('access export applies all filters without paging and displays the network decision and truncation', async () => {
   const { context, fields, calls, downloads, LocalURL } = client();
+  vm.runInContext(source('shared/page-runtime.js'), context);
   vm.runInContext(source('shared/access-log-panel.js'), context);
   await settled();
   assert.equal(fields['vis-enabled']['aria-checked'], 'false');

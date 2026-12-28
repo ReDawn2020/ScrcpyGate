@@ -37,8 +37,10 @@ async function check(action) {
       return new Promise(resolve => requests.push({ route, opts, resolve }));
     }
   };
+  const window = { addEventListener() {}, ScrcpyGateApi: api };
+  vm.runInNewContext(read('shared/page-runtime.js'), {document, window});
   vm.runInNewContext(read('shared/devices-page.js'), {
-    document, window: { addEventListener() {}, ScrcpyGateApi: api },
+    document, window,
     setTimeout: fn => timers.push(fn), requestAnimationFrame: fn => fn()
   });
   await tick();

@@ -86,7 +86,7 @@ test('the mirror inbox localizes live notices and sends numeric read IDs without
   const all = {addEventListener:(_, handler) => { markAll = handler; }};
   const document = {addEventListener() {}, getElementById:id => ({'notify-list':list,'notify-mark-all':all})[id]};
   const window = {ScrcpyGateConfig:manifest,ScrcpyGateI18n:{getLang:() => lang, on:fn => { translate = fn; }}};
-  for (const name of ['api','session','mirror-notifications','audit-mapping']) {
+  for (const name of ['api','session','page-runtime','mirror-notifications','audit-mapping']) {
     vm.runInNewContext(fs.readFileSync(require.resolve('../static/shared/'+name+'.js'),'utf8'),{window, document});
   }
   window.ScrcpyGateApi.request = async (path, options) => {
@@ -116,7 +116,7 @@ test('the mirror inbox localizes live notices and sends numeric read IDs without
 test('audit labels follow the locale and the strongest event signal', () => {
   let lang = 'zh-CN';
   const window = {ScrcpyGateI18n:{getLang:() => lang}};
-  vm.runInNewContext(fs.readFileSync(require.resolve('../static/shared/audit-mapping.js'),'utf8'), {window});
+  for (const name of ['session','audit-mapping']) vm.runInNewContext(source(name), {window, document:{addEventListener() {}}});
   const labels = window.ScrcpyGateDashboard;
   const event = Object.freeze({action:'mirror_start',severity:'error',outcome:'success',reason:'device_offline'});
   assert.equal(labels.title(event),'设备离线');
@@ -128,4 +128,41 @@ test('audit labels follow the locale and the strongest event signal', () => {
   assert.equal(labels.resultClass({action:'login',outcome:'success'}),'success');
   assert.equal(labels.resultClass({severity:'warning',outcome:'success'}),'denied');
   assert.equal(event.outcome,'success');
+});
+
+// Shared UI helpers keep attribute values safe and expiry dates local across time zones.
+test('shared UI escapes attributes and counts calendar days through local midnight', () => {
+  const window = {}, document = {addEventListener() {}};
+  for (const name of ['page-runtime','session']) {
+    vm.runInNewContext(fs.readFileSync(require.resolve('../static/shared/'+name+'.js'),'utf8'), {window, document, Date});
+  }
+  const {escapeHtml} = window.ScrcpyGateUi;
+  assert.equal(escapeHtml(`<&"'>`),'&lt;&amp;&quot;&#39;&gt;');
+  assert.deepEqual([null,undefined,0,false].map(escapeHtml),['','','0','false']);
+  const {timestampDate,fmtTs,dateStr,calendarDaysUntil,expiryEpoch} = window.ScrcpyGateSession;
+  const end = new Date();
+  end.setDate(end.getDate()+30);
+  end.setHours(23,59,59,0);
+  for (const value of [end, end.getTime(), String(end.getTime()/1000), fmtTs(end), dateStr(end)]) {
+    assert.equal(calendarDaysUntil(value),30);
+  }
+  assert.equal(timestampDate(dateStr(end)).getHours(),0);
+  assert.equal(timestampDate('99999999999999999'),null);
+  assert.equal(calendarDaysUntil(''),null);
+  assert.equal(calendarDaysUntil('invalid'),null);
+  assert.equal(expiryEpoch('2026-03-08'),new Date(2026,2,8,23,59,59).getTime()/1000);
+  assert.equal(expiryEpoch(''),null);
+});
+
+// Replacing a status must clear stale error styling without interpreting markup.
+test('shared status messages are plain text and reset the previous tone', () => {
+  const window = {}, node = {dataset:{}};
+  const document = {addEventListener(){},getElementById:() => node};
+  vm.runInNewContext(fs.readFileSync(require.resolve('../static/shared/page-runtime.js'),'utf8'), {window, document});
+  const status = window.ScrcpyGateUi.setStatus.bind(null,'notice');
+  status('<error>', 'error');
+  assert.equal(node.textContent,'<error>');
+  assert.equal(node.dataset.tone,'error');
+  status('saved');
+  assert.equal(node.dataset.tone,'');
 });

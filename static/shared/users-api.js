@@ -3,27 +3,9 @@
 // 账户和授权编辑共用设备映射；不按可重复的显示名称匹配授权对象。
 window.ScrcpyGateUsersApi = function createUsersApi({
     state, apiGet, apiPost, apiPut, apiRequest, requireSuccessful, handlerUnsupported,
-    settingBoolean, userStatusOf, deviceConnection, dateStr, timestampDate, toEpoch
+    settingBoolean, userStatusOf, deviceConnection, dateStr
 }) {
-  /* 账户到期用的是「日历日」语义：选 2026-03-10 表示保到当天结束。
-     服务端判定 expires_at <= now，若按本地零点发送，当天 00:00 就失效、
-     界面还写着「今天到期」。这里按本地 23:59:59 发送（其它输入仍走 toEpoch）。 */
-  function expiryEpoch(value) {
-    var m = String(value == null ? '' : value).trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
-    if (!m) return toEpoch(value);
-    return Math.floor(new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 23, 59, 59).getTime() / 1000);
-  }
-  /* 「剩余天数」必须按日历日算，不能拿时长去除 86400：
-     到期时间按本地 23:59:59 存（见 expiryEpoch），时长里总带一个不足一天的零头，
-     Math.ceil 会把 30 天读成 31 天（编辑弹窗按日历日算，于是列表比弹窗多一天）。
-     取本地年月日做差，跨 DST 与「按零点存储的旧数据」都稳定。 */
-  function localDayIndex(date) {
-    return Math.round(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000);
-  }
-  function calendarDaysUntil(value) {
-    var date = timestampDate(value);
-    return date ? localDayIndex(date) - localDayIndex(new Date()) : null;
-  }
+  const {calendarDaysUntil, expiryEpoch} = window.ScrcpyGateSession;
 
   function handlerUsersList() {
     return Promise.all([
@@ -120,7 +102,6 @@ window.ScrcpyGateUsersApi = function createUsersApi({
           expiresAt: dateStr(u.expires_at),
           expirationState: u.expiration_state || 'permanent',
           remainingSeconds: u.remaining_seconds == null ? null : Number(u.remaining_seconds),
-          /* 与 users-page.js 的编辑弹窗（expiryDayIndex - todayDayIndex）同一套日历日口径 */
           remainingDays: u.expires_at == null ? null : calendarDaysUntil(u.expires_at),
           lastLoginAt: u.last_login_at || null,
           lastLoginIp: u.last_login_ip || '',

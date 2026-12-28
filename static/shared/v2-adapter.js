@@ -61,20 +61,8 @@
   };
   /* ---------------- 基础工具 ---------------- */
 
-  const { pad2, timestampDate, fmtTs, dateStr } = window.ScrcpyGateSession;
+  const { pad2, fmtTs, dateStr } = window.ScrcpyGateSession;
   const { browserDeviceId } = Api;
-  function toEpoch(value) {
-    if (value === null || value === undefined || value === '') return null;
-    if (typeof value === 'number' || /^[+-]?\d+(?:\.\d+)?$/.test(String(value).trim())) {
-      var numeric = Number(value);
-      if (!isFinite(numeric)) return null;
-      return Math.floor(Math.abs(numeric) >= 1000000000000 ? numeric / 1000 : numeric);
-    }
-    var m = String(value).match(/^(\d{4})-(\d{2})-(\d{2})$/);
-    if (m) return Math.floor(new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime() / 1000);
-    var d = new Date(String(value).replace(' ', 'T'));
-    return isNaN(d.getTime()) ? null : Math.floor(d.getTime() / 1000);
-  }
   function apiRequest(path, opts) {
     opts = opts || {};
     var startedAt = Date.now();
@@ -1330,7 +1318,7 @@
   };
   Api.register({
     ...media?.handlers,
-    ...window.ScrcpyGateUsersApi?.({ ...shared, timestampDate, toEpoch }),
+    ...window.ScrcpyGateUsersApi?.(shared),
     ...window.ScrcpyGateAlasApi?.({ ...shared, dashboardAlasEntry, fmtTs, unsupportedError }),
     'account.password': handlerAccountPassword,
     'dashboard.overview': handlerDashboardOverview,

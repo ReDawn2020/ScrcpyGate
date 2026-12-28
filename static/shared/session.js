@@ -10,19 +10,36 @@
 
   // 会话、账户面板和管理页统一使用浏览器本地时间。
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  // Calendar inputs use local midnight. API timestamps may be in seconds or milliseconds.
   function timestampDate(value) {
-    if (value === null || value === undefined || value === '') return null;
-    var raw = String(value).trim();
-    var date;
+    if (value instanceof Date) return isNaN(value.getTime()) ? null : value;
+    const raw = String(value ?? '').trim();
+    if (!raw) return null;
+    let date;
     if (/^[+-]?\d+(?:\.\d+)?$/.test(raw)) {
-      var numeric = Number(raw);
-      // 服务端通常使用 Unix 秒，兼容代理返回的毫秒时间戳。
-      date = new Date(Math.abs(numeric) >= 1000000000000 ? numeric : numeric * 1000);
+      const numeric = Number(raw);
+      date = new Date(Math.abs(numeric) >= 1e12 ? numeric : numeric * 1000);
     } else {
-      date = new Date(raw.replace(' ', 'T'));
+      date = new Date(/^\d{4}-\d\d-\d\d$/.test(raw) ? raw + 'T00:00:00' : raw.replace(' ', 'T'));
     }
     return isNaN(date.getTime()) ? null : date;
   }
+  // Compare calendar dates so end-of-day expiry and DST never add a day.
+  function localDayIndex(date) {
+    return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000;
+  }
+  function calendarDaysUntil(value) {
+    const date = timestampDate(value);
+    return date ? localDayIndex(date) - localDayIndex(new Date()) : null;
+  }
+  // A selected calendar date grants access until the end of that local day.
+  function expiryEpoch(value) {
+    const date = timestampDate(value);
+    if (!date) return null;
+    if (/^\d{4}-\d\d-\d\d$/.test(String(value).trim())) date.setHours(23, 59, 59, 0);
+    return Math.floor(date.getTime() / 1000);
+  }
+
   function localDate(d) {
     return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
   }
@@ -206,7 +223,7 @@
 
   window.ScrcpyGateSession = {
     pad2: pad2,
-    timestampDate: timestampDate,
+    timestampDate, calendarDaysUntil, expiryEpoch,
     fmtTs: fmtTs,
     dateStr: dateStr,
     state: state,

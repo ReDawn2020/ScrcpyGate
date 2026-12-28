@@ -96,6 +96,7 @@ test('each editor action uses its fresh response, leaving live status and client
   const settled = () => new Promise(resolve => setImmediate(resolve));
   const status = {status: {clientCount: 4, mode: 'protocol'}, clients: []};
   responses.push(quality(), status);
+  run('page-runtime');
   run('quality-page');
   await settled();
   assert.deepEqual(calls.splice(0).map(c => c.route), ['GET /api/admin/video', 'GET /api/admin/video/status']);

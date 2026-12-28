@@ -64,7 +64,7 @@ def check_grid_layout(browser):
       document.querySelector('.workspace').appendChild(section);
     }""", (static / 'pages/mirror.html').read_text(encoding='utf-8'))
     page.add_style_tag(path=str(static / "css/mirror-page.css"))
-    for script in ("viewer-policy.js", "mirror-grid-control.js", "mirror-grid.js"):
+    for script in ("viewer-policy.js", "page-runtime.js", "mirror-grid-control.js", "mirror-grid.js"):
         page.add_script_tag(path=str(static / "shared" / script))
     grid = page.evaluate_handle("""() => {
       const grid = ScrcpyGateMirrorGrid.create({orientation:'device'}), host = document.querySelector('.mg-grid');
@@ -349,7 +349,7 @@ def main():
             window.setTimeout=realTimer; window.clearTimeout=realClear;
           }
         }""")
-        for script in ("input.js", "mirror-grid-control.js", "mirror-grid.js"):
+        for script in ("input.js", "page-runtime.js", "mirror-grid-control.js", "mirror-grid.js"):
             page.add_script_tag(path=str(Path(__file__).resolve().parents[1] / "static/shared" / script))
         # Drive a real tile button and its HTTP/WS adapter. Only the server, decoder,
         # and long backoff delays are simulated; verify decoded input as well as UI state.
