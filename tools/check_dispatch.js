@@ -223,6 +223,30 @@ test('mirror keyboard stays synchronous but checks control ownership, selected d
   assert.equal(requests.length, 1, 'only the session lookup should reach HTTP');
 });
 
+test('only users loads account maintenance; device grants work without either large factory', async () => {
+  for (const file of Object.keys(scripts)) {
+    const page = file.replace(/\.html$/, '');
+    const {api, window} = client(page);
+    const native = ['mirror','admin','users','alas'].includes(page);
+    assert.equal(!!window.ScrcpyGateUsersApi, page === 'users', page);
+    assert.equal(api.isConfigured('users.permissions'), page === 'users', page);
+    assert.equal(!!window.ScrcpyGateAlasApi, native, page);
+    assert.equal(api.isConfigured('alas.overview'), native, page);
+  }
+  const {api, requests} = client('devices');
+  await api.configured('alas.permissions.catalog');
+  await api.configured('alas.catalog');
+  await api.put('devices.permissions.update', {body:{username:'viewer',deviceId:'A',canView:true}});
+  await api.put('devices.alas.bind', {body:{username:'viewer',deviceId:'A',configName:'三 号',confirmMove:true}});
+  assert.deepEqual(requests.map(r => [r.method,r.path]), [
+    ['GET','/api/admin/alas/permissions'], ['GET','/api/admin/alas/configs'],
+    ['PUT','/api/admin/permissions'], ['PUT','/api/admin/alas/permissions']
+  ]);
+  assert.deepEqual(requests[2].body, {username:'viewer', device_id:'A', enabled:true, can_view:true, can_control:false});
+  assert.deepEqual(requests[3].body, {username:'viewer', config_name:'三 号', device_id:'A', enabled:true,
+    can_run:false, can_edit:false, grant_view:false, confirm_move:true});
+});
+
 test('ReDawn and permission updates still use the transforming handlers', async () => {
   const {api, requests} = client('users');
   await api.put('users.permissions', {params:{id:'new user'}, body:{deviceIds:['A'], configIds:[]}});

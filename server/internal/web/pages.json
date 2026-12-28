@@ -96,6 +96,14 @@
       "path": "/api/admin/permissions",
       "method": "GET"
     },
+    "alas.permissions.catalog": {
+      "path": "/api/admin/alas/permissions",
+      "method": "GET"
+    },
+    "alas.catalog": {
+      "path": "/api/admin/alas/configs",
+      "method": "GET"
+    },
     "push.config": {
       "path": "/api/admin/push",
       "method": "GET"
@@ -180,6 +188,7 @@
       "<script src=\"/static/shared/viewer-policy.js\"></script>",
       "<script src=\"/static/shared/record-cadence.js\"></script>",
       "<script src=\"/static/shared/mirror-transport.js\"></script>",
+      "<script src=\"/static/shared/alas-api.js\"></script>",
       "<script src=\"/static/shared/v2-adapter.js\"></script>",
       "<script src=\"/static/shared/mirror-grid-control.js\"></script>",
       "<script src=\"/static/shared/mirror-grid.js\"></script>",
@@ -202,6 +211,7 @@
       "<script defer src=\"/static/shared/admin-dashboard.js\"></script>",
       "<script src=\"/static/shared/audit-mapping.js\"></script>",
       "<script src=\"/static/shared/dashboard-state.js\"></script>",
+      "<script src=\"/static/shared/alas-api.js\"></script>",
       "<script src=\"/static/shared/v2-adapter.js\"></script>",
       "<script defer src=\"/static/shared/admin-page.js\"></script>",
       "<link rel=\"stylesheet\" href=\"/static/css/admin-workspace.css\">",
@@ -241,6 +251,8 @@
       "<script defer src=\"/static/shared/admin-dashboard.js\"></script>",
       "<script src=\"/static/shared/audit-mapping.js\"></script>",
       "<script src=\"/static/shared/dashboard-state.js\"></script>",
+      "<script src=\"/static/shared/alas-api.js\"></script>",
+      "<script src=\"/static/shared/users-api.js\"></script>",
       "<script src=\"/static/shared/v2-adapter.js\"></script>",
       "<script defer src=\"/static/shared/admin-shell.js\"></script>",
       "<script defer src=\"/static/shared/users-page.js\"></script>",
@@ -261,6 +273,7 @@
       "<script defer src=\"/static/shared/admin-dashboard.js\"></script>",
       "<script src=\"/static/shared/audit-mapping.js\"></script>",
       "<script src=\"/static/shared/dashboard-state.js\"></script>",
+      "<script src=\"/static/shared/alas-api.js\"></script>",
       "<script src=\"/static/shared/v2-adapter.js\"></script>",
       "<script defer src=\"/static/shared/admin-shell.js\"></script>",
       "<script defer src=\"/static/shared/alas-page.js\"></script>",
