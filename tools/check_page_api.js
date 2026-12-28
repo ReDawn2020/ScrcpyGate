@@ -74,3 +74,40 @@ test('admin pages share one stylesheet for navigation and theme tokens', () => {
     if (local) assert.ok(css.indexOf(shell[0]) < css.indexOf(local), page);
   }
 });
+
+// Go returns structured notices. Switching languages should not need a second inbox request.
+test('the mirror inbox localizes live notices and sends numeric read IDs without V2', async () => {
+  const calls = [];
+  let lang = 'zh-CN', translate, click, markAll;
+  const list = {querySelectorAll:() => [{
+    addEventListener:(_, handler) => { click = handler; },
+    getAttribute:name => name === 'data-notify-id' ? '42' : ''
+  }]};
+  const all = {addEventListener:(_, handler) => { markAll = handler; }};
+  const document = {addEventListener() {}, getElementById:id => ({'notify-list':list,'notify-mark-all':all})[id]};
+  const window = {ScrcpyGateConfig:manifest,ScrcpyGateI18n:{getLang:() => lang, on:fn => { translate = fn; }}};
+  for (const name of ['api','session','mirror-notifications','audit-mapping']) {
+    vm.runInNewContext(fs.readFileSync(require.resolve('../static/shared/'+name+'.js'),'utf8'),{window, document});
+  }
+  window.ScrcpyGateApi.request = async (path, options) => {
+    calls.push([path, options.method, JSON.stringify(options.body)]);
+    if (options.method === 'POST') return {unread:options.body.all ? 0 : 1};
+    return {unread:2, items:[{id:42, kind:'device_unavailable', data:{device:'A<B'}, severity:'warning'}]};
+  };
+  await window.ScrcpyGateMirrorNotifications.create().load();
+  assert.match(list.innerHTML,/设备「A&lt;B」已被停用或删除/);
+  lang = 'en-US';
+  translate();
+  assert.match(list.innerHTML,/Device &quot;A&lt;B&quot; was disabled or removed/);
+  click();
+  await new Promise(setImmediate);
+  assert.equal(all.disabled,false);
+  markAll();
+  await new Promise(setImmediate);
+  assert.equal(all.disabled,true);
+  assert.deepEqual(calls, [
+    ['/api/notifications','GET',undefined],
+    ['/api/notifications/read','POST','{"ids":[42]}'],
+    ['/api/notifications/read','POST','{"all":true}']
+  ]);
+});
