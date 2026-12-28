@@ -42,6 +42,27 @@ function client(page, reply = () => ({ok:true})) {
   return {api:window.ScrcpyGateApi, session:window.ScrcpyGateSession, window, document, requests, meta, storage, load};
 }
 
+test('device polls only signal ALAS on first load, principal switch or availability change', async () => {
+  let enabled = false, username = 'first';
+  const {api, session, window} = client('mirror', () => ({user:{username,role:'user'}, devices:[], alas_enabled:enabled}));
+  const changes = [];
+  window.addEventListener('scrcpygate:workbench-alas-availability', e => changes.push(e.detail.enabled));
+  await session.start();
+  const poll = () => api.configured('devices.list', {cache:false});
+  await poll(); await poll();
+  enabled = true;
+  await poll(); await poll();
+  username = 'next';
+  await poll();
+  assert.deepEqual(changes, [false, true, true]);
+});
+
+test('a failed snapshot connection does not fan out to legacy device APIs', async () => {
+  const {api, requests} = client('mirror', () => { throw new TypeError('offline'); });
+  await assert.rejects(api.configured('devices.list', {cache:false}));
+  assert.deepEqual(requests.map(r => r.path), ['/api/workbench/snapshot']);
+});
+
 test('only a current workbench snapshot can change the cached principal', async () => {
   let user = {username:'owner', role:'admin'};
   const {api, session, window} = client('mirror', () => ({user, devices:[]}));

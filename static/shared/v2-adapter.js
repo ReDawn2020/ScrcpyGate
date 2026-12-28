@@ -34,7 +34,7 @@
     publicDevicesStale: false,
     publicDevicesStaleAt: 0,
     userRole: '',
-    alasEnabled: false,
+    alasEnabled: null,
     workbenchAlasVisible: true,
     workbenchFeatures: null,   // 投屏管理下发的功能开关；null = 未知（全部启用）
     workbenchLayout: null,     // 投屏管理下发的底部菜单编排；null = 未知（默认排布）
@@ -47,6 +47,10 @@
       viewer_stop_settings_synced: false
     },
   };
+
+  window.addEventListener('scrcpygate:principal-changed', function () {
+    state.alasEnabled = null;
+  });
 
   var VIEWER_STOP_DEFAULTS = {
     viewer_hidden_stop_enabled: true,
@@ -743,12 +747,13 @@
           } catch (error) {}
         }
       }
-      try {
-        state.alasEnabled = payload.alas_enabled !== false;
+      var enabled = payload.alas_enabled !== false;
+      if (enabled !== state.alasEnabled) {
+        state.alasEnabled = enabled;
         window.dispatchEvent(new CustomEvent('scrcpygate:workbench-alas-availability', {
           detail: { enabled: state.alasEnabled }
         }));
-      } catch (error) {}
+      }
       var devices = payload.devices || [];
       var sessions = payload.sessions || {};
       var hasSnakeFeatures = Object.prototype.hasOwnProperty.call(payload, 'workbench_features');
@@ -861,7 +866,7 @@
         state.publicDevicesStaleAt = Date.now();
         return Promise.resolve(state.publicDevices.slice());
       }
-      if (status && status !== 404 && status !== 405) throw error;
+      if (status !== 404 && status !== 405) throw error;
       var emptyAdminSupplement = function () { return [{ devices: [] }, { sessions: [] }, { assignments: [] }]; };
       var loadAdminSupplement = function () {
         return Promise.all([
