@@ -36,7 +36,7 @@ function client(page, reply = () => ({ok:true})) {
   if (page !== 'login') load('session.js');
   window.ScrcpyGateConfig = {endpoints};
   for (const tag of scripts[page + '.html']) {
-    const adapter = tag.match(/\/shared\/((?:mirror-transport|v2-adapter|alas-api|users-api)\.js)"/);
+    const adapter = tag.match(/\/shared\/((?:raw-v2|mirror-transport|v2-adapter|alas-api|users-api)\.js)"/);
     if (adapter) load(adapter[1]);
   }
   return {api:window.ScrcpyGateApi, session:window.ScrcpyGateSession, window, document, requests, meta, storage, load};

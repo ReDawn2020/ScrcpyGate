@@ -568,7 +568,7 @@ window.ScrcpyGateMirrorTransport = function createMirrorTransport({
     }
     state.videoFrameCallbackId = null;
     if (state.jmuxer) {
-      if (sharedRawV2 && sharedRawV2.cancelStartup) sharedRawV2.cancelStartup(state.jmuxer);
+      RawV2.cancelStartup(state.jmuxer);
       try { state.jmuxer.destroy(); } catch (e) {}
       state.jmuxer = null;
     }
@@ -860,7 +860,7 @@ window.ScrcpyGateMirrorTransport = function createMirrorTransport({
         onReady: function () {
           if (state.videoEl !== el || state.jmuxer !== player) return;
           try {
-            if (sharedRawV2 && sharedRawV2.flushStartup && !sharedRawV2.flushStartup(player, el)) {
+            if (!RawV2.flushStartup(player, el)) {
               state.rawV2AwaitingKeyframe = true;
               requestFreshKeyframe('startup_gap');
             }
@@ -908,11 +908,7 @@ window.ScrcpyGateMirrorTransport = function createMirrorTransport({
     return true;
   }
 
-  var RAW_V2_HEADER_LENGTH = 32;
-  var RAW_V2_MAX_PACKET_BYTES = 25165824;
-  var RAW_V2_FLAG_KEYFRAME = 0x01;
-  var RAW_V2_FLAG_CONFIG = 0x02;
-  var RAW_V2_FLAG_DISCONTINUITY = 0x04;
+  const RawV2 = window.ScrcpyGateRawV2;
 
   function resetRawV2State(clearTransport) {
     stopCadence();
@@ -940,50 +936,6 @@ window.ScrcpyGateMirrorTransport = function createMirrorTransport({
       state.rawV2PacketUnit = '';
       state.rawV2ProtocolVersion = null;
     }
-  }
-
-  function rawV2U16(bytes, offset) {
-    return ((bytes[offset] << 8) | bytes[offset + 1]) >>> 0;
-  }
-
-  function rawV2U32(bytes, offset) {
-    return ((bytes[offset] * 0x1000000) + ((bytes[offset + 1] << 16) | (bytes[offset + 2] << 8) | bytes[offset + 3])) >>> 0;
-  }
-
-  // 共享的 Raw v2 解析器（static/shared/raw-v2.js，宫格播放器同样使用）。
-  // 未加载时回退到本文件内的等价实现，保证单独引用适配器也能工作。
-  var sharedRawV2 = window.ScrcpyGateRawV2 || null;
-
-  function parseRawV2Packet(data) {
-    if (sharedRawV2 && typeof sharedRawV2.parse === 'function') return sharedRawV2.parse(data);
-    var bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
-    if (bytes.length < RAW_V2_HEADER_LENGTH) throw new Error('raw-v2-short-header');
-    if (bytes.length > RAW_V2_MAX_PACKET_BYTES) throw new Error('raw-v2-packet-too-large');
-    if (bytes[0] !== 0x53 || bytes[1] !== 0x47 || bytes[2] !== 0x56 || bytes[3] !== 0x32) throw new Error('raw-v2-magic');
-    if (bytes[4] !== 1) throw new Error('raw-v2-version');
-    var flags = bytes[5];
-    if (flags & ~(RAW_V2_FLAG_KEYFRAME | RAW_V2_FLAG_CONFIG | RAW_V2_FLAG_DISCONTINUITY)) throw new Error('raw-v2-flags');
-    var headerLength = rawV2U16(bytes, 6);
-    if (headerLength !== RAW_V2_HEADER_LENGTH) throw new Error('raw-v2-header-length');
-    var payloadLength = rawV2U32(bytes, 28);
-    if (headerLength + payloadLength !== bytes.length) throw new Error('raw-v2-payload-length');
-    return {
-      sequence: rawV2U32(bytes, 8),
-      configGeneration: rawV2U32(bytes, 12),
-      publishedMs: (rawV2U32(bytes, 16) * 4294967296 + rawV2U32(bytes, 20)) / 1000,
-      width: rawV2U16(bytes, 24),
-      height: rawV2U16(bytes, 26),
-      keyframe: !!(flags & RAW_V2_FLAG_KEYFRAME),
-      containsConfig: !!(flags & RAW_V2_FLAG_CONFIG),
-      discontinuity: !!(flags & RAW_V2_FLAG_DISCONTINUITY),
-      payload: bytes.slice(headerLength)
-    };
-  }
-
-  function rawV2SequenceIsNewer(next, current) {
-    if (sharedRawV2 && typeof sharedRawV2.sequenceIsNewer === 'function') return sharedRawV2.sequenceIsNewer(next, current);
-    var distance = (Number(next) - Number(current)) >>> 0;
-    return distance !== 0 && distance < 0x80000000;
   }
 
   function recreateVideoPlayer(reason) {
@@ -1102,11 +1054,11 @@ window.ScrcpyGateMirrorTransport = function createMirrorTransport({
   function acceptRawV2Packet(packet) {
     var sequence = Number(packet.sequence) >>> 0;
     var configGeneration = Number(packet.configGeneration) >>> 0;
-    if (state.rawV2SequenceSeen && !rawV2SequenceIsNewer(sequence, state.rawV2Sequence)) return false;
+    if (state.rawV2SequenceSeen && !RawV2.sequenceIsNewer(sequence, state.rawV2Sequence)) return false;
     if (
       state.rawV2ConfigGenerationSeen
       && configGeneration !== state.rawV2ConfigGeneration
-      && !rawV2SequenceIsNewer(configGeneration, state.rawV2ConfigGeneration)
+      && !RawV2.sequenceIsNewer(configGeneration, state.rawV2ConfigGeneration)
     ) return false;
     var generationChanged = state.rawV2ConfigGenerationSeen && configGeneration !== state.rawV2ConfigGeneration;
     state.rawV2Sequence = sequence;
@@ -1541,6 +1493,307 @@ window.ScrcpyGateMirrorTransport = function createMirrorTransport({
     }
   }
 
+  function handleVideoSignal(ws, deviceId, data) {
+    var msg;
+    try { msg = JSON.parse(data); } catch (e) {
+      rawRecord('ws-in', 'unparsed', String(data).slice(0, 2000));
+      return;
+    }
+    // 原始层：控制面消息原文（派生事件只保留结论，原文才能看到被摘要掉的字段）。
+    // SDP contains ephemeral ICE credentials. Keep it out of diagnostic exports.
+    if (!msg || typeof msg.type !== 'string') return;
+    if (msg.type === 'video_cadence') {
+      if (cadence) cadence.reply(msg);
+      return;
+    }
+    if (msg.type === 'video_pong') {
+      var probe = ws.sgProbe;
+      if (probe && !state.rtcActive && !document.hidden && probe.token === msg.token && probe.rtt === null) {
+        probe.rtt = performance.now() - probe.sent;
+      }
+      return;
+    }
+    if (msg.type === 'rate_probe') {
+      if (ws.readyState !== 1) return;
+      var now = performance.now();
+      var ack = {type:'rate_ack', token:msg.token,
+        loss:!!(state.rtcActive && ws.sgLossAt && now - ws.sgLossAt < 1250)};
+      if (state.rtcActive) {
+        ack.media = !document.hidden && ws.sgMedia && now - ws.sgMedia.at < 1500 ? ws.sgMedia.sample : null;
+        ws.sgMedia = null;
+      }
+      ws.send(JSON.stringify(ack));
+      return;
+    }
+    if (msg.type === 'rtc_upstream_fallback') {
+      applyUpstreamFallback(msg);
+      recordMediaRoute('rtc_upstream_fallback');
+      return;
+    }
+    if (msg.type === 'rtc_ready') {
+      if (msg.rtc === true && state.rawV2Transport === 'raw-v2') {
+        state.rtcFallback = false;
+        state.rtcFallbackReason = null;
+        state.videoUpstream = 'webrtc-helper';
+        recordMediaRoute('rtc_ready');
+        startRTC(ws, msg.rtc_epoch);
+      }
+      return;
+    }
+    if (msg.type === 'rtc_answer' || msg.type === 'rtc_fallback') {
+      if (state.rtcViewer && state.rtcEpoch === msg.rtc_epoch) {
+        if (msg.type === 'rtc_answer') state.rtcViewer.answer(msg.sdp, msg.restart === true);
+        else state.rtcViewer.fallback('server_fallback');
+      }
+      return;
+    }
+    if (msg.type.startsWith('rtc_')) return;
+    rawRecord('ws-in', String(msg.type || 'unknown'), msg);
+    if (msg.type === 'hello') {
+      if (msg.policy) adoptViewerStopSettings(msg.policy);
+      if (state.videoSocket !== ws) return;
+      window.ViewerPolicy.limit('single', msg.limit_seconds);
+      if (state.videoSocket !== ws) return;
+      scheduleFirstFrameWatchdog();
+      state.rawV2Transport = String(msg.video_transport || '');
+      state.rawV2PacketUnit = String(msg.video_packet_unit || '');
+      state.rawV2ProtocolVersion = Number.isInteger(msg.video_protocol_version) && msg.video_protocol_version >= 0
+        ? msg.video_protocol_version : null;
+      ws.sgDirectADB = msg.control_upstream === 'scrcpy-adb-direct';
+      state.videoUpstream = videoSourceFromHello(msg);
+      if (state.videoUpstream === 'adb-forward' || state.videoUpstream === 'adb-direct') applyUpstreamFallback(msg);
+      recordMediaRoute('video_hello');
+      emitVideoLifecycle('scrcpygate:videohello');
+      if (msg.rtc && state.rawV2Transport === 'raw-v2') startRTC(ws, msg.rtc_epoch);
+      else if (window.ScrcpyGateRTC) window.ScrcpyGateRTC.discard();
+      if (msg.session) state.session = Object.assign({}, msg.session, { client_id: msg.client_id || '' });
+      emitViewerUpdate(state.session, deviceId, !!msg.session);
+      // 画面（含中断后的重连）一旦握手成功，就核对一次控制权是否还在自己手上。
+      linkViewerControl();
+      revalidateControlOwnership();
+      if (msg.session && msg.session.video) {
+        var v = msg.session.video;
+        // Open the local MSE source while the encoder prepares its IDR.
+        // The packet handler retries creation and owns the reveal gate.
+        if ((msg.rtc || (v.encoder && v.encoder.short_gop)) && state.rawV2Transport === 'raw-v2' && !state.jmuxer) ensurePlayer();
+        if (v && v.max_size) {
+          var canvas = videoCanvas();
+          if (canvas) {
+            canvas.width = profileWidth(v.max_size);
+            canvas.height = profileHeight(v.max_size);
+            emitVideoSize(canvas.width, canvas.height);
+          }
+        }
+      }
+    } else if (msg.type === 'stream_reset') {
+      var wasVisible = state.videoFrameReady || state.videoPlaying;
+      stopRTC();
+      videoRecord('reset', 'warn', '服务端重置画面流', {
+        generation: msg.generation,
+        was_visible: wasVisible
+      });
+      resetVideoRateMeter();
+      if (msg.video && state.session) {
+        state.session.video = msg.video;
+        emitViewerUpdate(state.session, deviceId);
+      }
+      state.videoUpstream = null;
+      state.rtcFallback = false;
+      state.rtcFallbackReason = null;
+      resetRawV2State(false);
+      destroyPlayer();
+      recordMediaRoute('stream_reset');
+      if (wasVisible) emitVideoLifecycle('scrcpygate:videodrop');
+    } else if (msg.type === 'viewer_limit') {
+      window.ViewerPolicy.limit('single', msg.limit_seconds);
+    } else if (msg.type === 'viewer_policy') {
+      window.ViewerPolicy.limit('single', msg.limit_seconds);
+      if (state.videoSocket === ws) adoptViewerStopSettings(msg.policy);
+    } else if (msg.type === 'mirror_status' || msg.type === 'session_update') {
+      if (msg.session) state.session = Object.assign({}, state.session || {}, msg.session);
+      emitViewerUpdate(state.session, deviceId);
+    }
+  }
+
+  function handleVideoFrame(ws, deviceId, data) {
+    if (state.rtcActive) return;
+    var bytes = new Uint8Array(data);
+    if (state.rawV2Transport === 'legacy-annexb') {
+      noteVideoBytes(bytes.byteLength, legacyStartsFrame(bytes));
+      rawRecord('packet', 'annexb', { bytes: bytes.byteLength, gap_ms: state.rawV2LastFedAt ? (Date.now() - state.rawV2LastFedAt) : null });
+      state.rawV2LastFedAt = Date.now();
+      if (!ensurePlayer()) { schedulePlayerRecovery(); return; }
+      if (!state.rawV2KeyframeSeen) {
+        state.rawV2KeyframeSeen = true;
+        videoRecord('keyframe', 'info', '收到首个关键帧（legacy 通道）', { bytes: bytes.byteLength });
+        emitVideoLifecycle('scrcpygate:videokeyframe');
+      }
+      state.rawV2AwaitingKeyframe = false;
+      if (!state.videoFrameReady) scheduleVideoFrameReveal(state.videoEl);
+      try { state.jmuxer.feed({ video: bytes, duration: 0 }); } catch (e) {}
+      return;
+    }
+    try {
+      var packet = RawV2.parse(bytes);
+      if (!acceptRawV2Packet(packet)) return;
+      if (cadence) cadence.packet(packet);
+      if (touchProbe) touchProbe(packet);
+      noteVideoBytes(packet.payload.byteLength);
+      // 原始层：每个 Raw v2 包的包头（序号/类型/长度/代数/帧间隔），不含像素数据。
+      // 派生事件只记「异常」，这里把每一帧的元数据都留下，便于对齐服务端日志与
+      // 复现「帧在到但画面不动」这类问题。
+      rawRecord('packet', packet.keyframe ? 'keyframe' : 'frame', {
+        sequence: packet.sequence,
+        flags: packet.flags,
+        keyframe: !!packet.keyframe,
+        discontinuity: !!packet.discontinuity,
+        generation: packet.generation,
+        bytes: bytes.byteLength,
+        payload_bytes: packet.payload.byteLength,
+        gap_ms: state.rawV2LastFedAt ? (Date.now() - state.rawV2LastFedAt) : null
+      });
+      state.rawV2LastFedAt = Date.now();
+      // Do not mark a keyframe as consumed before the player exists. A
+      // transient JMuxer/MSE construction failure must remain recoverable
+      // by the watchdog instead of leaving the UI in a permanent wait state.
+      if (!ensurePlayer()) { schedulePlayerRecovery(); return; }
+      // 关键帧门控（与宫格 mirror-grid.js 同语义）：跳号说明中间缺了若干帧，
+      // 此时继续喂 P 帧会让解码器找不到参考帧而输出黑/绿屏；重建后的新解码器
+      // 更是必须从关键帧开始。命中时保持当前画面不变，并按需向服务端要一个新
+      // 关键帧（服务端会立刻让设备补一个 IDR，通常几十毫秒）。
+      if (state.rawV2KeyframeSeen && !state.rawV2AwaitingKeyframe && !packet.keyframe) {
+        var expectedSequence = ((state.rawV2LastFedSequence + 1) >>> 0) || 1;
+        if (state.rawV2LastFedSequenceSeen && packet.sequence !== expectedSequence) {
+          state.rawV2AwaitingKeyframe = true;
+          videoRecord('gap', 'warn', '画面跳号，丢弃到下一关键帧', {
+            expected: expectedSequence,
+            received: packet.sequence,
+            missing: ((packet.sequence - expectedSequence) >>> 0)
+          });
+        }
+      }
+      if (!state.rawV2KeyframeSeen && !packet.keyframe) {
+        requestFreshKeyframe('before_first_keyframe');
+        return;
+      }
+      if (state.rawV2AwaitingKeyframe && !packet.keyframe) {
+        requestFreshKeyframe(state.rawV2LastFedSequenceSeen ? 'sequence_gap' : 'player_rebuilt');
+        return;
+      }
+      if (packet.keyframe) {
+        var wasWaitingKeyframe = state.rawV2AwaitingKeyframe || !state.rawV2KeyframeSeen;
+        state.rawV2KeyframeSeen = true;
+        state.rawV2AwaitingKeyframe = false;
+        if (wasWaitingKeyframe) {
+          videoRecord('keyframe', 'info', '关键帧到达，恢复解码', {
+            sequence: packet.sequence,
+            last_fed: state.rawV2LastFedSequence
+          });
+        }
+        emitVideoLifecycle('scrcpygate:videokeyframe');
+      }
+      try {
+        if (packet.keyframe) {
+          scheduleVideoFrameReveal(state.videoEl);
+          // One local progress check per player. Avoid resetting the shared stream.
+          if (!state.videoFrameReady && !state.jmuxer.sgFirstIdrAt) {
+            var initialPlayer = state.jmuxer;
+            var initialVideo = state.videoEl;
+            initialPlayer.sgFirstIdrAt = performance.now();
+            window.setTimeout(function () {
+              if (state.jmuxer !== initialPlayer || state.videoEl !== initialVideo || !state.watchActive ||
+                  state.videoFrameReady || document.hidden) return;
+              if (initialVideo.readyState >= 2) { markVideoFrameReady(initialVideo); return; }
+              videoRecord('startup_wait', 'warn', '关键帧到达后仍在等待首帧', {
+                mse_open: !!initialPlayer.mseReady, ready_state: initialVideo.readyState,
+                buffered_ranges: initialVideo.buffered.length, feed_count: state.jmuxerFeedCount || 0
+              });
+              if (initialPlayer.mseReady && initialVideo.buffered.length === 0 &&
+                  typeof initialPlayer.releaseBuffer === 'function') initialPlayer.releaseBuffer();
+              if (initialVideo.paused) initialVideo.play().catch(function () {});
+            }, 750);
+          }
+        }
+        RawV2.feedAccessUnit(state.jmuxer, state.videoEl, packet);
+        state.rawV2LastFedSequence = packet.sequence;
+        state.rawV2LastFedSequenceSeen = true;
+        if (touchProbe) touchProbe.fed();
+        state.jmuxerFeedCount = (state.jmuxerFeedCount || 0) + 1;
+      } catch (e) {
+        requestFreshKeyframe('feed_failed');
+        rawRecord('player', 'feed_failed', { error: String((e && e.message) || e), sequence: packet.sequence });
+      }
+    } catch (e) {
+      state.watchActive = false;
+      state.videoSurfaceReady = false;
+      // A malformed packet is terminal for this viewer.  Clear the same
+      // session state as stop-self so a later page action cannot reuse the
+      // stale device or one-time viewer token.
+      try { ws.close(1002, 'invalid raw v2 packet'); } catch (ignore) {}
+      clearCurrentSession(deviceId, '');
+      emitVideoLifecycle('scrcpygate:videofailed');
+    }
+  }
+
+  function handleVideoClose(ws, deviceId, event) {
+    // A previous socket can close after a new generation has already been
+    // installed. Its event must not reset the new stream or schedule a
+    // second reconnect.
+    if (state.videoSocket !== ws) return;
+    var stablePlayback = state.videoFrameReady && Number.isFinite(ws.sgPlayableAt) &&
+      performance.now() - ws.sgPlayableAt >= VIDEO_STABLE_MS;
+    stopRTC();
+    clearFirstFrameWatchdog();
+    state.videoSocket = null;
+    resetVideoRateMeter();
+    resetRawV2State(true);
+    cancelTouchCadence();
+    recordMediaRoute('video_socket_closed');
+    if (!state.watchActive) {
+      destroyPlayer();
+      state.videoSurfaceReady = false;
+      emitViewerUpdate(state.session, deviceId);
+      return;
+    }
+    var closeReason = String(event && event.reason || '').toLowerCase();
+    videoRecord('socket_close', 'warn', '视频通道关闭', {
+      code: event && event.code,
+      reason: event && event.reason ? String(event.reason).slice(0, 60) : '',
+      retry: state.videoRetryCount
+    });
+    if (event && (event.code === 4401 || (event.code === 4403 && /session|auth|login/.test(closeReason)))) {
+      invalidateAuthentication();
+      return;
+    }
+    // 到期账户仍然保持登录（可以浏览与续期），只是投屏被拒绝：不要把它当作
+    // 登录失效踢回登录页，而是停止观看并明确告知原因。
+    if (event && event.code === 4403 && /account/.test(closeReason)) {
+      giveUpVideoWatch();
+      try { document.dispatchEvent(new CustomEvent('scrcpygate:account-expired', { detail: { scope: 'mirror' } })); } catch (e) {}
+      emitViewerUpdate(state.session, deviceId);
+      return;
+    }
+    // 权限撤销或服务端明确终止当前观看时，不再自动重连；普通网络抖动仍走退避重连。
+    if (event && event.code === 4410 && closeReason === 'session_limit') {
+      stopViewerForPolicy('limit');
+      return;
+    }
+    if (event && event.code === 4412 && /^viewer_(hidden|blur|idle)$/.test(closeReason)) {
+      stopViewerForPolicy(closeReason.slice(7));
+      return;
+    }
+    if (event && [4403, 4410, 4411, 4412].indexOf(event.code) >= 0) {
+      if (event.code === 4403 && window.ScrcpyGateAccess) window.ScrcpyGateAccess.check();
+      giveUpVideoWatch();
+      emitViewerUpdate(state.session, deviceId);
+      return;
+    }
+    // A successful handshake alone must never replenish the retry budget.
+    if (stablePlayback) state.videoRetryCount = 0;
+    emitVideoLifecycle('scrcpygate:videodrop');
+    attemptVideoReconnect(true);
+  }
+
   function openVideoSocket(deviceId, viewerToken) {
     // 以视频通道实际绑定的设备为准判断"换设备":状态里的 deviceId 可能已被
     // sessions.create 提前改写,不能作为唯一依据。
@@ -1580,305 +1833,12 @@ window.ScrcpyGateMirrorTransport = function createMirrorTransport({
       recordMediaRoute('video_socket_open');
       emitVideoLifecycle('scrcpygate:videoopen');
     };
-    ws.onmessage = function (event) {
+    ws.onmessage = function ({data}) {
       if (state.videoSocket !== ws) return;
-      if (typeof event.data === 'string') {
-        var msg;
-        try { msg = JSON.parse(event.data); } catch (e) {
-          rawRecord('ws-in', 'unparsed', String(event.data).slice(0, 2000));
-          return;
-        }
-        // 原始层：控制面消息原文（派生事件只保留结论，原文才能看到被摘要掉的字段）。
-        // SDP contains ephemeral ICE credentials. Keep it out of diagnostic exports.
-        if (msg.type === 'video_cadence') {
-          if (cadence) cadence.reply(msg);
-          return;
-        }
-        if (msg.type === 'video_pong') {
-          var probe = ws.sgProbe;
-          if (probe && !state.rtcActive && !document.hidden && probe.token === msg.token && probe.rtt === null) {
-            probe.rtt = performance.now() - probe.sent;
-          }
-          return;
-        }
-        if (msg.type === 'rate_probe') {
-          if (ws.readyState !== 1) return;
-          var now = performance.now();
-          var ack = {type:'rate_ack', token:msg.token,
-            loss:!!(state.rtcActive && ws.sgLossAt && now - ws.sgLossAt < 1250)};
-          if (state.rtcActive) {
-            ack.media = !document.hidden && ws.sgMedia && now - ws.sgMedia.at < 1500 ? ws.sgMedia.sample : null;
-            ws.sgMedia = null;
-          }
-          ws.send(JSON.stringify(ack));
-          return;
-        }
-        if (msg.type === 'rtc_upstream_fallback') {
-          applyUpstreamFallback(msg);
-          recordMediaRoute('rtc_upstream_fallback');
-          return;
-        }
-        if (msg.type === 'rtc_ready') {
-          if (msg.rtc === true && state.rawV2Transport === 'raw-v2') {
-            state.rtcFallback = false;
-            state.rtcFallbackReason = null;
-            state.videoUpstream = 'webrtc-helper';
-            recordMediaRoute('rtc_ready');
-            startRTC(ws, msg.rtc_epoch);
-          }
-          return;
-        }
-        if (msg.type === 'rtc_answer' || msg.type === 'rtc_fallback') {
-          if (state.rtcViewer && state.rtcEpoch === msg.rtc_epoch) {
-            if (msg.type === 'rtc_answer') state.rtcViewer.answer(msg.sdp, msg.restart === true);
-            else state.rtcViewer.fallback('server_fallback');
-          }
-          return;
-        }
-        if (typeof msg.type === 'string' && msg.type.startsWith('rtc_')) return;
-        rawRecord('ws-in', String(msg.type || 'unknown'), msg);
-        if (msg.type === 'hello') {
-          if (msg.policy) adoptViewerStopSettings(msg.policy);
-          if (state.videoSocket !== ws) return;
-          window.ViewerPolicy.limit('single', msg.limit_seconds);
-          scheduleFirstFrameWatchdog();
-          state.rawV2Transport = String(msg.video_transport || '');
-          state.rawV2PacketUnit = String(msg.video_packet_unit || '');
-          state.rawV2ProtocolVersion = Number.isInteger(msg.video_protocol_version) && msg.video_protocol_version >= 0
-            ? msg.video_protocol_version : null;
-          ws.sgDirectADB = msg.control_upstream === 'scrcpy-adb-direct';
-          state.videoUpstream = videoSourceFromHello(msg);
-          if (state.videoUpstream === 'adb-forward' || state.videoUpstream === 'adb-direct') applyUpstreamFallback(msg);
-          recordMediaRoute('video_hello');
-          emitVideoLifecycle('scrcpygate:videohello');
-          if (msg.rtc && state.rawV2Transport === 'raw-v2') startRTC(ws, msg.rtc_epoch);
-          else if (window.ScrcpyGateRTC) window.ScrcpyGateRTC.discard();
-          if (msg.session) state.session = Object.assign({}, msg.session, { client_id: msg.client_id || '' });
-          emitViewerUpdate(state.session, deviceId, !!msg.session);
-          // 画面（含中断后的重连）一旦握手成功，就核对一次控制权是否还在自己手上。
-          linkViewerControl();
-          revalidateControlOwnership();
-          if (msg.session && msg.session.video) {
-            var v = msg.session.video;
-            // Open the local MSE source while the encoder prepares its IDR.
-            // The packet handler retries creation and owns the reveal gate.
-            if ((msg.rtc || (v.encoder && v.encoder.short_gop)) && state.rawV2Transport === 'raw-v2' && !state.jmuxer) ensurePlayer();
-            if (v && v.max_size) {
-              var canvas = videoCanvas();
-              if (canvas) {
-                canvas.width = profileWidth(v.max_size);
-                canvas.height = profileHeight(v.max_size);
-                emitVideoSize(canvas.width, canvas.height);
-              }
-            }
-          }
-        } else if (msg.type === 'stream_reset') {
-          var wasVisible = state.videoFrameReady || state.videoPlaying;
-          stopRTC();
-          videoRecord('reset', 'warn', '服务端重置画面流', {
-            generation: msg.generation,
-            was_visible: wasVisible
-          });
-          resetVideoRateMeter();
-          if (msg.video && state.session) {
-            state.session.video = msg.video;
-            emitViewerUpdate(state.session, deviceId);
-          }
-          state.videoUpstream = null;
-          state.rtcFallback = false;
-          state.rtcFallbackReason = null;
-          resetRawV2State(false);
-          destroyPlayer();
-          recordMediaRoute('stream_reset');
-          if (wasVisible) emitVideoLifecycle('scrcpygate:videodrop');
-        } else if (msg.type === 'viewer_limit') {
-          window.ViewerPolicy.limit('single', msg.limit_seconds);
-        } else if (msg.type === 'viewer_policy') {
-          window.ViewerPolicy.limit('single', msg.limit_seconds);
-          adoptViewerStopSettings(msg.policy);
-        } else if (msg.type === 'mirror_status' || msg.type === 'session_update') {
-          if (msg.session) state.session = Object.assign({}, state.session || {}, msg.session);
-          emitViewerUpdate(state.session, deviceId);
-        }
-        return;
-      }
-      if (state.rtcActive) return;
-      var bytes = new Uint8Array(event.data);
-      if (state.rawV2Transport === 'legacy-annexb') {
-        noteVideoBytes(bytes.byteLength, legacyStartsFrame(bytes));
-        rawRecord('packet', 'annexb', { bytes: bytes.byteLength, gap_ms: state.rawV2LastFedAt ? (Date.now() - state.rawV2LastFedAt) : null });
-        state.rawV2LastFedAt = Date.now();
-        if (!ensurePlayer()) { schedulePlayerRecovery(); return; }
-        if (!state.rawV2KeyframeSeen) {
-          state.rawV2KeyframeSeen = true;
-          videoRecord('keyframe', 'info', '收到首个关键帧（legacy 通道）', { bytes: bytes.byteLength });
-          emitVideoLifecycle('scrcpygate:videokeyframe');
-        }
-        state.rawV2AwaitingKeyframe = false;
-        if (!state.videoFrameReady) scheduleVideoFrameReveal(state.videoEl);
-        try { state.jmuxer.feed({ video: bytes, duration: 0 }); } catch (e) {}
-        return;
-      }
-      try {
-        var packet = parseRawV2Packet(bytes);
-        if (!acceptRawV2Packet(packet)) return;
-        if (cadence) cadence.packet(packet);
-        if (touchProbe) touchProbe(packet);
-        noteVideoBytes(packet.payload.byteLength);
-        // 原始层：每个 Raw v2 包的包头（序号/类型/长度/代数/帧间隔），不含像素数据。
-        // 派生事件只记「异常」，这里把每一帧的元数据都留下，便于对齐服务端日志与
-        // 复现「帧在到但画面不动」这类问题。
-        rawRecord('packet', packet.keyframe ? 'keyframe' : 'frame', {
-          sequence: packet.sequence,
-          flags: packet.flags,
-          keyframe: !!packet.keyframe,
-          discontinuity: !!packet.discontinuity,
-          generation: packet.generation,
-          bytes: bytes.byteLength,
-          payload_bytes: packet.payload.byteLength,
-          gap_ms: state.rawV2LastFedAt ? (Date.now() - state.rawV2LastFedAt) : null
-        });
-        state.rawV2LastFedAt = Date.now();
-        // Do not mark a keyframe as consumed before the player exists. A
-        // transient JMuxer/MSE construction failure must remain recoverable
-        // by the watchdog instead of leaving the UI in a permanent wait state.
-        if (!ensurePlayer()) { schedulePlayerRecovery(); return; }
-        // 关键帧门控（与宫格 mirror-grid.js 同语义）：跳号说明中间缺了若干帧，
-        // 此时继续喂 P 帧会让解码器找不到参考帧而输出黑/绿屏；重建后的新解码器
-        // 更是必须从关键帧开始。命中时保持当前画面不变，并按需向服务端要一个新
-        // 关键帧（服务端会立刻让设备补一个 IDR，通常几十毫秒）。
-        if (state.rawV2KeyframeSeen && !state.rawV2AwaitingKeyframe && !packet.keyframe) {
-          var expectedSequence = ((state.rawV2LastFedSequence + 1) >>> 0) || 1;
-          if (state.rawV2LastFedSequenceSeen && packet.sequence !== expectedSequence) {
-            state.rawV2AwaitingKeyframe = true;
-            videoRecord('gap', 'warn', '画面跳号，丢弃到下一关键帧', {
-              expected: expectedSequence,
-              received: packet.sequence,
-              missing: ((packet.sequence - expectedSequence) >>> 0)
-            });
-          }
-        }
-        if (!state.rawV2KeyframeSeen && !packet.keyframe) {
-          requestFreshKeyframe('before_first_keyframe');
-          return;
-        }
-        if (state.rawV2AwaitingKeyframe && !packet.keyframe) {
-          requestFreshKeyframe(state.rawV2LastFedSequenceSeen ? 'sequence_gap' : 'player_rebuilt');
-          return;
-        }
-        if (packet.keyframe) {
-          var wasWaitingKeyframe = state.rawV2AwaitingKeyframe || !state.rawV2KeyframeSeen;
-          state.rawV2KeyframeSeen = true;
-          state.rawV2AwaitingKeyframe = false;
-          if (wasWaitingKeyframe) {
-            videoRecord('keyframe', 'info', '关键帧到达，恢复解码', {
-              sequence: packet.sequence,
-              last_fed: state.rawV2LastFedSequence
-            });
-          }
-          emitVideoLifecycle('scrcpygate:videokeyframe');
-        }
-        try {
-          if (packet.keyframe) {
-            scheduleVideoFrameReveal(state.videoEl);
-            // One local progress check per player. Avoid resetting the shared stream.
-            if (!state.videoFrameReady && !state.jmuxer.sgFirstIdrAt) {
-              var initialPlayer = state.jmuxer;
-              var initialVideo = state.videoEl;
-              initialPlayer.sgFirstIdrAt = performance.now();
-              window.setTimeout(function () {
-                if (state.jmuxer !== initialPlayer || state.videoEl !== initialVideo || !state.watchActive ||
-                    state.videoFrameReady || document.hidden) return;
-                if (initialVideo.readyState >= 2) { markVideoFrameReady(initialVideo); return; }
-                videoRecord('startup_wait', 'warn', '关键帧到达后仍在等待首帧', {
-                  mse_open: !!initialPlayer.mseReady, ready_state: initialVideo.readyState,
-                  buffered_ranges: initialVideo.buffered.length, feed_count: state.jmuxerFeedCount || 0
-                });
-                if (initialPlayer.mseReady && initialVideo.buffered.length === 0 &&
-                    typeof initialPlayer.releaseBuffer === 'function') initialPlayer.releaseBuffer();
-                if (initialVideo.paused) initialVideo.play().catch(function () {});
-              }, 750);
-            }
-          }
-          if (sharedRawV2 && sharedRawV2.feedAccessUnit) sharedRawV2.feedAccessUnit(state.jmuxer, state.videoEl, packet);
-          else state.jmuxer.feed({ video: packet.payload, duration: 0, isLastVideoFrameComplete: true });
-          state.rawV2LastFedSequence = packet.sequence;
-          state.rawV2LastFedSequenceSeen = true;
-          if (touchProbe) touchProbe.fed();
-          state.jmuxerFeedCount = (state.jmuxerFeedCount || 0) + 1;
-        } catch (e) {
-          requestFreshKeyframe('feed_failed');
-          rawRecord('player', 'feed_failed', { error: String((e && e.message) || e), sequence: packet.sequence });
-        }
-      } catch (e) {
-        state.watchActive = false;
-        state.videoSurfaceReady = false;
-        // A malformed packet is terminal for this viewer.  Clear the same
-        // session state as stop-self so a later page action cannot reuse the
-        // stale device or one-time viewer token.
-        try { ws.close(1002, 'invalid raw v2 packet'); } catch (ignore) {}
-        clearCurrentSession(deviceId, '');
-        emitVideoLifecycle('scrcpygate:videofailed');
-      }
+      if (typeof data === 'string') handleVideoSignal(ws, deviceId, data);
+      else handleVideoFrame(ws, deviceId, data);
     };
-    ws.onclose = function (event) {
-      // A previous socket can close after a new generation has already been
-      // installed. Its event must not reset the new stream or schedule a
-      // second reconnect.
-      if (state.videoSocket !== ws) return;
-      var stablePlayback = state.videoFrameReady && Number.isFinite(ws.sgPlayableAt) &&
-        performance.now() - ws.sgPlayableAt >= VIDEO_STABLE_MS;
-      stopRTC();
-      clearFirstFrameWatchdog();
-      state.videoSocket = null;
-      resetVideoRateMeter();
-      resetRawV2State(true);
-      cancelTouchCadence();
-      recordMediaRoute('video_socket_closed');
-      if (!state.watchActive) {
-        destroyPlayer();
-        state.videoSurfaceReady = false;
-        emitViewerUpdate(state.session, deviceId);
-        return;
-      }
-      var closeReason = String(event && event.reason || '').toLowerCase();
-      videoRecord('socket_close', 'warn', '视频通道关闭', {
-        code: event && event.code,
-        reason: event && event.reason ? String(event.reason).slice(0, 60) : '',
-        retry: state.videoRetryCount
-      });
-      if (event && (event.code === 4401 || (event.code === 4403 && /session|auth|login/.test(closeReason)))) {
-        invalidateAuthentication();
-        return;
-      }
-      // 到期账户仍然保持登录（可以浏览与续期），只是投屏被拒绝：不要把它当作
-      // 登录失效踢回登录页，而是停止观看并明确告知原因。
-      if (event && event.code === 4403 && /account/.test(closeReason)) {
-        giveUpVideoWatch();
-        try { document.dispatchEvent(new CustomEvent('scrcpygate:account-expired', { detail: { scope: 'mirror' } })); } catch (e) {}
-        emitViewerUpdate(state.session, deviceId);
-        return;
-      }
-      // 权限撤销或服务端明确终止当前观看时，不再自动重连；普通网络抖动仍走退避重连。
-      if (event && event.code === 4410 && closeReason === 'session_limit') {
-        stopViewerForPolicy('limit');
-        return;
-      }
-      if (event && event.code === 4412 && /^viewer_(hidden|blur|idle)$/.test(closeReason)) {
-        stopViewerForPolicy(closeReason.slice(7));
-        return;
-      }
-      if (event && [4403, 4410, 4411, 4412].indexOf(event.code) >= 0) {
-        if (event.code === 4403 && window.ScrcpyGateAccess) window.ScrcpyGateAccess.check();
-        giveUpVideoWatch();
-        emitViewerUpdate(state.session, deviceId);
-        return;
-      }
-      // A successful handshake alone must never replenish the retry budget.
-      if (stablePlayback) state.videoRetryCount = 0;
-      emitVideoLifecycle('scrcpygate:videodrop');
-      attemptVideoReconnect(true);
-    };
+    ws.onclose = event => handleVideoClose(ws, deviceId, event);
     ws.onerror = function () {
       if (state.videoSocket !== ws) return;
       try { ws.close(); } catch (e) {}
@@ -3338,7 +3298,6 @@ window.ScrcpyGateMirrorTransport = function createMirrorTransport({
     'mirror.fullscreen': handlerMirrorFullscreen,
   };
   const publicApi = {
-    rawV2SequenceIsNewer: rawV2SequenceIsNewer,
     // 管理员排查用：投屏实时记录（只存在本机浏览器内存里）。
     videoRecord: {
       entries: videoRecordEntries,

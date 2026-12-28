@@ -64,7 +64,7 @@ def check_grid_layout(browser):
       document.querySelector('.workspace').appendChild(section);
     }""", (static / 'pages/mirror.html').read_text(encoding='utf-8'))
     page.add_style_tag(path=str(static / "css/mirror-page.css"))
-    for script in ("viewer-policy.js", "page-runtime.js", "mirror-grid-control.js", "mirror-grid.js"):
+    for script in ("viewer-policy.js", "page-runtime.js", "raw-v2.js", "mirror-grid-control.js", "mirror-grid.js"):
         page.add_script_tag(path=str(static / "shared" / script))
     grid = page.evaluate_handle("""() => {
       const grid = ScrcpyGateMirrorGrid.create({orientation:'device'}), host = document.querySelector('.mg-grid');

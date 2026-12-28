@@ -22,7 +22,7 @@ function fixture() {
     },
   });
   const ctx = vm.createContext({window, document, URL, Headers, FormData, Blob, AbortController, CustomEvent, performance});
-  for (const name of ['api', 'session', 'mirror-transport', 'v2-adapter']) vm.runInContext(source(name), ctx, {filename: name + '.js'});
+  for (const name of ['api', 'session', 'raw-v2', 'mirror-transport', 'v2-adapter']) vm.runInContext(source(name), ctx, {filename: name + '.js'});
   return {requests, api: window.ScrcpyGateApi, state: window.ScrcpyGateV2.state};
 }
 
