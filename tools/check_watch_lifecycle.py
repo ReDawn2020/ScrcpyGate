@@ -3,6 +3,40 @@ import shutil
 from pathlib import Path
 
 
+def check_local_archive(page, source):
+    """Open the real local timeline, archive a gap and inspect both archive tabs."""
+    markup = (Path(__file__).resolve().parents[1] / "static/pages/mirror.html").read_text(encoding="utf-8")
+    panel = markup[markup.index('<div class="vp-backdrop" id="tl-backdrop"'):markup.index('<div class="vp-backdrop" id="vp-backdrop"')]
+    focus = source[source.index("var panelOpeners="):source.index("function vpOpen(")]
+    timeline = source[source.index("var tlPanel="):source.index("var DOCK_MENU_IDS=")]
+    page.evaluate("""html => {
+      const check = (ok, name) => { if (!ok) throw Error(name); };
+      const selectedDevice = {id:'A'}, watchingNow = () => true, mirrorIsAdmin = () => true;
+      const showToast = () => {}, vpClose = () => {}, apClose = () => {}, upClose = () => {};
+      const byId = id => document.getElementById(id);
+      document.body.innerHTML = '<button id="record-item"></button>' + html;
+      window.ScrcpyGateSession = {current: () => ({roleKey:'admin'})};
+      ScrcpyGateV2.state.deviceId = selectedDevice.id;
+    """ + focus + timeline + """
+      byId('record-item').click();
+      check(!tlPanel.inert && !byId('tl-float').hidden, 'local capture did not open');
+      ScrcpyGateV2.videoRecord.push('frame_gap', 'warn', 'gap', {displayGapMs:275});
+      check(tlList.querySelector('.tl-measures')?.textContent.includes('275'), 'live gap missing');
+      byId('tl-stop').click();
+      check(byId('tl-float').hidden && !ScrcpyGateV2.videoRecord.entries().length, 'active capture not cleared');
+      const view = byId('tl-archive-list').querySelector('[data-arch-act="view"]');
+      view.focus(); view.click();
+      check(!tlArchiveDialog.inert && tlArchiveViewList.querySelector('.tl-measures')?.textContent.includes('275'),
+            'archived gap missing');
+      byId('tl-archive-view-raw').click();
+      check(tlArchiveViewList.textContent.includes('record_start'), 'raw event missing');
+      byId('tl-archive-close').click();
+      check(tlArchiveDialog.inert && document.activeElement === view, 'archive did not return focus');
+      byId('tl-close').click();
+      check(tlPanel.inert, 'timeline did not close');
+    }""", panel)
+
+
 def check_grid_layout(browser):
     """Exercise the real grid CSS and controller without a device or HTTP server."""
     page = browser.new_page(has_touch=True, viewport={"width": 320, "height": 568})
@@ -720,6 +754,7 @@ def main():
             throw Error('occupied tab must remain view-only without releasing or retrying');
           ScrcpyGateV2.suspendWatchForSwitch();
         }""")
+        check_local_archive(page, source)
         browser.close()
         print("Watch lifecycle checks passed")
 

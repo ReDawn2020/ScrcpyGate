@@ -2,7 +2,8 @@ package api
 
 import (
 	"encoding/json"
-	"strings"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -29,27 +30,27 @@ func TestWatchPolicy(t *testing.T) {
 	}
 }
 
-// TestWatchHistory checks repair, anonymized history, and the user list totals.
-func TestWatchHistory(t *testing.T) {
+// TestMirrorDiagnosticsAreNotPersisted keeps retired history out of fresh stores and user listings.
+func TestMirrorDiagnosticsAreNotPersisted(t *testing.T) {
 	s, db := fixture(t)
+	if _, err := os.Stat(filepath.Join(db.Dir, "mirror-history.sqlite3")); !os.IsNotExist(err) {
+		t.Fatalf("mirror history database exists or could not be checked: %v", err)
+	}
+	var count int
+	if err := db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='viewer_watch_sessions'").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("viewer watch history table count: %d, error: %v", count, err)
+	}
 	sid, k := adminSession(t, s)
-	if _, e := db.Exec(`INSERT INTO devices(id,name,address,created_at) VALUES('private-key','Test','usb','now')`); e != nil {
-		t.Fatal(e)
-	}
-	end := s.watch("admin", "private-key")
-	end("viewer_hidden")
-	s.watch("admin", "private-key")
-	if e := s.repairWatches(); e != nil {
-		t.Fatal(e)
-	}
 	w := call(s, "GET", "/api/admin/users", "", sid, k)
 	var result struct {
-		Users []struct {
-			Stats   M   `json:"watch_stats"`
-			History []M `json:"watch_history"`
-		} `json:"users"`
+		Users []M `json:"users"`
 	}
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || len(result.Users) != 1 || result.Users[0].Stats["session_count"] != float64(2) || len(result.Users[0].History) != 2 || strings.Contains(w.Body.String(), "private-key") || !strings.Contains(w.Body.String(), "process_restart") {
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || len(result.Users) != 1 {
 		t.Fatal(w.Body)
+	}
+	for _, key := range []string{"watch_stats", "watch_history"} {
+		if _, present := result.Users[0][key]; present {
+			t.Errorf("retired user field still returned: %s", key)
+		}
 	}
 }

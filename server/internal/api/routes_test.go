@@ -15,6 +15,9 @@ func TestRouteInventory(t *testing.T) {
 	s, _ := fixture(t)
 	actual := map[string]bool{}
 	e := chi.Walk(s.Mux, func(method, path string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		if strings.Contains(path, "/mirror/record/") {
+			t.Errorf("retired mirror recording route still registered: %s %s", method, path)
+		}
 		actual[method+" "+path] = true
 		return nil
 	})
