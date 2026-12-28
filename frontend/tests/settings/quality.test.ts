@@ -26,6 +26,7 @@ it('loads the video catalog and saves supported defaults and transport modes', a
         enabled: true,
       },
     ],
+    viewer_idle_minutes: 30,
     default_preset_id: 'balanced',
     fullscreen_profile: '',
     enabled_presets: ['balanced'],
@@ -75,5 +76,11 @@ it('loads the video catalog and saves supported defaults and transport modes', a
     default_preset_id: 'sharp',
     enabled_stream_modes: ['raw'],
   });
+  await page.findAll('nav button').find(button => button.text() === '自动停止策略')!.trigger('click');
+  await page.get('input[name=viewer_idle_minutes]').setValue('15');
+  await page.get('form').trigger('submit');
+  await flushPromises();
+  const writes = fetcher.mock.calls.filter(([, opts]) => opts.method === 'PUT');
+  expect(JSON.parse(String(writes[1][1].body))).toEqual({ viewer_idle_minutes: 15 });
   page.unmount();
 });
