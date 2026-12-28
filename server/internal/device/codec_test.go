@@ -3,7 +3,6 @@ package device
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -77,7 +76,28 @@ func TestCodecDiscovery(t *testing.T) {
 	}
 	check(m, false, 1)
 	check(m, false, 1)
+	dir := db.Dir
+	oldCache := filepath.Join(dir, "codec-cache.db")
+	if _, err := os.Stat(oldCache); !os.IsNotExist(err) {
+		t.Fatal("codec opened a second database", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	const legacyData = "unused legacy cache"
+	if err := os.WriteFile(oldCache, []byte(legacyData), 0600); err != nil {
+		t.Fatal(err)
+	}
+	db, err = storage.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
 	check(makeMonitor(), false, 1)
+	var count int
+	if err := db.QueryRow("SELECT count(*) FROM codec_cache WHERE expires>unixepoch()").Scan(&count); err != nil || count != 1 {
+		t.Fatal("missing persistent codec report", count, err)
+	}
 	if queries != 2 {
 		t.Fatal("fingerprint checks", queries)
 	}
@@ -88,17 +108,12 @@ func TestCodecDiscovery(t *testing.T) {
 	}
 	input := append([]byte(`["dev", "test-usb", "Android/board/build:13/release-keys"]`), jar...)
 	key := fmt.Sprintf("%x", sha256.Sum256(append(input, "86400"...)))
-	cache, err := sql.Open("sqlite", filepath.Join(db.Dir, "codec-cache.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cache.Close()
 	var name string
-	if err = cache.QueryRow(`SELECT json_extract(report,'$.name') FROM avc WHERE id=? AND expires>unixepoch()`, key).Scan(&name); err != nil || name != "avc.demo" {
+	if err = db.QueryRow(`SELECT json_extract(report,'$.name') FROM codec_cache WHERE id=? AND expires>unixepoch()`, key).Scan(&name); err != nil || name != "avc.demo" {
 		t.Fatal("legacy cache lookup", name, err)
 	}
 	const report = `{"name": "avc.demo", "min": 1, "max": 3000000}`
-	if _, err = cache.Exec(`INSERT OR REPLACE INTO avc VALUES(?,unixepoch()+86400,?)`, key, report); err != nil {
+	if _, err = db.Exec(`INSERT OR REPLACE INTO codec_cache VALUES(?,unixepoch()+86400,?)`, key, report); err != nil {
 		t.Fatal(err)
 	}
 	if st := makeMonitor().CheckCapture(t.Context(), "dev"); st.Codec == nil || st.Codec.Max != 3000000 || pushes != 1 {
@@ -107,7 +122,17 @@ func TestCodecDiscovery(t *testing.T) {
 	fingerprint = "new-version"
 	check(makeMonitor(), false, 2)
 	check(makeMonitor(), true, 3)
-	fingerprint = ""
+	if _, err := db.Exec("UPDATE codec_cache SET expires=0"); err != nil {
+		t.Fatal(err)
+	}
 	check(makeMonitor(), false, 4)
+	if err := db.QueryRow("SELECT count(*) FROM codec_cache").Scan(&count); err != nil || count != 1 {
+		t.Fatal("stale cache", count, err)
+	}
+	fingerprint = ""
 	check(makeMonitor(), false, 5)
+	check(makeMonitor(), false, 6)
+	if data, err := os.ReadFile(oldCache); err != nil || string(data) != legacyData {
+		t.Fatal("modified legacy codec cache", err)
+	}
 }
