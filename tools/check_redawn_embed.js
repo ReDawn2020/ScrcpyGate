@@ -67,3 +67,75 @@ test('only native panel closures are intercepted; disconnects retry and 4403 rel
   assert.equal(p.retries, 3);
   assert.equal(p.reloads, 1);
 });
+
+// Use the exported markup, not a second dictionary of the shell's data attributes.
+function shell(lang) {
+  const html = fs.readFileSync(require.resolve(`../server/internal/alas/panel/shell-${lang}.html`), 'utf8');
+  assert.equal(html.match(/<script\b/g)?.length, 1);
+  assert.match(html, /<script src="\/static\/js\/alas-shell\.js\?v=[a-f0-9]+"><\/script>/);
+  const p = {reloads: 0, meta: {}, posts: [], storage: new Map([['scrcpygate-theme', 'light']])};
+  function element(dataset = {}) {
+    return Object.assign(new EventTarget(), {dataset, setAttribute(name, value) { this[name] = value; },
+      classList: {add() {}, remove() {}, toggle() {}}});
+  }
+  for (const [, id, attrs] of html.matchAll(/\bid="([^"]+)"([^>]*)>/g)) {
+    p[id] = element(Object.fromEntries([...attrs.matchAll(/data-(\w+)="([^"]*)"/g)].map(m => m.slice(1))));
+  }
+  p.locales = [...html.matchAll(/data-locale-value="([^"]+)"/g)].map(m => element({localeValue: m[1]}));
+  p.localeMenu.querySelectorAll = () => p.locales;
+  p.localeSelect.parentElement = element();
+  p.alasFrame.getAttribute = () => 'https://panel.test/alas/gateway?ticket=one';
+  p.alasFrame.contentWindow = {postMessage(msg, origin) { p.posts.push([msg.type, origin]); }};
+  p.document = Object.assign(new EventTarget(), {documentElement: Object.assign(element(), {lang}),
+    querySelector: () => p.meta, getElementById: id => p[id]});
+  p.window = Object.assign(new EventTarget(), {
+    location: {origin: 'https://gate.test', href: 'https://gate.test/alas/embed/', reload() { p.reloads++; }},
+    localStorage: {getItem: key => p.storage.get(key), setItem: (key, value) => p.storage.set(key, value)},
+    matchMedia: () => ({matches: true}), setTimeout(fn) { p.timeout = fn; return 1; },
+    setInterval() { return 2; }, clearInterval() {}, clearTimeout() {}
+  });
+  const script = fs.readFileSync(require.resolve('../static/js/alas-shell.js'), 'utf8');
+  vm.runInNewContext(script, {window: p.window, document: p.document, URL});
+  assert.equal(p.meta.content, '#f6f7f9'); // set before DOMContentLoaded
+  p.document.dispatchEvent(new Event('DOMContentLoaded'));
+  return p;
+}
+
+test('shell follows Gate theme changes without overriding an explicit system preference', () => {
+  const p = shell('en-US');
+  function change(key, newValue) {
+    p.storage.set(key, newValue);
+    p.window.dispatchEvent(Object.assign(new Event('storage'), {key, newValue}));
+  }
+  change('scrcpygate-theme', 'dark');
+  assert.equal(p.meta.content, '#111315');
+  change('scrcpygate:theme', 'system');
+  assert.equal(p.meta.content, '#f6f7f9');
+  assert.equal(p.document.documentElement.dataset.theme, 'system');
+  assert.equal(p.reloads, 0);
+});
+
+test('isolated shell accepts ready only from its own frame and origin, in both locales', () => {
+  for (const lang of ['en-US', 'zh-CN']) {
+    const p = shell(lang);
+    const ready = (source, origin) => p.window.dispatchEvent(Object.assign(new Event('message'), {
+      source, origin, data: {type: 'scrcpygate:alas-ready'}
+    }));
+    assert.deepEqual(p.posts, [['scrcpygate:alas-ready-request', 'https://panel.test']]);
+    ready({}, 'https://panel.test');
+    ready(p.alasFrame.contentWindow, 'https://other.test');
+    assert.equal(p.loadStatus.dataset.state, 'loading');
+    p.timeout();
+    assert.equal(p.stateTitle.textContent, lang === 'en-US' ? 'ALAS load timed out' : 'ALAS 加载超时');
+    assert.ok(p.stateDetail.textContent);
+    assert.equal(p.stateActions.hidden, false);
+    ready(p.alasFrame.contentWindow, 'https://panel.test');
+    assert.equal(p.loadStatus.textContent, lang === 'en-US' ? 'Connected' : '已连接');
+    assert.equal(p.alasFrame['aria-busy'], 'false');
+    const other = lang === 'en-US' ? 'zh-CN' : 'en-US';
+    p.locales.find(item => item.dataset.localeValue === other).dispatchEvent(new Event('click'));
+    assert.equal(p.storage.get('scrcpygate:locale'), other);
+    assert.ok(p.document.cookie.startsWith(`scrcpygate_locale=${other};`));
+    assert.equal(p.reloads, 1);
+  }
+});

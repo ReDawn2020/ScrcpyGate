@@ -4,16 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="theme-color" content="#111315">
-  <meta name="scrcpygate-icons" content="$icons">
   <title>SG_TITLE</title>
-  <script src="$theme"></script>
-  <link rel="stylesheet" href="$tokens">
-  <link rel="stylesheet" href="$components">
+  <script src="$alas"></script>
   <link rel="stylesheet" href="$shell">
-  <script type="application/json" id="scrcpygate-i18n">$payload</script>
-  <script src="$i18n" defer></script>
-  <script src="$core" defer></script>
-  <script src="$alas" defer></script>
 </head>
 <body>
   <header class="alas-shell-bar">
@@ -25,14 +18,21 @@
       </div>
     </div>
     <div class="alas-shell-toolbar" aria-label="$toolbar_label">
-      <span id="loadStatus" class="alas-shell-status" data-state="loading" role="status" aria-live="polite">$connecting</span>
-      <div class="ui-locale-picker compact-locale-picker" title="$label">
-        <svg class="ui-icon ui-locale-mark" aria-hidden="true"><use href="$icons#languages"></use></svg>
-        <span class="ui-sr-only">$label</span>
-        <select id="localeSelect" data-ui-locale-select aria-label="$label">
-          <option value="zh-CN"$selected_zh>$zh_cn</option>
-          <option value="en-US"$selected_en>$en_us</option>
-        </select>
+      <span id="loadStatus" class="alas-shell-status" data-state="loading" role="status" aria-live="polite"
+            data-connected="$connected" data-timeout="$load_timeout_status" data-unreachable="$connection_failed">$connecting</span>
+      <div class="ui-locale-picker" title="$label">
+        <button id="localeSelect" class="ui-locale-trigger" type="button" aria-label="$label：$current_language"
+                aria-haspopup="menu" aria-expanded="false" aria-controls="localeMenu">
+          <svg class="ui-icon" aria-hidden="true"><use href="$icons#languages"></use></svg>
+        </button>
+        <div id="localeMenu" class="ui-locale-menu" role="menu" aria-label="$label" hidden>
+          <button class="ui-locale-option" type="button" role="menuitemradio" tabindex="-1" data-locale-value="zh-CN" aria-checked="$checked_zh">
+            $zh_cn <svg class="ui-icon" aria-hidden="true"><use href="$icons#check"></use></svg>
+          </button>
+          <button class="ui-locale-option" type="button" role="menuitemradio" tabindex="-1" data-locale-value="en-US" aria-checked="$checked_en">
+            $en_us <svg class="ui-icon" aria-hidden="true"><use href="$icons#check"></use></svg>
+          </button>
+        </div>
       </div>
       <button id="refreshFrame" class="alas-shell-button" type="button">$refresh</button>
       <a class="alas-shell-button" href="SG_STANDALONE" target="_blank" rel="noopener noreferrer">$open_new_window</a>
@@ -58,8 +58,9 @@
     >
       <div class="alas-shell-state-card">
         <div class="alas-shell-spinner" aria-hidden="true"></div>
-        <h1 id="stateTitle">$loading_title</h1>
-        <p id="stateDetail">$loading_detail</p>
+        <h1 id="stateTitle" data-timeout="$timeout_title" data-unreachable="$unreachable_title">$loading_title</h1>
+        <p id="stateDetail" data-timeout="$timeout_detail" data-load="$unreachable_load_detail"
+           data-read="$unreachable_read_detail" data-browser="$unreachable_browser_detail">$loading_detail</p>
         <div id="stateActions" class="alas-shell-state-actions" hidden>
           <button id="retryFrame" class="alas-shell-button primary" type="button">$retry</button>
           <a class="alas-shell-button" href="/">$return_scrcpygate</a>

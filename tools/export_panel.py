@@ -1,9 +1,8 @@
-"""Render the Go panel shells offline from the shipped locale and asset files."""
+"""Render the Go panel shells offline with only their own labels and assets."""
 
 import argparse
 import hashlib
 from html import escape
-import json
 from pathlib import Path
 from string import Template
 
@@ -11,6 +10,44 @@ from string import Template
 ROOT = Path(__file__).resolve().parents[1]
 STATIC = ROOT / "static"
 LOCALES = ("zh-CN", "en-US")
+# Static text only. The Go handler supplies the authorized title, message and URLs.
+LABELS = {
+    "toolbar_label": ("ALAS 页面操作", "ALAS page actions"),
+    "label": ("界面语言", "Language"),
+    "zh_cn": ("简体中文", "Simplified Chinese"),
+    "en_us": ("English", "English"),
+    "refresh": ("刷新", "Refresh"),
+    "retry": ("重试", "Retry"),
+    "back": ("返回", "Back"),
+    "open_new_window": ("新窗口打开", "Open in new window"),
+    "return_scrcpygate": ("返回 ScrcpyGate", "Return to ScrcpyGate"),
+    "connecting": ("正在连接", "Connecting"),
+    "connected": ("已连接", "Connected"),
+    "connection_failed": ("连接失败", "Connection failed"),
+    "load_timeout_status": ("加载超时", "Load timed out"),
+    "loading_title": ("正在加载 ALAS", "Loading ALAS"),
+    "loading_detail": ("正在连接 ReDawnUI，请稍候。", "Connecting to ReDawnUI. Please wait."),
+    "timeout_title": ("ALAS 加载超时", "ALAS load timed out"),
+    "timeout_detail": (
+        "ReDawnUI 仍未响应。请重试，或检查 WebUI 服务和网络连接。",
+        "ReDawnUI has not responded. Retry or check the WebUI service and network connection.",
+    ),
+    "unreachable_title": ("无法连接 ReDawnUI", "Cannot connect to ReDawnUI"),
+    "unreachable_load_detail": (
+        "无法加载面板。请确认 WebUI 已启动且地址正确，然后重试。",
+        "Cannot load the panel. Check that the WebUI is running and its address is correct, then try again.",
+    ),
+    "unreachable_read_detail": (
+        "无法读取面板内容。请确认 WebUI 已启动且地址正确，然后重试。",
+        "Cannot read the panel content. Check that the WebUI is running and its address is correct, then try again.",
+    ),
+    "unreachable_browser_detail": (
+        "浏览器无法加载面板。请检查 WebUI 服务后重试。",
+        "The browser could not load the panel. Check the WebUI service and try again.",
+    ),
+    "noscript_title": ("无法显示加载状态", "Loading status unavailable"),
+    "noscript_detail": ("请启用 JavaScript，或在新窗口中打开 ALAS 页面。", "Enable JavaScript or open the ALAS page in a new window."),
+}
 
 
 def asset_url(name):
@@ -22,23 +59,14 @@ def assets():
     """Export only public UI strings, styles and scripts. Keep session values as placeholders."""
     template = Template(Path(__file__).with_name("panel-shell.html").read_text(encoding="utf-8"))
     paths = {name: asset_url(path) for name, path in {
-        "theme": "js/theme-init.js", "tokens": "css/ui-tokens.css", "components": "css/ui-components.css",
-        "shell": "css/alas-shell.css", "i18n": "js/i18n.js", "core": "js/ui-core.js",
-        "alas": "js/alas-shell.js", "icons": "icons/lucide.svg",
+        "shell": "css/alas-shell.css", "alas": "js/alas-shell.js", "icons": "icons/lucide.svg",
     }.items()}
-    for locale in LOCALES:
-        catalog = json.loads((STATIC / "i18n" / f"{locale}.json").read_text(encoding="utf-8"))
-        messages = {k: catalog[k] for k in ("meta", "common", "alas")}
-        payload = dict(locale=locale, supported_locales=LOCALES, storage_key="scrcpygate:locale",
-                       cookie_name="scrcpygate_locale", messages=messages)
-        labels = {}
-        for group in (messages["alas"]["shell"], messages["common"]["actions"], messages["common"]["language"]):
-            labels.update({k: escape(v) for k, v in group.items() if isinstance(v, str)})
+    for index, locale in enumerate(LOCALES):
+        labels = {key: escape(pair[index]) for key, pair in LABELS.items()}
         yield f"shell-{locale}.html", template.substitute(
             **paths, **labels, locale=locale,
-            payload=json.dumps(payload, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c"),
-            selected_zh=" selected" if locale == "zh-CN" else "",
-            selected_en=" selected" if locale == "en-US" else "",
+            current_language=labels["zh_cn" if locale == "zh-CN" else "en_us"],
+            checked_zh=str(locale == "zh-CN").lower(), checked_en=str(locale == "en-US").lower(),
         )
 
 

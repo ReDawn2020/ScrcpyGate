@@ -1,12 +1,134 @@
-(function () {
-  "use strict";
+"use strict";
 
-  const i18n = window.ScrcpyGateI18n;
-  const t = (key, values) => (
-    i18n && typeof i18n.t === "function" ? i18n.t(key, values) : String(key || "")
-  );
+// Run in the head before first paint; no inline script or shared page runtime.
+(function () {
   const THEME_KEY = "scrcpygate:theme";
-  const THEMES = new Set(["system", "dark", "light"]);
+  const GATE_THEME_KEY = "scrcpygate-theme";
+  const system = window.matchMedia?.("(prefers-color-scheme: light)");
+  const root = document.documentElement;
+  const meta = document.querySelector('meta[name="theme-color"]');
+
+  function applyTheme(value) {
+    const theme = value === "light" || value === "system" ? value : "dark";
+    const light = theme === "light" || (theme === "system" && !!system?.matches);
+    root.dataset.theme = theme;
+    root.classList.toggle("light", light);
+    meta.content = light ? "#f6f7f9" : "#111315";
+  }
+
+  // An explicit shell preference (including system) takes precedence over
+  // the login, admin and mirror pages' shared light/dark setting.
+  function syncTheme() {
+    let stored;
+    try {
+      stored = window.localStorage.getItem(THEME_KEY) || window.localStorage.getItem(GATE_THEME_KEY);
+    } catch (_) {}
+    applyTheme(stored);
+  }
+  syncTheme();
+  window.addEventListener("storage", (event) => {
+    if (event.key === THEME_KEY || event.key === GATE_THEME_KEY || event.key === null) syncTheme();
+  });
+  const syncSystem = () => applyTheme(root.dataset.theme);
+  if (system?.addEventListener) system.addEventListener("change", syncSystem);
+  else system?.addListener?.(syncSystem);
+})();
+
+document.addEventListener("DOMContentLoaded", () => {
+  const key = "scrcpygate:locale";
+  const locale = document.documentElement.lang;
+  const trigger = document.getElementById("localeSelect");
+  const menu = document.getElementById("localeMenu");
+  const items = Array.from(menu.querySelectorAll("[data-locale-value]"));
+  const supported = (value) => items.some((item) => item.dataset.localeValue === value);
+
+  function switchLocale(value, persist) {
+    if (!supported(value)) return;
+    if (persist) {
+      try { window.localStorage.setItem(key, value); } catch (_) {}
+    }
+    try { document.cookie = `scrcpygate_locale=${value}; Path=/; Max-Age=31536000; SameSite=Lax`; } catch (_) {}
+    if (value !== locale) window.location.reload();
+  }
+
+  // The server reads a cookie, while other Gate pages persist the choice in
+  // localStorage. Retry a mismatch only once, even if cookies are blocked.
+  let stored;
+  try { stored = window.localStorage.getItem(key); } catch (_) {}
+  if (!supported(stored) || stored === locale) {
+    try { window.sessionStorage.removeItem(`${key}:reload`); } catch (_) {}
+    switchLocale(locale, false);
+  } else {
+    try {
+      if (window.sessionStorage.getItem(`${key}:reload`) !== stored) {
+        window.sessionStorage.setItem(`${key}:reload`, stored);
+        switchLocale(stored, false);
+      }
+    } catch (_) {}
+  }
+  window.addEventListener("storage", (event) => {
+    if (event.key === key) switchLocale(event.newValue, false);
+  });
+
+  function positionMenu() {
+    if (menu.hidden) return;
+    menu.style.removeProperty("right");
+    const viewport = window.visualViewport;
+    const left = (viewport?.offsetLeft || 0) + 8;
+    const right = left + (viewport?.width || window.innerWidth) - 16;
+    const rect = menu.getBoundingClientRect();
+    if (rect.left < left) menu.style.right = `${rect.left - left}px`;
+    else if (rect.right > right) menu.style.right = `${rect.right - right}px`;
+  }
+
+  function closeMenu(restoreFocus) {
+    menu.hidden = true;
+    trigger.setAttribute("aria-expanded", "false");
+    if (restoreFocus) trigger.focus({preventScroll: true});
+  }
+
+  function openMenu(index) {
+    menu.hidden = false;
+    trigger.setAttribute("aria-expanded", "true");
+    positionMenu();
+    items[index].focus({preventScroll: true});
+  }
+
+  trigger.addEventListener("click", () => {
+    if (menu.hidden) openMenu(items.findIndex((item) => item.dataset.localeValue === locale));
+    else closeMenu(true);
+  });
+  items.forEach((item) => item.addEventListener("click", (event) => {
+    closeMenu(event.detail === 0);
+    switchLocale(item.dataset.localeValue, true);
+  }));
+  trigger.parentElement.addEventListener("keydown", (event) => {
+    if (event.key === "Tab") { closeMenu(false); return; }
+    if (event.key === "Escape" && !menu.hidden) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeMenu(true);
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const up = event.key === "ArrowUp";
+    const current = items.indexOf(event.target);
+    if (event.key === "Home" || event.key === "End" || current < 0) {
+      openMenu(up || event.key === "End" ? items.length - 1 : 0);
+    } else {
+      openMenu((current + items.length + (up ? -1 : 1)) % items.length);
+    }
+  });
+  document.addEventListener("click", (event) => {
+    if (!trigger.parentElement.contains(event.target)) closeMenu(false);
+  });
+  window.addEventListener("resize", positionMenu);
+  window.visualViewport?.addEventListener("resize", positionMenu);
+  window.visualViewport?.addEventListener("scroll", positionMenu);
+});
+
+document.addEventListener("DOMContentLoaded", () => {
   const frame = document.getElementById("alasFrame");
   const state = document.getElementById("alasState");
   const stateTitle = document.getElementById("stateTitle");
@@ -15,7 +137,6 @@
   const loadStatus = document.getElementById("loadStatus");
   const refreshButton = document.getElementById("refreshFrame");
   const retryButton = document.getElementById("retryFrame");
-  const localeSelect = document.getElementById("localeSelect");
   const LOAD_TIMEOUT_MS = 15000;
   const READY_MESSAGE = "scrcpygate:alas-ready";
   let timeoutId = 0;
@@ -31,31 +152,16 @@
     document.body.classList.add("in-workbench");
   }
 
-  function updateThemeColor() {
-    const preference = document.documentElement.dataset.theme;
-    const light = preference === "light" || (
-      preference === "system" && window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches
-    );
-    const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.content = light ? "#f6f7f9" : "#111315";
-  }
-
-  function applyTheme(theme) {
-    document.documentElement.dataset.theme = THEMES.has(theme) ? theme : "dark";
-    updateThemeColor();
-  }
-
-  function showState(kind, title, detail) {
+  function showError(reason) {
+    const kind = reason === "timeout" ? "timeout" : "unreachable";
     state.dataset.kind = kind;
     state.classList.add("is-visible");
-    state.setAttribute("role", kind === "loading" ? "status" : "alert");
-    stateTitle.textContent = title;
-    stateDetail.textContent = detail;
-    stateActions.hidden = kind === "loading";
-    loadStatus.dataset.state = kind === "loading" ? "loading" : "error";
-    loadStatus.textContent = kind === "loading"
-      ? t("alas.shell.connecting")
-      : t(kind === "timeout" ? "alas.shell.load_timeout_status" : "alas.shell.connection_failed");
+    state.setAttribute("role", "alert");
+    stateTitle.textContent = stateTitle.dataset[kind];
+    stateDetail.textContent = stateDetail.dataset[reason];
+    stateActions.hidden = false;
+    loadStatus.dataset.state = "error";
+    loadStatus.textContent = loadStatus.dataset[kind];
     frame.setAttribute("aria-busy", "true");
   }
 
@@ -64,7 +170,7 @@
     state.classList.remove("is-visible");
     state.setAttribute("role", "status");
     loadStatus.dataset.state = "ready";
-    loadStatus.textContent = t("alas.shell.connected");
+    loadStatus.textContent = loadStatus.dataset.connected;
     frame.setAttribute("aria-busy", "false");
   }
 
@@ -85,11 +191,7 @@
       timeoutId = 0;
       if (readyIntervalId) window.clearInterval(readyIntervalId);
       readyIntervalId = 0;
-      showState(
-        "timeout",
-        t("alas.shell.timeout_title"),
-        t("alas.shell.timeout_detail")
-      );
+      showError("timeout");
     }, LOAD_TIMEOUT_MS);
   }
 
@@ -133,20 +235,6 @@
     } catch (_) {}
   }
 
-  function startLoad() {
-    showState("loading", t("alas.shell.loading_title"), t("alas.shell.loading_detail"));
-    scheduleLoadTimeout();
-  }
-
-  function switchLocale(locale, persist) {
-    if (!i18n || !i18n.supportedLocales.includes(locale)) return;
-    if (persist) {
-      try { window.localStorage.setItem(i18n.storageKey, locale); } catch (_) {}
-    }
-    document.cookie = `${encodeURIComponent(i18n.cookieName)}=${encodeURIComponent(locale)}; Path=/; Max-Age=31536000; SameSite=Lax`;
-    if (locale !== i18n.locale) window.location.reload();
-  }
-
   function responseLooksUnavailable(doc) {
     if (!doc) return true;
     const contentType = String(doc.contentType || "").toLowerCase();
@@ -169,19 +257,11 @@
         return;
       }
       if (responseLooksUnavailable(frame.contentDocument)) {
-        showState(
-          "unreachable",
-          t("alas.shell.unreachable_title"),
-          t("alas.shell.unreachable_load_detail")
-        );
+        showError("load");
         return;
       }
     } catch (_) {
-      showState(
-        "unreachable",
-        t("alas.shell.unreachable_title"),
-        t("alas.shell.unreachable_read_detail")
-      );
+      showError("read");
       return;
     }
     const doc = frame.contentDocument;
@@ -199,32 +279,12 @@
   frame.addEventListener("load", inspectLoadedFrame);
   frame.addEventListener("error", () => {
     clearLoadTimeout();
-    showState(
-      "unreachable",
-      t("alas.shell.unreachable_title"),
-      t("alas.shell.unreachable_browser_detail")
-    );
+    showError("browser");
   });
   // Refresh the authorized shell to obtain a new single-use gateway ticket.
   refreshButton.addEventListener("click", () => window.location.reload());
   retryButton.addEventListener("click", () => window.location.reload());
-  if (localeSelect && i18n) {
-    localeSelect.value = i18n.locale;
-    localeSelect.addEventListener("change", () => {
-      switchLocale(localeSelect.value, true);
-    });
-  }
-  window.addEventListener("storage", (event) => {
-    if (event.key === THEME_KEY) applyTheme(event.newValue);
-    if (i18n && event.key === i18n.storageKey) switchLocale(event.newValue, false);
-  });
-  if (window.matchMedia) {
-    const colorScheme = window.matchMedia("(prefers-color-scheme: light)");
-    if (colorScheme.addEventListener) colorScheme.addEventListener("change", updateThemeColor);
-  }
-
-  applyTheme(document.documentElement.dataset.theme);
-  startLoad();
+  scheduleLoadTimeout();
   try {
     if (frame.contentWindow.location.href !== "about:blank" && frame.contentDocument.readyState === "complete") {
       if (window.queueMicrotask) window.queueMicrotask(inspectLoadedFrame);
@@ -233,4 +293,4 @@
   } catch (_) {
     // The regular load event handles frames that are not yet readable.
   }
-})();
+});
