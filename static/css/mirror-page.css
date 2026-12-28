@@ -622,7 +622,7 @@
     .dev-empty-btn.loading [data-lucide] { animation:spin .8s linear infinite; }
     .device-panel svg { display:block; }
     .workspace { grid-row:2/-1; grid-column:2; display:flex; flex-direction:column; align-items:center; min-width:0; min-height:0; padding:16px 20px 14px; overflow-y:auto; background:transparent; }
-    .status-pill { display:flex; align-items:center; gap:14px; width:min(100%,calc((100dvh - 182px) * 16 / 9)); height:34px; margin-top:4px; padding:0 2px; border:0; border-radius:0; background:transparent; white-space:nowrap; }
+    .status-pill { display:flex; align-items:center; white-space:nowrap; }
     .pill-block { display:flex; align-items:center; gap:7px; color:var(--text-400); font-size:11.5px; }
     .pill-block .pill-label { color:var(--c-text-sub); }
     .pill-block b { color:var(--text-50); font-weight:650; }
@@ -693,7 +693,6 @@
     /* Give the live picture priority over decorative framing. */
     .app { --sidebar-w:208px; background:var(--apple-background); }
     .workspace { padding:12px 16px; }
-    .status-pill { box-shadow:none; background:transparent; }
     .mirror-panel,.dark .mirror-panel { border-color:var(--c-border); box-shadow:none; }
     .dark .video-surface { background:var(--c-surface-soft); }
     .dark .fake-screen { background:radial-gradient(circle at 50% 30%,#1a2332,#12151c 46%,#0b0c10 78%); }
@@ -878,7 +877,7 @@
     .app.is-fullscreen .fullscreen-dock-toggle:not(.dock-placed) { opacity:0; }
     .app.is-fullscreen .ctrl-dock.dock-hidden { opacity:0; transform:translateY(calc(100% + 16px)); pointer-events:none; }
     [data-lucide] { width:18px; height:18px; stroke-width:1.8; }
-    @media (max-width:1100px) { .workspace { padding-left:16px; padding-right:16px; } .status-pill { gap:10px; padding:0 14px; } }
+    @media (max-width:1100px) { .workspace { padding-left:16px; padding-right:16px; } }
     @media (max-width:1080px) { .user-meta small { display:none; } }
     @media (max-width:960px) { .topnav-link:not(.active) { display:none; } }
     @media (max-width:840px) { .user-meta { display:none; } .topnav-user { padding:0 5px; } }
@@ -989,8 +988,6 @@
       .dev-empty-btn { min-height:44px; }
       .workspace { grid-column:1; grid-row:2; padding:8px 10px 10px; }
       .mirror-panel { flex:1 1 auto; width:100%; min-height:0; margin-top:8px; border-radius:var(--mirror-frame-radius); }
-      .status-pill { max-width:100%; overflow-x:auto; justify-content:flex-start; flex:0 0 auto; flex-wrap:nowrap; height:34px; min-height:34px; max-height:34px; scrollbar-width:none; }
-      .status-pill::-webkit-scrollbar { display:none; }
       .video-box { width:100%; height:100%; aspect-ratio:auto; border-radius:inherit; }
       .conn-overlay { padding:16px; gap:6px; overflow-y:auto; }
       .conn-icon { width:40px; height:40px; }
@@ -1017,11 +1014,8 @@
     /* Fit against a stable workspace; chrome never shrinks or wraps vertically. */
     .app { height:var(--mirror-viewport-height,100dvh); }
     .app:not(.is-grid):not(.is-fullscreen) .workspace { gap:8px; overflow:hidden; }
-    .app:not(.is-grid):not(.is-fullscreen) .status-pill { flex:0 0 auto; min-width:0; max-width:100%; flex-wrap:nowrap; overflow-x:auto; margin:0; }
-    .app:not(.is-grid) .status-pill > .pill-block { flex-shrink:0; }
     .app:not(.is-grid):not(.is-fullscreen) .mirror-panel.video-frame-adaptive { box-sizing:border-box; margin:auto 0; min-width:0; min-height:0; }
     .app:not(.is-grid):not(.is-fullscreen) .ctrl-dock { margin:0 auto; }
-    .app.layout-chrome-collapsed:not(.is-fullscreen) .status-pill { display:none; }
     .app.layout-pressure:not(.is-fullscreen) .fullscreen-dock-toggle:not([data-float-side]) { bottom:50%; transform:translateY(50%); }
     .app.is-fullscreen .workspace { max-height:var(--mirror-viewport-height,100%); width:100%; }
     .app.is-fullscreen .mirror-panel { width:100%; height:100%; }
@@ -1505,10 +1499,6 @@
     }
     /* 状态栏帧率：紧挨分辨率，低帧率时给个醒目色。 */
     .status-pill:focus-visible { outline:2px solid var(--brand-blue); outline-offset:2px; }
-    @media (max-width:767px) {
-      .workspace .status-pill { border-radius:0; box-shadow:none; height:38px; min-height:38px; max-height:38px; }
-      .workspace .pill-block { flex-shrink:0; }
-    }
     .app :is(.workspace, .status-pill, .conn-overlay, .mg-grid) { scrollbar-width:none; }
     .app :is(.workspace, .status-pill, .conn-overlay, .mg-grid)::-webkit-scrollbar { display:none; width:0; height:0; }
     .pill-fps { font-variant-numeric:tabular-nums; color:var(--c-text-sub); }
@@ -1603,15 +1593,17 @@
     .app.sidebar-collapsed .sidebar .collapse-btn, .app.sidebar-collapsed .sidebar .menu-item { justify-content:flex-start; padding-inline:12px; }
     .app .workspace { padding:14px 18px 16px; background:var(--c-surface-soft); }
     .app:not(.is-grid):not(.is-fullscreen) .workspace { gap:10px; }
-    .app:not(.is-grid):not(.is-fullscreen) .status-pill {
-      order:0; min-height:38px; height:auto; padding:0 2px; gap:16px;
-      align-self:center; border:0; border-radius:0; background:transparent;
-      scroll-behavior:smooth; overscroll-behavior-x:contain;
+    /* 单设备与总控台共用顶栏中段；状态内容可横向滚动，不挤压两侧按钮。 */
+    .topnav .status-pill {
+      flex:0 1 auto; min-width:0; width:max-content; height:38px; padding:3px; gap:2px;
+      flex-wrap:nowrap; justify-content:safe center; border-radius:11px; background:var(--c-surface-hover);
+      overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain;
     }
+    .topnav .status-pill:not(:has(> .pill-block:not([hidden],[data-feature-off]))) { display:none; }
     .app .status-pill .pill-sep { display:none; }
-    .app .status-pill .pill-block { gap:5px; min-width:0; color:var(--c-text-sub); font-size:11px; }
+    .app .status-pill .pill-block { flex:none; height:100%; padding-inline:8px; gap:5px; color:var(--c-text-sub); font-size:11px; }
     .app .status-pill .pill-block b { color:var(--c-text-strong); font-weight:650; }
-    .app .status-pill #pill-device { order:0; font-size:12px; }
+    .app .status-pill #pill-device { order:0; font-size:12px; border-radius:8px; background:var(--c-surface); box-shadow:0 1px 2px var(--c-shadow); }
     .app .status-pill #pill-control { order:1; }
     .app .status-pill #pill-viewers { order:3; }
     .app .status-pill #mirror-alas-status-block { order:4; }
@@ -1711,7 +1703,6 @@
       body.sg-mobile-nav::after { inset-block-start:calc(56px + env(safe-area-inset-top)); }
       .app .workspace { padding:8px 8px calc(10px + env(safe-area-inset-bottom)); }
       .app:not(.is-grid):not(.is-fullscreen) .workspace { gap:6px; }
-      .app:not(.is-grid):not(.is-fullscreen) .status-pill { min-height:34px; height:34px; max-height:34px; gap:14px; padding-inline:4px; }
       .app .status-pill .pill-label { font-size:10px; }
       .app .status-pill #pill-device .pill-label { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
       .app .mirror-panel { border-radius:8px; }
@@ -1732,7 +1723,6 @@
       .app .mobile-scrim { top:calc(56px + env(safe-area-inset-top)); }
       body.sg-mobile-nav::after { inset-block-start:calc(56px + env(safe-area-inset-top)); }
       .app:not(.is-fullscreen) .workspace { padding-block:4px; }
-      .app:not(.is-grid):not(.is-fullscreen) .status-pill { min-height:30px; height:30px; }
       .app:not(.is-fullscreen) .mirror-panel { border-radius:6px; }
     }
 
@@ -1740,13 +1730,6 @@
     .app.is-grid .mirror-grid:has(.mg-grid.is-auto) { flex:1 1 0; }
     .app #mg-refresh[aria-busy="true"] [data-lucide] { animation:mg-spin .8s linear infinite; }
     .app .mg-meta { display:inline; max-width:50%; }
-    .app:not(.is-grid):not(.is-fullscreen) .status-pill {
-      width:max-content; max-width:100%; justify-content:safe center; flex:none;
-      padding:8px 16px; min-height:38px; height:auto; max-height:none; border:1px solid var(--c-border);
-      border-radius:999px; background:var(--c-glass-strong,var(--c-surface));
-      overflow-x:auto; overflow-y:hidden; scrollbar-width:none;
-    }
-    .app .status-pill .pill-block { flex:none; }
     .app:not(.is-grid):not(.is-fullscreen) .mirror-panel.video-frame-empty {
       width:100%; min-height:0; flex:1 1 0; margin:0;
     }
@@ -2042,6 +2025,13 @@
       grid-template-rows:var(--header-height) minmax(0,1fr);
     }
     .app .topnav { height:var(--header-height); }
+    /* 窄屏状态单独占顶栏一行。按内容定高，角色关闭状态栏时不留空白。 */
+    @media (max-width:699px) {
+      .app:not(.is-grid,.is-alas,.is-fullscreen) { grid-template-rows:auto minmax(0,1fr); }
+      .app:not(.is-grid,.is-alas,.is-fullscreen) .topnav { height:auto; flex-wrap:wrap; row-gap:0; }
+      .app:not(.is-grid,.is-alas,.is-fullscreen) :is(.topnav-left,.topnav-actions) { height:55px; }
+      .topnav .status-pill { order:1; flex:0 0 100%; height:34px; margin-bottom:6px; }
+    }
     @media(max-width:767px),(max-height:500px) and (pointer:coarse){
       .app:not(.is-fullscreen) :is(.topnav,.workspace) {
         padding-inline:calc(8px + env(safe-area-inset-left)) calc(8px + env(safe-area-inset-right));

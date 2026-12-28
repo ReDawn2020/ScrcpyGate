@@ -32,6 +32,20 @@
           <button class="view-switch-btn" type="button" data-view="grid" aria-pressed="false" aria-label="总控台" title="总控台" aria-controls="mirror-grid"><i data-lucide="layout-grid"></i><span>总控台</span></button>
         </div>
       </div>
+      <div class="status-pill" id="status-pill" role="region" tabindex="0" aria-label="设备状态">
+        <span class="pill-block" id="pill-device"><span class="pill-label" id="mirror-device-label">设备连接</span><b id="mirror-device-name">未选择</b><i class="dot off" id="mirror-device-dot"></i><span id="mirror-device-status">等待数据</span></span>
+        <span class="pill-sep"></span>
+        <span class="pill-block" id="pill-viewers"><span class="pill-label" id="mirror-viewers-label">观看端</span><span class="pill-viewers" id="mirror-viewers-block"><i data-lucide="eye"></i><span id="mirror-viewers">—</span></span></span>
+
+        <span class="pill-sep"></span>
+        <span class="pill-block" id="pill-control"><span class="pill-label" id="mirror-control-label">控制权</span><span class="ctrl-state" id="ctrl-state"><i data-lucide="shield"></i>未加载</span></span>
+        <span class="pill-sep" id="mirror-alas-sep" hidden></span>
+        <span class="pill-block" id="mirror-alas-status-block" hidden><span class="pill-label" id="mirror-alas-label">ALAS</span><i class="dot off" id="mirror-alas-dot"></i><span id="mirror-alas-status">检查中</span></span>
+        <span class="pill-sep"></span>
+        <span class="pill-block" id="pill-quality"><span class="pill-label" id="mirror-quality-label">画质</span><b id="mirror-quality-name">未加载</b><span class="pill-fps" id="mirror-fps" hidden>—</span><span class="pill-sub" id="mirror-quality-meta">—</span><span id="mirror-uplink-warning" role="status" hidden></span></span>
+        <span class="pill-block" id="mirror-video-route" hidden></span>
+        <span class="pill-block" id="mirror-network" hidden></span>
+      </div>
       <div class="mg-toolbar">
         <div id="mg-controls-home">
           <div class="mg-controls" id="mg-controls" role="group" aria-label="宫格显示设置">
@@ -163,20 +177,6 @@
       <div class="control-loss-notice" id="control-loss-notice" hidden>
         <span id="control-loss-text" role="status" aria-live="polite" aria-atomic="true"></span>
         <button id="control-loss-dismiss" type="button" aria-label="关闭提示" title="关闭提示"><i data-lucide="x" aria-hidden="true"></i></button>
-      </div>
-      <div class="status-pill" id="status-pill" role="region" tabindex="0" aria-label="设备状态">
-        <span class="pill-block" id="pill-device"><span class="pill-label" id="mirror-device-label">设备连接</span><b id="mirror-device-name">未选择</b><i class="dot off" id="mirror-device-dot"></i><span id="mirror-device-status">等待数据</span></span>
-        <span class="pill-sep"></span>
-        <span class="pill-block" id="pill-viewers"><span class="pill-label" id="mirror-viewers-label">观看端</span><span class="pill-viewers" id="mirror-viewers-block"><i data-lucide="eye"></i><span id="mirror-viewers">—</span></span></span>
-
-        <span class="pill-sep"></span>
-        <span class="pill-block" id="pill-control"><span class="pill-label" id="mirror-control-label">控制权</span><span class="ctrl-state" id="ctrl-state"><i data-lucide="shield"></i>未加载</span></span>
-        <span class="pill-sep" id="mirror-alas-sep" hidden></span>
-        <span class="pill-block" id="mirror-alas-status-block" hidden><span class="pill-label" id="mirror-alas-label">ALAS</span><i class="dot off" id="mirror-alas-dot"></i><span id="mirror-alas-status">检查中</span></span>
-        <span class="pill-sep"></span>
-        <span class="pill-block" id="pill-quality"><span class="pill-label" id="mirror-quality-label">画质</span><b id="mirror-quality-name">未加载</b><span class="pill-fps" id="mirror-fps" hidden>—</span><span class="pill-sub" id="mirror-quality-meta">—</span><span id="mirror-uplink-warning" role="status" hidden></span></span>
-        <span class="pill-block" id="mirror-video-route" hidden></span>
-        <span class="pill-block" id="mirror-network" hidden></span>
       </div>
 
       <section class="mirror-panel" id="mirror-panel" aria-label="设备观看画面">

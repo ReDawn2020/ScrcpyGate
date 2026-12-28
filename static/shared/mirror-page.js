@@ -189,6 +189,7 @@ document.addEventListener('DOMContentLoaded',function(){
         return route.textContent;
       }
       function renderQualityMeta(){
+        if(!workbenchFeatureEnabled('status_quality')) return;
         var network=document.getElementById('mirror-network');
         var el=document.getElementById('mirror-quality-meta');
         var fps=document.getElementById('mirror-fps');
@@ -1950,7 +1951,6 @@ document.addEventListener('DOMContentLoaded',function(){
         return (Number(window.innerWidth)||0)<=640;
       }
       var layoutPressure=false;
-      var layoutChromeRevealed=false;
       function adaptiveVideoFrameBounds(expanded){
         if(!workspace) return {width:0,height:0};
         // Measure only the parent and fixed chrome, never the fitted frame.
@@ -1958,15 +1958,9 @@ document.addEventListener('DOMContentLoaded',function(){
         var style=window.getComputedStyle(workspace);
         var width=workspace.clientWidth-(parseFloat(style.paddingLeft)||0)-(parseFloat(style.paddingRight)||0);
         var height=workspace.clientHeight-(parseFloat(style.paddingTop)||0)-(parseFloat(style.paddingBottom)||0);
-        if(!fullscreenActive){
-          var pill=document.getElementById('status-pill');
-          var statusEnabled=pill&&!pill.hasAttribute('data-feature-off');
-          if(statusEnabled&&(expanded||!layoutPressure||layoutChromeRevealed)){
-            height-=(parseFloat(window.getComputedStyle(pill).height)||38)+8;
-          }
-          if(expanded?!windowDockHidden:!dockHidden){
-            height-=Math.max(52,ctrlDock?ctrlDock.offsetHeight:0)+8;
-          }
+        // 状态行属于顶栏，工作区高度已扣除它；这里只预留底部控制栏和实际行间距。
+        if(!fullscreenActive&&(expanded?!windowDockHidden:!dockHidden)){
+          height-=Math.max(52,ctrlDock?ctrlDock.offsetHeight:0)+(parseFloat(style.rowGap)||0);
         }
         return {width:Math.max(0,width),height:Math.max(0,height)};
       }
@@ -1984,18 +1978,9 @@ document.addEventListener('DOMContentLoaded',function(){
         }
         if(next!==layoutPressure){
           layoutPressure=next;
-          layoutChromeRevealed=false;
           if(!fullscreenActive) setFullscreenDockHidden(next?true:windowDockHidden,true);
         }
-        var collapsed=layoutPressure&&!layoutChromeRevealed;
         app.classList.toggle('layout-pressure',layoutPressure);
-        app.classList.toggle('layout-chrome-collapsed',collapsed);
-        var pill=document.getElementById('status-pill');
-        if(pill){
-          if(collapsed&&pill.contains(document.activeElement)&&fullscreenDockToggle) fullscreenDockToggle.focus({preventScroll:true});
-          pill.inert=collapsed;
-          if(collapsed) pill.setAttribute('aria-hidden','true'); else pill.removeAttribute('aria-hidden');
-        }
         updateFullscreenDockToggle();
       }
       function applyAdaptiveVideoFrame(detail){
@@ -2277,7 +2262,7 @@ document.addEventListener('DOMContentLoaded',function(){
       if(window.ResizeObserver){
         // Observe inputs, not the fitted panel, to avoid resize feedback loops.
         var frameObserver=new ResizeObserver(scheduleAdaptiveFrameRefresh);
-        [workspace,ctrlDock,document.getElementById('status-pill')].forEach(function(el){ if(el) frameObserver.observe(el); });
+        [workspace,ctrlDock].forEach(function(el){ if(el) frameObserver.observe(el); });
       }
       function updateFullscreenButton(){
         if(!fullscreenBtn) return;
@@ -2402,8 +2387,6 @@ document.addEventListener('DOMContentLoaded',function(){
         // 可读名称与提示走 aria-label / title，状态用 .is-attention 点亮。
         var label=attention?'展开控制栏并获取控制':'展开控制栏';
         if(!dockHidden) label='收起控制栏';
-        if(layoutPressure) label=dockHidden?'展开状态栏与控制栏':'收起状态栏与控制栏';
-        fullscreenDockToggle.setAttribute('aria-controls',layoutPressure?'status-pill ctrl-dock':'ctrl-dock');
         var hint=fullscreenActive?label+'（拖动可沿屏幕左右侧移动，双击或按 0 回到右侧中间）':label;
         fullscreenDockToggle.setAttribute('aria-label',tr(hint));
         fullscreenDockToggle.title=tr(hint);
@@ -2539,12 +2522,7 @@ document.addEventListener('DOMContentLoaded',function(){
           if(ctrlDock&&ctrlDock.contains(document.activeElement)&&fullscreenDockToggle) fullscreenDockToggle.focus({preventScroll:true});
         }
         if(mirrorControlTools) mirrorControlTools.setDockHidden(!!hidden); else dockHidden=!!hidden;
-        if(!fullscreenActive&&!automatic){
-          if(layoutPressure){
-            layoutChromeRevealed=!dockHidden;
-            app.classList.toggle('layout-chrome-collapsed',dockHidden);
-          }else windowDockHidden=dockHidden;
-        }
+        if(!fullscreenActive&&!automatic&&!layoutPressure) windowDockHidden=dockHidden;
         if(ctrlDock){ ctrlDock.classList.toggle('dock-hidden',dockHidden); ctrlDock.inert=dockHidden; }
         app.classList.toggle('dock-menu-collapsed',dockHidden);
         updateFullscreenDockToggle();
@@ -3804,7 +3782,7 @@ document.addEventListener('DOMContentLoaded',function(){
       // 「剩余时长」按用户要求下线：改由「控制权」块显示谁在控制。
       var WORKBENCH_FEATURE_TARGETS={
         status:['status-pill'],
-        status_device:['mirror-device-name','mirror-device-dot','mirror-device-status'],
+        status_device:['mirror-device-label','mirror-device-name','mirror-device-dot','mirror-device-status'],
         status_viewers:['mirror-viewers-label','mirror-viewers-block'],
         status_control:['mirror-control-label','ctrl-state'],
         status_alas:['mirror-alas-label','mirror-alas-dot','mirror-alas-status'],
