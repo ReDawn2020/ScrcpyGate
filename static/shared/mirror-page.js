@@ -567,6 +567,7 @@ document.addEventListener('DOMContentLoaded',function(){
         if(!wrap) return;
         var admin=mirrorIsAdmin();
         wrap.hidden=!admin;
+        document.getElementById('mg-add-device').hidden=!admin;
         syncSidebarAlas();
         if(app) app.classList.toggle('has-view-switch',admin);
         if(!admin&&viewMode==='grid') setViewMode('single');
@@ -657,7 +658,7 @@ document.addEventListener('DOMContentLoaded',function(){
         if(stopped&&typeof stopped.then==='function') stopped.catch(function(){}).then(begin);
         else begin();
       }
-      /* 多窗口底部「添加 ADB 设备」：跳转设备管理并打开新增抽屉。 */
+      /* 设备栏「添加 ADB 设备」：跳转设备管理并打开新增抽屉。 */
       function addAdbDevice(){
         if(!mirrorIsAdmin()){ showToast('需要管理员权限，请联系管理员添加设备'); return; }
         window.location.href='/devices?new=1';
@@ -1097,18 +1098,12 @@ document.addEventListener('DOMContentLoaded',function(){
           if(mgRefreshBtn.disabled) return;
           var grid=ensureGridView();
           if(!grid) return;
-          var status=document.getElementById('mg-refresh-status');
           mgRefreshBtn.disabled=true;
           mgRefreshBtn.setAttribute('aria-busy','true');
-          status.hidden=false;
-          status.dataset.tone='busy';
-          status.textContent=tr('刷新中…');
           grid.refreshDevices(function(){ return loadMirrorDevices({fresh:true,propagate:true,silent:true}); }).then(function(result){
-            status.dataset.tone=result.failed?'error':'success';
-            status.textContent=tr(result.cancelled?'刷新已取消':result.failed?'部分状态不可用，请重试':'刷新完成');
+            if(viewMode==='grid') showToast(result.cancelled?'刷新已取消':result.failed?'部分状态不可用，请重试':'刷新完成');
           }).catch(function(error){
-            status.dataset.tone='error';
-            status.textContent=tr('刷新失败')+' · '+apiErrorText(error);
+            if(viewMode==='grid') showToast(tr('刷新失败')+' · '+apiErrorText(error));
           }).finally(function(){
             mgRefreshBtn.disabled=false;
             mgRefreshBtn.removeAttribute('aria-busy');
@@ -1133,7 +1128,7 @@ document.addEventListener('DOMContentLoaded',function(){
       var gridSettingsBackdrop=document.getElementById('mg-settings-backdrop');
       var gridSettingsTrigger=document.getElementById('mg-settings');
       var gridControls=document.getElementById('mg-controls');
-      var gridCompactQuery=window.matchMedia('(max-width:767px), (pointer:coarse) and (max-height:500px)');
+      var gridCompactQuery=window.matchMedia('(max-width:1199px), (pointer:coarse)');
       function closeGridSettings(){
         if(!gridSettingsDialog) return;
         if(openGridMenu) openGridMenu.close();

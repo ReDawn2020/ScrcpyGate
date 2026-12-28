@@ -42,12 +42,19 @@ def check_grid_layout(browser):
     page = browser.new_page(has_touch=True, viewport={"width": 320, "height": 568})
     static = Path(__file__).resolve().parents[1] / "static"
     page.route("**/*", lambda route: route.abort())
-    page.set_content("""<!doctype html><main class="app is-grid">
-      <div class="workspace"><section class="mirror-grid">
-        <div class="mg-toolbar"><button class="mg-refresh">Control</button></div>
-        <div class="mg-grid is-auto"></div>
-        <div class="mg-grid-foot"><button class="mg-add-device">Add</button></div>
-      </section></div></main>""")
+    page.set_content('<!doctype html><main class="app is-grid"><div class="workspace"></div></main>')
+    page.evaluate("""html => {
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      for (const id of ['view-switch','mg-auto-layout','mg-start-all','mg-stop-all','mg-refresh',
+                        'mg-control-mode','mg-control-all','mg-sync-control','mg-control-status']) {
+        if (!doc.querySelector('.topnav #' + id)) throw Error('not in header: ' + id);
+      }
+      if (doc.querySelector('[data-view=single]') || !doc.querySelector('#sidebar #mg-add-device'))
+        throw Error('unexpected device navigation');
+      const section = doc.getElementById('mirror-grid');
+      section.hidden = false;
+      document.querySelector('.workspace').appendChild(section);
+    }""", (static / 'pages/mirror.html').read_text(encoding='utf-8'))
     page.add_style_tag(path=str(static / "css/mirror-page.css"))
     for script in ("viewer-policy.js", "mirror-grid-control.js", "mirror-grid.js"):
         page.add_script_tag(path=str(static / "shared" / script))
@@ -60,7 +67,8 @@ def check_grid_layout(browser):
     # The same phone landscape must not inherit a previous portrait or desktop row count.
     for width, height, columns, minimum in [
         (320, 568, 1, 248), (390, 844, 2, 248), (844, 390, 3, 184),
-        (390, 844, 2, 248), (1440, 960, 6, 108), (844, 390, 3, 184),
+        # The taller desktop workspace now fits two rows of three larger portrait frames.
+        (390, 844, 2, 248), (1440, 960, 3, 108), (844, 390, 3, 184),
     ]:
         page.set_viewport_size({"width": width, "height": height})
         page.evaluate("""async ([cols, minimum]) => {
@@ -90,8 +98,8 @@ def check_grid_layout(browser):
               check(box.width>=44 && box.height>=44 && box.left>=tile.left && box.right<=tile.right, 'touch target');
             }
             work.scrollTop = work.scrollHeight;
-            const add = document.querySelector('.mg-add-device').getBoundingClientRect();
-            check(add.bottom<=innerHeight && add.top>=tiles.at(-1).getBoundingClientRect().bottom, 'unreachable footer');
+            const last = tiles.at(-1).querySelector('.mg-actions').getBoundingClientRect();
+            check(last.bottom<=innerHeight && last.top>=work.getBoundingClientRect().top, 'unreachable controls');
           } else check(work.scrollHeight<=work.clientHeight+1, 'stale mobile height');
         }""", [columns, minimum])
     page.close()
