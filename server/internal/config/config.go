@@ -16,9 +16,10 @@ import (
 )
 
 type Config struct {
-	file  map[string]string
-	saved atomic.Pointer[map[string]any]
-	wsMax int64
+	file    map[string]string
+	sources map[string]string
+	saved   atomic.Pointer[map[string]any]
+	wsMax   int64
 }
 
 // BrowserReadLimit applies an optional deployment ceiling without relaxing a route's own limit.
@@ -40,7 +41,7 @@ func Load() (*Config, error) {
 			return nil, errors.New("legacy GeoIP policy may enforce access; migrate rules to an upstream ACL, then run geo-off with the previous version and clear GEO_MODE before upgrading")
 		}
 	}
-	c := &Config{file: map[string]string{}}
+	c := &Config{file: map[string]string{}, sources: map[string]string{}}
 	if raw := environment("SCRCPYGATE_WS_MAX_SIZE"); raw != "" {
 		n, err := strconv.ParseUint(raw, 10, 32)
 		if err != nil || n < 1024 || n > 64<<20 {
@@ -52,6 +53,9 @@ func Load() (*Config, error) {
 		c.file["VIDEO_QUEUE_SOFT_LIMIT"] = "0"
 		c.file["MAX_VIDEO_CONNECTIONS_PER_USER"] = "4"
 		c.bridgeDefaults(os.ReadFile)
+		for key := range c.file {
+			c.sources[key] = "compose"
+		}
 	}
 	path := os.Getenv("SCRCPYGATE_CONFIG_FILE")
 	if path == "" {
@@ -88,6 +92,7 @@ func Load() (*Config, error) {
 				return nil, fmt.Errorf("invalid setting %q", k)
 			}
 			c.file[k] = v
+			c.sources[k] = "yaml"
 		}
 	}
 	return c, nil
@@ -198,7 +203,7 @@ func (c *Config) Encoder(raw string) *Config {
 			values[key] = v
 		}
 	}
-	copy := &Config{file: c.file, wsMax: c.wsMax}
+	copy := &Config{file: c.file, sources: c.sources, wsMax: c.wsMax}
 	copy.saved.Store(&values)
 	return copy
 }

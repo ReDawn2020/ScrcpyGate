@@ -72,6 +72,34 @@ func TestPrecedence(t *testing.T) {
 	}
 }
 
+func TestQueueSettingSources(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("transport:\n  VIDEO_QUEUE_SOFT_LIMIT: 5\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SCRCPYGATE_CONFIG_FILE", path)
+	t.Setenv("SCRCPYGATE_COMPOSE_DEFAULTS", "true")
+	t.Setenv("VIDEO_QUEUE_SOFT_LIMIT", "")
+	t.Setenv("MAX_VIDEO_CONNECTIONS_PER_USER", "")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(key, source string, value float64) {
+		t.Helper()
+		for _, f := range c.Fields("quality", false) {
+			if f.Name == key && f.Source == source && f.Default == value {
+				return
+			}
+		}
+		t.Fatal(key, source, value)
+	}
+	check("VIDEO_QUEUE_SOFT_LIMIT", "yaml", 5)
+	check("MAX_VIDEO_CONNECTIONS_PER_USER", "compose", 4)
+	t.Setenv("VIDEO_QUEUE_SOFT_LIMIT", "7")
+	check("VIDEO_QUEUE_SOFT_LIMIT", "env", 7)
+}
+
 func TestRetiredRuntimeYAML(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	t.Setenv("SCRCPYGATE_CONFIG_FILE", path)
