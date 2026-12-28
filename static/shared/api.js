@@ -227,7 +227,7 @@
     options = options || {};
     var method = String(options.method || 'GET').toUpperCase();
     var headers = new Headers(options.headers || {});
-    headers.set('Accept', 'application/json');
+    headers.set('Accept', options.accept || 'application/json');
     if (options.body instanceof Blob) {
       headers.set('Content-Type', 'application/octet-stream');
     } else if (options.body !== undefined && options.body !== null && !(options.body instanceof FormData)) {
@@ -272,6 +272,8 @@
       ? warmResponse.then(function (response) { return response || window.fetch(url, fetchOptions); })
       : window.fetch(url, fetchOptions);
     var promise = responsePromise.then(function (response) {
+      if (response.ok && options.accept === 'application/zip' &&
+          response.headers.get('content-type')?.split(';', 1)[0] === 'application/zip') return response.blob();
       return parseBody(response).then(function (payload) {
         var retryMs = retryAfterMs(response);
         if (payload && payload.__invalidJson) {

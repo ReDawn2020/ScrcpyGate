@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,6 +79,18 @@ func TestLogAdministration(t *testing.T) {
 		if !names["runtime/webscrcpy.log.1"] || !names["manifest.json"] || names["audit.jsonl"] != (scope == "") || names["alerts.jsonl"] || len(names) != map[bool]int{true: 5, false: 3}[scope == ""] {
 			t.Fatal(names)
 		}
+	}
+	r := httptest.NewRequest("POST", "http://localhost/api/admin/logs/export-full?runtime_only=true", strings.NewReader("{}"))
+	r.Header.Set("Origin", "http://localhost")
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Accept", "application/zip")
+	r.Header.Set("X-CSRF-Token", k)
+	r.AddCookie(&http.Cookie{Name: "wsid", Value: sid})
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, r)
+	z, err := zip.NewReader(bytes.NewReader(w.Body.Bytes()), int64(w.Body.Len()))
+	if w.Code != 200 || err != nil || len(z.File) != 3 || w.Header().Get("Content-Type") != "application/zip" || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Content-Disposition") != `attachment; filename="scrcpygate-logs-runtime.zip"` {
+		t.Fatal(w.Code, err, w.Header())
 	}
 	confirm := func(i M) string { return `{"scope":"rotated","snapshot":"` + i["snapshot"].(string) + `"}` }
 	if e := os.WriteFile(path+".2", []byte("more"), 0600); e != nil {

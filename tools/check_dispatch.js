@@ -81,6 +81,23 @@ test('only a current workbench snapshot can change the cached principal', async 
   assert.deepEqual(changes, ['owner', 'next']);
 });
 
+test('log export accepts ZIP bytes and legacy JSON without treating errors as downloads', async () => {
+  const bytes = new Uint8Array([80,75,255,0]);
+  const {api, window, requests} = client('logs', ({headers}) => {
+    assert.equal(headers.get('Accept'), 'application/zip');
+    if (requests.length === 1) return new Response(bytes, {headers:{'Content-Type':'application/zip'}});
+    if (requests.length === 2) return {encoding:'base64',content:Buffer.from(bytes).toString('base64')};
+    return Response.json({error:'export_busy'}, {status:409});
+  });
+  window.atob = atob;
+  for (const runtime_only of [true, false]) {
+    const result = await api.configured('logs.export.full', {query:{runtime_only}});
+    assert.deepEqual(new Uint8Array(await result.blob.arrayBuffer()), bytes);
+    assert.equal(result.filename, runtime_only ? 'scrcpygate-logs-runtime.zip' : 'scrcpygate-logs-full.zip');
+  }
+  await assert.rejects(api.configured('logs.export.full'), e => e.detail.status === 409);
+});
+
 test('a direct route cannot shadow a local operation, even through a legacy shortcut', async () => {
   const {api, requests} = client('site');
   assert.throws(() => api.register({first() {}, 'auth.logout'() {}}), {code:'API_ROUTE_CONFLICT'});

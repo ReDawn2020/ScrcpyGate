@@ -2021,8 +2021,11 @@
     },
     'logs.export.full': function (opts) {
       var runtimeOnly = !!(opts && opts.query && opts.query.runtime_only);
-      return Api.request('/api/admin/logs/export-full' + (runtimeOnly ? '?runtime_only=true' : ''), { method: 'POST', body: {}, timeout: 180000 })
+      var filename = runtimeOnly ? 'scrcpygate-logs-runtime.zip' : 'scrcpygate-logs-full.zip';
+      return Api.request('/api/admin/logs/export-full' + (runtimeOnly ? '?runtime_only=true' : ''), { method: 'POST', body: {}, timeout: 180000, accept: 'application/zip' })
         .then(function (payload) {
+          if (payload instanceof Blob) return { blob: payload, filename: filename };
+          // Older gateways still return a JSON envelope during rolling upgrades.
           if (!payload || payload.encoding !== 'base64' || typeof payload.content !== 'string') throw new Error('Invalid log archive response');
           var parts = [];
           for (var offset = 0; offset < payload.content.length; offset += 65536) {
@@ -2031,7 +2034,7 @@
             for (var index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
             parts.push(bytes);
           }
-          return { blob: new Blob(parts, { type: 'application/octet-stream' }), filename: runtimeOnly ? 'scrcpygate-logs-runtime.zip' : 'scrcpygate-logs-full.zip' };
+          return { blob: new Blob(parts, { type: 'application/zip' }), filename: filename };
         });
     },
     'logs.integrity': handlerLogsIntegrity,

@@ -141,7 +141,7 @@ func (s *Server) logArchive(ctx context.Context, dest io.Writer, runtimeOnly boo
 	return z.Close()
 }
 
-// exportLogs completes the archive before streaming JSON so failed builds never return a partial ZIP.
+// Finish the archive before sending either a ZIP or the legacy JSON envelope.
 func (s *Server) exportLogs(w http.ResponseWriter, r *http.Request) {
 	if !downloadReady(w, r) {
 		return
@@ -181,10 +181,20 @@ func (s *Server) exportLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	current(r).action = "audit_export"
-	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-Audit-Consistent", "true")
 	w.Header().Set("Cache-Control", "no-store")
-	fmt.Fprintf(w, `{"filename":"scrcpygate-logs-%s.zip","encoding":"base64","content":"`, map[bool]string{true: "runtime", false: "full"}[only])
+	name := "scrcpygate-logs-full.zip"
+	if only {
+		name = "scrcpygate-logs-runtime.zip"
+	}
+	if r.Header.Get("Accept") == "application/zip" {
+		w.Header().Set("Content-Type", "application/zip")
+		w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+		http.ServeContent(w, r, name, time.Time{}, f)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	fmt.Fprintf(w, `{"filename":"%s","encoding":"base64","content":"`, name)
 	enc := base64.NewEncoder(base64.StdEncoding, w)
 	if _, e = io.Copy(enc, f); e == nil && enc.Close() == nil {
 		io.WriteString(w, `"}`)
