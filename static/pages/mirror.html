@@ -130,7 +130,10 @@
         </div>
         <div class="device-scrollbar" id="device-scrollbar" aria-hidden="true"></div>
         <section class="mg-alas" id="mg-alas" aria-labelledby="mg-alas-title" hidden>
-          <div class="device-title"><b id="mg-alas-title">ALAS 实例</b><span id="mg-alas-count"></span></div>
+          <div class="device-head">
+            <div class="device-title"><b id="mg-alas-title">ALAS 实例</b><span id="mg-alas-count"></span></div>
+            <button type="button" id="view-linked" aria-pressed="false" aria-controls="mirror-pane alas-inline" hidden>联动模式</button>
+          </div>
           <div class="mg-alas-list" id="mg-alas-list" role="list" aria-label="ALAS 运行状态" data-i18n-skip></div>
           <span id="mg-alas-summary" role="status" hidden></span>
         </section>
@@ -179,6 +182,7 @@
         <button id="control-loss-dismiss" type="button" aria-label="关闭提示" title="关闭提示"><i data-lucide="x" aria-hidden="true"></i></button>
       </div>
 
+      <div id="mirror-pane">
       <section class="mirror-panel" id="mirror-panel" aria-label="设备观看画面">
         <div class="video-box" id="video-box">
           <div class="conn-overlay" data-cstate="idle">
@@ -245,9 +249,6 @@
         </div>
       </section>
 
-      <section id="alas-inline" aria-label="ALAS 实例" hidden>
-        <iframe id="alas-inline-frame" title="ALAS 实例"></iframe>
-      </section>
       <section class="mirror-grid" id="mirror-grid" aria-label="总控台" hidden>
         <div class="mg-grid is-auto" id="mg-grid"></div>
         <span id="mg-empty" hidden>未添加设备</span>
@@ -293,6 +294,11 @@
           </div>
       </div>
       <button class="fullscreen-dock-toggle" id="fullscreen-dock-toggle" type="button" aria-label="收起菜单" title="收起菜单" aria-controls="ctrl-dock" aria-expanded="true" aria-hidden="true" tabindex="-1"><i data-lucide="chevron-down"></i></button>
+      </div>
+      <div id="linked-resize" role="separator" tabindex="0" aria-controls="mirror-pane alas-inline" aria-label="调整投屏与 ALAS 的分屏比例" title="拖动调整分屏，双击恢复自动布局"></div>
+      <section id="alas-inline" aria-label="ALAS 实例" hidden>
+        <iframe id="alas-inline-frame" title="ALAS 实例"></iframe>
+      </section>
       <div class="control-takeover-layer" id="control-takeover-layer" aria-hidden="true">
         <div class="control-takeover-scrim" id="control-takeover-scrim"></div>
         <section class="control-takeover-dialog" id="control-takeover-dialog" role="dialog" aria-modal="true" aria-labelledby="control-takeover-title" aria-describedby="control-takeover-copy" aria-hidden="true" inert>

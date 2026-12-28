@@ -56,6 +56,9 @@ def check_grid_layout(browser):
       const frame = doc.querySelector('#workspace #alas-inline[hidden] > #alas-inline-frame');
       if (!frame || frame.hasAttribute('src') || !doc.querySelector('#sidebar #mg-alas-list'))
         throw Error('ALAS must start as an unloaded inline workspace');
+      const link = doc.querySelector('#sidebar #mg-alas .device-head #view-linked');
+      if (!link || link.textContent.trim() !== '联动模式' || link.children.length || !doc.querySelector('#workspace #linked-resize'))
+        throw Error('missing text-only linked view switch or pane divider');
       const section = doc.getElementById('mirror-grid');
       section.hidden = false;
       document.querySelector('.workspace').appendChild(section);
@@ -461,6 +464,9 @@ def main():
             grid.render([]); check(!host.querySelector('.mg-tile'), 'no empty grid slots');
             grid.render(devices.slice(0,1)); check(host.querySelectorAll('.mg-tile').length===1, 'one device, one tile');
             grid.render(devices); await grid.setActive(true);
+            const deferred = grid.startDevice('A', Promise.resolve());
+            await grid.stopAll(); await deferred;
+            check(!requests.length, 'stop-all cancels a delayed linked handoff');
             for (const {id} of devices) {
               const ws = videos[id] = await open(id, 'video'), video = tile(id).querySelector('video');
               ws.onmessage({data:new Uint8Array([0,0,1,0x65]).buffer});
@@ -483,11 +489,18 @@ def main():
               check(pressed(button(id))===(id!=='C'), 'lease result '+id);
             }
             const {A,B,C} = controls;
+            host.classList.add('is-linked');
             tap(source);
             check(A.frames.length===2 && !B.frames.length && !C.frames.length, 'single input stays local');
             syncControl.click(); check(pressed(syncControl), 'enable sync');
             tap(source);
             check(A.frames.length===4 && B.frames.length===2 && !C.frames.length, 'sync only granted devices');
+            grid.render(devices.slice(0,2));
+            check(!tile('C') && !A.closed && !B.closed && pressed(syncControl), 'removing a third tile preserves synced viewers');
+            grid.render(devices);
+            host.classList.remove('is-linked');
+            // Let the resize observer finish ending gestures from the previous layout.
+            await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
             B.frames.forEach((target, i) => {
               const origin = A.frames[2+i];
               check(origin.getInt32(10)===80 && origin.getInt32(14)===479, 'tap at 25%, 75% of source');

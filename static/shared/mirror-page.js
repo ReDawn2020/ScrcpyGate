@@ -425,6 +425,13 @@ document.addEventListener('DOMContentLoaded',function(){
       var viewMode='single';
       var alasInline=document.getElementById('alas-inline');
       var alasInlineFrame=document.getElementById('alas-inline-frame');
+      var mirrorPane=document.getElementById('mirror-pane');
+      var linkedButton=document.getElementById('view-linked');
+      var linkedMode=false, linkedDevices=new Set();
+      var linkedLayout=window.ScrcpyGateLinkedLayout.create({
+        app:app,workspace:workspace,handle:document.getElementById('linked-resize'),
+        changed:function(){ scheduleAdaptiveFrameRefresh(); scheduleDockDensity(); }
+      });
       var VIEW_MODE_KEY='scrcpygate-view-mode';
       function savedViewMode(){ try{ return localStorage.getItem(VIEW_MODE_KEY)==='grid'?'grid':'single'; }catch(e){ return 'single'; } }
       function persistViewMode(mode){ try{ localStorage.setItem(VIEW_MODE_KEY,mode); }catch(e){} }
@@ -558,7 +565,7 @@ document.addEventListener('DOMContentLoaded',function(){
           refreshAlas:refreshSidebarAlas,
           onNotice:function(message){ showToast(message); },
           // 卡片实际宽度变化时刷新缩放标签。
-          onTileWidth:function(){ refreshGridZoomLabel(); }
+          onTileWidth:function(){ refreshGridZoomLabel(); if(linkedMode) linkedLayout.refresh(); }
         });
         gridView.mount(host,{
           startAll:document.getElementById('mg-start-all'),
@@ -582,46 +589,80 @@ document.addEventListener('DOMContentLoaded',function(){
         wrap.hidden=!admin;
         document.getElementById('mg-add-device').hidden=!admin;
         syncSidebarAlas();
+        syncLinkedButton();
         if(app) app.classList.toggle('has-view-switch',admin);
         if(!admin&&viewMode==='grid') setViewMode('single');
       }
-      function setViewMode(mode){
+      function syncLinkedCards(){
+        if(!linkedMode||viewMode!=='grid') return;
+        document.querySelectorAll('#device-list .device-card').forEach(function(card){
+          var chosen=linkedDevices.has(card.dataset.deviceId);
+          card.classList.toggle('selected',chosen);
+          card.setAttribute('aria-pressed',String(chosen));
+        });
+      }
+      function renderGridDevices(){
+        if(!gridView||viewMode!=='grid') return;
+        var items=deviceItems;
+        if(linkedMode){
+          // Never re-add removed grants or unselected devices on refresh or a locale switch.
+          items=items.filter(function(d){ return d.permission&&linkedDevices.has(d.id); });
+          linkedDevices=new Set(items.map(function(d){ return d.id; }));
+          syncLinkedCards();
+        }
+        document.getElementById('mg-empty').textContent=tr(linkedMode?'点设备加入投屏，再点移除':'未添加设备');
+        gridView.render(items);
+        if(linkedMode) linkedLayout.refresh();
+      }
+      function setViewMode(mode,linked){
         var next=mode==='grid'||mode==='alas'?mode:'single';
-        if(next===viewMode || (next==='grid'&&!mirrorIsAdmin())) return Promise.resolve();
+        var switching=next!==viewMode, wasLinked=linkedMode;
+        linked=linked===true&&next!=='alas';
+        if((!switching&&linked===wasLinked)||(next==='grid'&&!mirrorIsAdmin())) return Promise.resolve();
         closeGridSettings();
         closeFixedPops();
         var gridEl=document.getElementById('mirror-grid');
         var stopped=Promise.resolve();
-        if(viewMode==='grid'&&gridView) stopped=gridView.setActive(false);
-        if(viewMode==='single'){
+        if(switching&&viewMode==='grid'&&gridView) stopped=gridView.setActive(false);
+        if(switching&&viewMode==='single'){
           recentlyWatchedDevices=Object.create(null);
-          if(streamLive()) cancelCurrentWatch();
+          if(streamLive()) stopped=cancelCurrentWatch();
           else if(fullscreenActive) exitFullscreen();
         }
         var wasAlas=viewMode==='alas';
+        linkedDevices.clear();
+        if(linked&&!switching&&next==='grid'&&gridView){
+          deviceItems.forEach(function(d){ if(gridView.isLive(d.id)) linkedDevices.add(d.id); });
+        }
+        linkedMode=linked;
         viewMode=next;
+        app.classList.toggle('is-linked',linked);
+        linkedButton.setAttribute('aria-pressed',String(linked));
         app.classList.toggle('is-grid',next==='grid');
         app.classList.toggle('is-alas',next==='alas');
         gridEl.hidden=next!=='grid';
-        alasInline.hidden=next!=='alas';
-        if(wasAlas){
+        alasInline.hidden=next!=='alas'&&!linked;
+        if(alasInline.hidden&&(wasAlas||wasLinked)){
           alasInlineFrame.removeAttribute('src');
           alasInlineFrame.title=tr('ALAS 实例');
           syncInlineSelection();
           refreshSidebarAlas();
         }
-        if(wasAlas||next==='alas') renderDeviceList();
+        if(wasAlas||next==='alas'||wasLinked!==linked) renderDeviceList();
+        if(wasLinked||linked) syncLinkedGridSettings(linked&&next==='grid');
         if(next==='grid'){
           var grid=ensureGridView();
-          if(grid){ grid.setActive(true); grid.render(deviceItems); }
+          if(grid){ grid.setActive(true); renderGridDevices(); }
         }
+        if(linked&&!wasLinked) linkedLayout.reset(); else linkedLayout.refresh();
+        syncLinkedButton();
         document.querySelectorAll('#view-switch [data-view]').forEach(function(btn){
-          var on=btn.getAttribute('data-view')===viewMode;
+          var on=!linked&&btn.getAttribute('data-view')===viewMode;
           btn.classList.toggle('active',on);
           btn.setAttribute('aria-pressed',on?'true':'false');
         });
         // Restore only the last mirroring view. Never persist an instance URL.
-        if(viewMode!=='alas') persistViewMode(viewMode);
+        if(!linked&&viewMode!=='alas') persistViewMode(viewMode);
         renderControl();
         updateFullscreenDockToggle();
         scheduleDockDensity();
@@ -661,12 +702,35 @@ document.addEventListener('DOMContentLoaded',function(){
       }
       // 只有主动选择设备才退出宫格，设备列表后台刷新仍走 selectDevice。
       function chooseSidebarDevice(id){
-        if(viewMode==='grid') openDeviceFromGrid(id);
+        if(linkedMode&&mirrorIsAdmin()) toggleLinkedDevice(id);
+        else if(viewMode==='grid') openDeviceFromGrid(id);
         else {
           if(viewMode==='alas') setViewMode('single');
+          var linkedSingle=linkedMode&&selectedDevice&&id===selectedDevice.id;
           selectDevice(id);
+          if(linkedSingle&&selectedDevice.online&&selectedDevice.permission){
+            if(streamLive()) cancelCurrentWatch(); else startWatchFlow();
+          }
         }
         if(document.body.classList.contains('sg-mobile-nav')) toggle.click();
+      }
+      function toggleLinkedDevice(id){
+        var device=deviceById(id);
+        if(!device||!device.permission){ showToast(tr('没有该设备的观看权限')); return; }
+        if(linkedDevices.delete(id)){ renderGridDevices(); return; }
+        if(viewMode==='single'&&streamLive()&&id===selectedDevice.id){ cancelCurrentWatch(); return; }
+        if(!device.online){ showToast(tr(mirrorStatusText(device))); return; }
+        var previous, stopped;
+        if(viewMode==='single'){
+          // A live single keeps its full-quality viewer until another device is added.
+          previous=streamLive()&&selectedDevice.id;
+          stopped=setViewMode('grid',true);
+          if(previous) linkedDevices.add(previous);
+        }
+        linkedDevices.add(id);
+        renderGridDevices();
+        if(previous) gridView.startDevice(previous,stopped);
+        gridView.startDevice(id);
       }
       function openDeviceFromGrid(deviceId){
         if(!deviceId) return;
@@ -708,6 +772,7 @@ document.addEventListener('DOMContentLoaded',function(){
         var ordered=deviceOrder.sort(deviceItems,function(d){ return d.id; });
         if(mirrorDeviceTools){
           mirrorDeviceTools.render(ordered,viewMode!=='alas'&&selectedDevice&&selectedDevice.id);
+          syncLinkedCards();
           deviceOrder.sync();
           syncAdminOnly();
           return;
@@ -732,7 +797,7 @@ document.addEventListener('DOMContentLoaded',function(){
         deviceOrder.sync();
         lucide.createIcons();
         syncViewSwitch();
-        if(viewMode==='grid'&&gridView) gridView.render(deviceItems);
+        renderGridDevices();
       }
       /* ---------- 顶部 ALAS 状态项（有绑定才显示） ---------- */
       /* ALAS「异常」家族：运行出错、已断开、不可达、连接超时。顶部状态点、面板状态胶囊
@@ -883,7 +948,7 @@ document.addEventListener('DOMContentLoaded',function(){
           }
           // 列表签名未变化时 selectDevice/renderDeviceList 不会执行，这里补一次视图同步。
           syncViewSwitch();
-          if(viewMode==='grid'&&gridView) gridView.render(deviceItems);
+          renderGridDevices();
         }).catch(function(error){
           deviceLoadError=true;
           if(options.propagate) throw error;
@@ -1097,7 +1162,7 @@ document.addEventListener('DOMContentLoaded',function(){
         controlOwner='';
         setWatchState('idle');
         if(!deviceId) return;
-        window.ScrcpyGateApi.configured('sessions.stop',{params:{deviceId:deviceId},method:'POST'}).catch(function(error){
+        return window.ScrcpyGateApi.configured('sessions.stop',{params:{deviceId:deviceId},method:'POST'}).catch(function(error){
           if(cancelledGeneration===watchRequestGeneration) showToast(apiErrorText(error));
         });
       }
@@ -1206,7 +1271,7 @@ document.addEventListener('DOMContentLoaded',function(){
       syncGridSettings();
       if(window.ScrcpyGateI18n&&typeof window.ScrcpyGateI18n.on==='function'){
         window.ScrcpyGateI18n.on(function(){
-          if(gridView) gridView.render(deviceItems);
+          renderGridDevices();
           renderBoundAlas();
           refreshSidebarAlas(true);
         });
@@ -1402,6 +1467,16 @@ document.addEventListener('DOMContentLoaded',function(){
       var GRID_ORIENTATION_KEY='scrcpygate-grid-orientation';
       var GRID_ORIENTATION_VALUES=['portrait','device'];
       var pendingGridOrientation='portrait';
+      function syncLinkedGridSettings(split){
+        var direction=savedGridOrientation(), automatic=true;
+        try{
+          if(split&&!localStorage.getItem(GRID_ORIENTATION_KEY)) direction='device';
+          automatic=split||localStorage.getItem(GRID_LAYOUT_KEY)!=='manual';
+        }catch(e){ if(split) direction='device'; }
+        if(gridOrientationMenu) gridOrientationMenu.set(direction,false);
+        applyGridOrientation(direction);
+        setGridAuto(automatic,false);
+      }
       function pickGridOrientation(value){
         var next=String(value==null?'':value);
         for(var i=0;i<GRID_ORIENTATION_VALUES.length;i++){ if(GRID_ORIENTATION_VALUES[i]===next) return next; }
@@ -1955,9 +2030,10 @@ document.addEventListener('DOMContentLoaded',function(){
         if(!workspace) return {width:0,height:0};
         // Measure only the parent and fixed chrome, never the fitted frame.
         // This keeps repeated resize/rotation passes idempotent.
-        var style=window.getComputedStyle(workspace);
-        var width=workspace.clientWidth-(parseFloat(style.paddingLeft)||0)-(parseFloat(style.paddingRight)||0);
-        var height=workspace.clientHeight-(parseFloat(style.paddingTop)||0)-(parseFloat(style.paddingBottom)||0);
+        var area=linkedMode&&!fullscreenActive?mirrorPane:workspace;
+        var style=window.getComputedStyle(area);
+        var width=area.clientWidth-(parseFloat(style.paddingLeft)||0)-(parseFloat(style.paddingRight)||0);
+        var height=area.clientHeight-(parseFloat(style.paddingTop)||0)-(parseFloat(style.paddingBottom)||0);
         // 状态行属于顶栏，工作区高度已扣除它；这里只预留底部控制栏和实际行间距。
         if(!fullscreenActive&&(expanded?!windowDockHidden:!dockHidden)){
           height-=Math.max(52,ctrlDock?ctrlDock.offsetHeight:0)+(parseFloat(style.rowGap)||0);
@@ -2352,6 +2428,7 @@ document.addEventListener('DOMContentLoaded',function(){
         // （需要手动点「获取控制」的情况由 autoAcquireControlOnFullscreen 兜底摊开）。
         if(next&&!wasActive){ if(!layoutPressure) windowDockHidden=dockHidden; dockHidden=true; }
         app.classList.toggle('is-fullscreen',next);
+        if(linkedMode) linkedLayout.refresh();
         app.classList.toggle('dock-menu-collapsed',dockHidden);
         app.setAttribute('data-fullscreen',String(next));
         if(ctrlDock){ ctrlDock.classList.toggle('dock-hidden',dockHidden); ctrlDock.inert=dockHidden; }
@@ -3598,13 +3675,44 @@ document.addEventListener('DOMContentLoaded',function(){
       }
       function syncInlineSelection(){
         sidebarAlasList.querySelectorAll('.mg-alas-item').forEach(function(link){
-          if(viewMode==='alas'&&link.href&&alasFloatSafeUrl(link.href)===alasInlineFrame.src) link.setAttribute('aria-current','true');
+          if(!alasInline.hidden&&link.href&&alasFloatSafeUrl(link.href)===alasInlineFrame.src) link.setAttribute('aria-current','true');
           else link.removeAttribute('aria-current');
         });
       }
+      function syncLinkedButton(){
+        if(!sidebarAlasList) return;
+        var available=sidebarAlasMode&&sidebarAlasList.querySelector('a[href]')&&deviceItems.some(function(d){ return d.permission; });
+        linkedButton.hidden=!linkedMode&&!available;
+      }
+      function closeInlineAlas(){
+        if(linkedMode||viewMode==='alas') setViewMode(viewMode==='grid'&&mirrorIsAdmin()?'grid':'single');
+      }
+      function openSidebarAlas(link,split){
+        var url=alasFloatSafeUrl(link&&link.href);
+        if(!url||!sidebarAlasMode||!workbenchAlasEnabled||!workbenchAlasVisible) return;
+        if(!mirrorIsAdmin()&&!apTargetAllowed(url,apCache[apDevice()]?.configs||[])) return;
+        if(document.body.classList.contains('sg-mobile-nav')) toggle.click();
+        alasFloatClose();
+        apClose();
+        if(!split) setViewMode('alas');
+        else if(!linkedMode) setViewMode(mirrorIsAdmin()&&!streamLive()?'grid':'single',true);
+        // The sidebar selection must not change the device's start/stop configuration.
+        alasInlineFrame.title='ALAS · '+new URL(url).searchParams.get('config');
+        if(alasInlineFrame.src!==url) alasInlineFrame.src=url;
+        syncInlineSelection();
+      }
+      linkedButton.addEventListener('click',function(){
+        if(linkedMode){
+          if(document.body.classList.contains('sg-mobile-nav')) toggle.click();
+          closeInlineAlas();
+          return;
+        }
+        var current=sidebarAlasList.querySelector('a[aria-current="true"][href]');
+        openSidebarAlas(current||sidebarAlasList.querySelector('a[href]'),true);
+      });
       function renderSidebarAlas(items,message){
         var summary=document.getElementById('mg-alas-summary');
-        sidebarAlas.hidden=!items.length&&!message;
+        sidebarAlas.hidden=!items.length&&!message&&!linkedMode;
         summary.hidden=!message;
         summary.textContent=message||'';
         document.getElementById('mg-alas-count').textContent=items.length||'';
@@ -3637,6 +3745,7 @@ document.addEventListener('DOMContentLoaded',function(){
         instanceOrder.sync();
         if(sidebarAlasList.querySelector('i[data-lucide]')) lucide.createIcons({root:sidebarAlasList});
         syncInlineSelection();
+        syncLinkedButton();
       }
       function refreshSidebarAlas(force){
         if(sidebarAlasMode!=='admin'||!mirrorIsAdmin()||apPageHidden||document.hidden) return true;
@@ -3703,7 +3812,7 @@ document.addEventListener('DOMContentLoaded',function(){
         sidebarAlasVersion++;
         window.clearInterval(sidebarAlasTimer);
         sidebarAlasTimer=null;
-        if(viewMode==='alas') setViewMode('single');
+        closeInlineAlas();
         renderSidebarAlas([]);
         apOnDeviceChange();
         syncViewSwitch();
@@ -3712,23 +3821,14 @@ document.addEventListener('DOMContentLoaded',function(){
         var link=e.target.closest('a[href]');
         if(!link||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey) return;
         e.preventDefault();
-        var url=alasFloatSafeUrl(link.href);
-        if(!url||!sidebarAlasMode||!workbenchAlasEnabled||!workbenchAlasVisible) return;
-        if(document.body.classList.contains('sg-mobile-nav')) toggle.click();
-        alasFloatClose();
-        apClose();
-        setViewMode('alas');
-        // The sidebar chooses an independent workspace, not the bound
-        // configuration used by the single-device start/stop button.
-        alasInlineFrame.title='ALAS · '+new URL(url).searchParams.get('config');
-        if(alasInlineFrame.src!==url) alasInlineFrame.src=url;
-        syncInlineSelection();
+        openSidebarAlas(link,linkedMode);
       });
       function syncWorkbenchAlasVisibility(visible, enabled){
         var previouslyVisible=workbenchAlasVisible&&workbenchAlasEnabled;
         workbenchAlasVisible=visible!==false;
         if(enabled!==undefined) workbenchAlasEnabled=enabled!==false;
         var showAlas=workbenchAlasVisible&&workbenchAlasEnabled;
+        if(!showAlas) closeInlineAlas();
         syncSidebarAlas();
         var targets=[
           document.getElementById('alas-item'),
@@ -3747,7 +3847,6 @@ document.addEventListener('DOMContentLoaded',function(){
           else el.setAttribute('inert','');
         });
         if(!showAlas){
-          if(viewMode==='alas') setViewMode('single');
           apClose();
           alasFloatClose();
           if(previouslyVisible){
@@ -5169,8 +5268,8 @@ document.addEventListener('DOMContentLoaded',function(){
             configs.find(function(item){ return item.is_default; })||configs[0]||null;
           // Native administrators can delete the entry instance and keep
           // working in another one without losing the open native page.
-          if(!mirrorIsAdmin()&&alasFloatWindow.open&&!apFrameAllowed(alasFloatFrame,configs)) alasFloatClose();
-          if(!mirrorIsAdmin()&&viewMode==='alas'&&!apFrameAllowed(alasInlineFrame,configs)) setViewMode('single');
+          if(!mirrorIsAdmin()&&alasFloatWindow.open&&!apTargetAllowed(alasFloatFrame.src,configs)) alasFloatClose();
+          if(!mirrorIsAdmin()&&!alasInline.hidden&&!apTargetAllowed(alasInlineFrame.src,configs)) closeInlineAlas();
           apCache[deviceId]={ at:Date.now(), config:apConfig, configs:configs, selected:chosen&&chosen.id };
           apRenderConfig();
           apRenderState();
@@ -5192,8 +5291,8 @@ document.addEventListener('DOMContentLoaded',function(){
         apCache[deviceId]={ at:0, config:null, promise:request, seq:seq };
         return request;
       }
-      function apFrameAllowed(frame,configs){
-        var url=alasFloatSafeUrl(frame?.getAttribute('src'));
+      function apTargetAllowed(target,configs){
+        var url=alasFloatSafeUrl(target);
         if(!url) return false;
         var query=new URL(url).searchParams;
         return query.get('device_id')===String(apDevice())&&configs.some(function(cfg){ return cfg.name===query.get('config'); });
@@ -5301,7 +5400,7 @@ document.addEventListener('DOMContentLoaded',function(){
         });
       }
       function apOnDeviceChange(){
-        if(!mirrorIsAdmin()&&viewMode==='alas') setViewMode('single');
+        if(!mirrorIsAdmin()) closeInlineAlas();
         if(alasFloatWindow && alasFloatWindow.open) alasFloatClose();
         ++apSyncSeq;
         ++apStatusSeq;

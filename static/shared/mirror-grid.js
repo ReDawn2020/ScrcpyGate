@@ -4,7 +4,7 @@
  * - 每个格子独立一条 `/ws/devices/{id}/video` 连接 + 独立 JMuxer/MSE 播放器，
  *   与单画面适配器（v2-adapter.js）互不干扰；进入宫格前页面会先结束单画面观看。
  * - 每台已登记的可见设备一个窗口。按实际画面比例排布，手动缩放仍可用。
- * - 点击「开始截图」才真正起流，并受 maxLive 限制。仅明确选中的窗口申请独立控制权。
+ * - 开始截图或在联动模式选择设备才起流，并受 maxLive 限制。仅明确选中的窗口申请独立控制权。
  */
 (function (global) {
   'use strict';
@@ -388,6 +388,7 @@
         var style = global.getComputedStyle(host);
         var gap = parseFloat(style.columnGap) || 0;
         var maxColumns = Math.min(list.length, Math.max(1, Math.floor((width + gap) / (MIN_TILE_WIDTH + gap))));
+        if (host.closest('.is-linked')) maxColumns = 1;
         if (style.overflowY !== 'visible') {
           fit = fitGrid(list, width, host.clientHeight, gap, maxColumns);
         }
@@ -655,6 +656,17 @@
       tile.retryIndex = 0;
       setState(tile, 'starting', '');
       return reserveAndOpen(tile, false);
+    }
+
+    function startDevice(id, afterRelease) {
+      var tile = tiles[id];
+      if (!active || !tile) return;
+      if (!afterRelease) return startTile(tile);
+      // User removal, stop-all and a new reservation supersede a pending handoff.
+      var epoch = tile.requestEpoch;
+      return afterRelease.then(function () {
+        if (active && tiles[id] === tile && tile.requestEpoch === epoch) return startTile(tile);
+      });
     }
 
     function reserveAndOpen(tile, retry) {
@@ -990,6 +1002,7 @@
       mount: mount,
       render: render,
       setActive: setActive,
+      startDevice: startDevice,
       stopAll: stopAll,
       startAll: startAll,
       refreshAll: refreshAll,
