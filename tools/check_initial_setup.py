@@ -53,7 +53,7 @@ async def sandbox(
             SCRCPYGATE_ROOT=str(root), WEB_SCRCPY_DATA_DIR=str(data_dir),
             WEB_SCRCPY_INTERNAL_BIND=HOST, WEB_SCRCPY_INTERNAL_PORT=port, PUBLIC_BASE_URL=base,
             ADB_PATH=str(adb), ADB_SERVER_SOCKET=f"localfilesystem:{adb}", ADB_AUTOCONNECT="false",
-            GEO_UPDATE_ENABLED="false", GEO_MODE="off", SESSION_COOKIE_SECURE="false",
+            SESSION_COOKIE_SECURE="false",
             ALAS_TOKEN_ENCRYPTION_KEY=secrets.token_hex(32), ALAS_ALLOWED_CIDRS=f"{HOST}/32",
         )
         if capsule_dir is not None:
@@ -104,6 +104,9 @@ async def sandbox(
 def users(data_dir):
     uri = (data_dir / "webscrcpy.db").resolve().as_uri() + "?mode=ro"
     with closing(sqlite3.connect(uri, uri=True)) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (4,)
+        for name in ("mirror-history.sqlite3", "codec-cache.db"):
+            assert not (data_dir / name).exists(), f"fresh setup unexpectedly created {name}"
         return db.execute("SELECT username, role FROM users").fetchall()
 
 

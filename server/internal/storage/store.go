@@ -1,4 +1,4 @@
-// Package storage owns the generation-three SQLite database and credential formats.
+// Package storage owns the SQLite database and credential formats.
 package storage
 
 import (
@@ -14,7 +14,8 @@ import (
 	"errors"
 	"fmt"
 	"golang.org/x/crypto/scrypt"
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -27,6 +28,9 @@ import (
 //go:embed schema.sql
 var schema string
 
+//go:embed upgrade_v3.sql
+var upgradeV3 string
+
 type Store struct {
 	*sql.DB
 	Dir        string
@@ -34,7 +38,7 @@ type Store struct {
 	adminSetup atomic.Bool
 }
 
-// openSQLite shares the file permissions and per-connection pragmas between both databases.
+// openSQLite applies file permissions and per-connection pragmas before schema setup.
 func openSQLite(dir, name string) (*sql.DB, error) {
 	if e := os.MkdirAll(dir, 0700); e != nil {
 		return nil, e
@@ -61,7 +65,7 @@ func openSQLite(dir, name string) (*sql.DB, error) {
 	return db, nil
 }
 
-// Open uses SQLite writer serialization, a busy timeout on each connection and WAL readers.
+// Open uses one WAL database for settings, sessions, audit and the codec cache.
 func Open(dir string) (*Store, error) {
 	db, e := openSQLite(dir, "webscrcpy.db")
 	if e != nil {
@@ -75,39 +79,97 @@ func Open(dir string) (*Store, error) {
 	return s, nil
 }
 
-// setup initializes an empty database or a copy of the supported Python schema atomically.
+// databaseVersion rejects unknown files before changing their journal mode. An
+// existing store must have the account tables even when it has no users left.
+func databaseVersion(q interface{ QueryRow(string, ...any) *sql.Row }) (int, error) {
+	// Take one snapshot even on the unlocked preflight: another process may
+	// finish initializing a fresh database between two separate reads.
+	var version, core int
+	var empty bool
+	err := q.QueryRow(`SELECT user_version, NOT EXISTS(SELECT 1 FROM sqlite_schema),
+		(SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('settings','users','sessions'))
+		FROM pragma_user_version()`).Scan(&version, &empty, &core)
+	if err != nil {
+		return 0, err
+	}
+	if version == 0 && empty {
+		return 0, nil
+	}
+	if version != 3 && version != 4 {
+		return 0, fmt.Errorf("unsupported database schema %d (expected 3 or 4)", version)
+	}
+	if core != 3 {
+		return 0, fmt.Errorf("invalid database schema %d: missing settings, users or sessions", version)
+	}
+	return version, nil
+}
+
+func migrateV3(tx *sql.Tx) error {
+	if err := checkLegacyGeo(tx); err != nil {
+		return err
+	}
+	// CREATE TABLE IF NOT EXISTS cannot repair malformed account tables.
+	if _, err := tx.Exec(`SELECT username,password_hash,role,created_at,must_change_password,video_mode,
+		expires_at,enabled,last_login_at,last_login_ip,alas_visible,password_reminder_pending,qq FROM users LIMIT 0;
+		SELECT sid,username,csrf_token,created_at,expires_at,idle_expires_at,absolute_expires_at,
+		last_seen_at,client_ip,user_agent,device_id FROM sessions LIMIT 0`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(upgradeV3); err != nil {
+		return err
+	}
+	// Sparse legacy exports may omit access_records, and transitional v3
+	// installations may already have dropped one or both GeoIP columns.
+	for _, column := range []string{"country", "geo_db_epoch"} {
+		var present bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('access_records') WHERE name=?)`, column).Scan(&present); err != nil {
+			return err
+		}
+		if present {
+			if _, err := tx.Exec("ALTER TABLE access_records DROP COLUMN " + column); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// setup rechecks the version under the immediate writer lock, so concurrent
+// openers cannot upgrade twice or mistake an existing store for a fresh one.
 func (s *Store) setup() error {
-	var version, count int
-	if e := s.QueryRow("PRAGMA user_version").Scan(&version); e != nil {
-		return e
+	if _, err := databaseVersion(s); err != nil {
+		return err
 	}
-	if e := s.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table'").Scan(&count); e != nil {
-		return e
-	}
-	if (version != 0 || count > 0) && version != 3 {
-		return fmt.Errorf("unsupported schema %d, upgrade with ScrcpyGate 2f9cbad first", version)
-	}
-	if _, e := s.Exec("PRAGMA journal_mode=WAL"); e != nil {
-		return e
+	// Simultaneous first opens can race on the initial switch to WAL. SQLite
+	// may return BUSY immediately here instead of waiting for busy_timeout.
+	for delay := 10 * time.Millisecond; ; delay *= 2 {
+		_, err := s.Exec("PRAGMA journal_mode=WAL")
+		if err == nil {
+			break
+		}
+		if code, ok := errors.AsType[*sqlite.Error](err); !ok || code.Code() != sqlite3.SQLITE_BUSY || delay > 250*time.Millisecond {
+			return err
+		}
+		time.Sleep(delay)
 	}
 	tx, e := s.Begin()
 	if e != nil {
 		return e
 	}
 	defer tx.Rollback()
-	// Only the transaction creating a fresh database can open first-run setup.
-	// An existing v3 database with no remaining users is not a new deployment.
-	var fresh bool
-	if e = tx.QueryRow("SELECT NOT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table')").Scan(&fresh); e != nil {
+	version, e := databaseVersion(tx)
+	if e != nil {
 		return e
+	}
+	if version == 3 {
+		if e = migrateV3(tx); e != nil {
+			return fmt.Errorf("upgrade database from version 3: %w", e)
+		}
 	}
 	if _, e = tx.Exec(schema); e != nil {
 		return e
 	}
-	if e = checkLegacyGeo(tx); e != nil {
-		return e
-	}
-	if fresh && version == 0 {
+	if version == 0 {
 		if _, e = tx.Exec("INSERT INTO settings(key,value) VALUES('_admin_setup_pending','1')"); e != nil {
 			return e
 		}
