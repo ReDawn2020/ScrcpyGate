@@ -348,26 +348,6 @@
       "path": "/api/admin/ip-bans/:ip/events",
       "method": "GET"
     },
-    "geo.status": {
-      "path": "/api/admin/geo/status",
-      "method": "GET"
-    },
-    "geo.database.delete": {
-      "path": "/api/admin/geo/databases/:edition",
-      "method": "DELETE"
-    },
-    "geo.check": {
-      "path": "/api/admin/geo/check",
-      "method": "POST"
-    },
-    "geo.simulate": {
-      "path": "/api/admin/geo/simulate",
-      "method": "GET"
-    },
-    "geo.preview": {
-      "path": "/api/admin/geo/preview",
-      "method": "POST"
-    },
     "access.export": {
       "path": "/api/admin/access/export",
       "method": "POST"
@@ -626,7 +606,6 @@
       "<script defer src=\"/static/shared/security-page.js\"></script>",
       "<script defer src=\"/static/shared/access-log-panel.js\"></script>",
       "<script defer src=\"/static/shared/ban-panel.js\"></script>",
-      "<script defer src=\"/static/shared/geo-panel.js\"></script>",
       "<script src=\"/static/shared/pow-solver.js\"></script>",
       "<link rel=\"stylesheet\" href=\"/static/css/admin-workspace.css\">",
       "<link rel=\"stylesheet\" href=\"/static/css/interface-controls.css\">",

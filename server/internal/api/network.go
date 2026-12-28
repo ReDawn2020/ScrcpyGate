@@ -257,9 +257,9 @@ func (s *Server) networkView(peer networkPeer, policy *networkPolicy) M {
 	return M{"configured": configured, "revision": policy.Revision, "scope": policy.Scope, "http_scope": policy.HTTP,
 		"allowlist": policy.Allowlist, "source_ip": peer.ip.String(), "source_scope": peer.scope(), "scheme": peer.scheme(),
 		"secure_cookie": secure, "trust_proxy": trusted, "allowlists": M{
-			"hosts":     visibleRules(append(s.hostRules(), s.gateway.host), "host"),
-			"origins":   visibleRules(append(s.originRules(), s.gateway.origin), "origin"),
-			"proxy_ips": proxy, "geo_cidrs": visibleRules(strings.Split(s.geoPolicy(nil)["geo_allow_cidrs"], ","), "address"),
+			"hosts":              visibleRules(append(s.hostRules(), s.gateway.host), "host"),
+			"origins":            visibleRules(append(s.originRules(), s.gateway.origin), "origin"),
+			"proxy_ips":          proxy,
 			"notification_hosts": visibleRules(strings.Split(os.Getenv("NOTIFICATION_ALLOWED_HOSTS"), ","), "notification"),
 			"alas_hosts":         hosts, "alas_cidrs": cidrs,
 		}}

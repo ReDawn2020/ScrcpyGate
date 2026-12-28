@@ -104,6 +104,9 @@ func (s *Store) setup() error {
 	if _, e = tx.Exec(schema); e != nil {
 		return e
 	}
+	if e = checkLegacyGeo(tx); e != nil {
+		return e
+	}
 	if fresh && version == 0 {
 		if _, e = tx.Exec("INSERT INTO settings(key,value) VALUES('_admin_setup_pending','1')"); e != nil {
 			return e

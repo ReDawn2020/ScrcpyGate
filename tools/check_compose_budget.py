@@ -166,8 +166,21 @@ class ComposeBudgetTests(unittest.TestCase):
         keys = ("INITIAL_ADMIN_PASSWORD", "INITIAL_ADMIN_PASSWORD_FILE", "ALAS_TOKEN_ENCRYPTION_KEY",
                 "ALAS_TOKEN_ENCRYPTION_KEY_PREVIOUS", "GEO_LICENSE_KEY", "GEO_LICENSE_KEY_PREVIOUS",
                 "GEO_LICENSE_KEY_FILE", "SCRCPYGATE_CONFIG_FILE", "PIP_INDEX_URL")
+        (self.directory / ".env").write_text("".join(f"{k}=synthetic-only\n" for k in keys), encoding="utf-8")
         with patch.dict(self.host, dict.fromkeys(keys, "synthetic-only")):
             self.assertNotIn("synthetic-only", json.dumps(self.service(LAB, env_file=EMPTY)))
+
+    def test_legacy_policy_guard_sees_service_and_override_independently(self):
+        guard = "SCRCPYGATE_COMPOSE_GEO_MODE"
+        for original, override in (("enforce", ""), ("enforce", "off"), ("off", "enforce")):
+            (self.directory / ".env").write_text(f"GEO_MODE={original}\n", encoding="utf-8")
+            (self.directory / CUSTOM).write_text(f"GEO_MODE={override}\n", encoding="utf-8")
+            for variant in NORMAL:
+                with self.subTest(variant=variant, original=original, override=override):
+                    env = self.render(variant, env_file=CUSTOM)
+                    self.assertEqual((env["GEO_MODE"], env[guard]), (original, override))
+            lab = self.render(LAB, env_file=CUSTOM)
+            self.assertFalse(lab.get("GEO_MODE") or lab.get(guard))
 
     def test_gateway_udp_port_and_private_http(self):
         for variant in NORMAL:

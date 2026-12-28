@@ -52,13 +52,14 @@ def check(port, password, *, setup=False):
     assert json.loads(request("/api/admin/dashboard/snapshot"))["user"]["is_admin"]
     assert json.loads(request("/api/admin/login-guard"))["pow_provider"] == "builtin"
     assert "settings" in json.loads(request("/api/admin/settings"))
-    assert "database" in json.loads(request("/api/admin/geo/status"))
+    policy = json.loads(request("/api/admin/network-access"))
+    assert "scope" in policy and "alas_hosts" in policy["allowlists"]
     assert "entries" in json.loads(request("/api/admin/runtime-logs"))
     assert "snapshot" in json.loads(request("/api/admin/logs/storage"))
     alas = json.loads(request("/api/admin/alas"))
     assert alas["ok"] and "settings" in alas and "status" in alas
     request("/api/auth/logout", {})
-    print("ScrcpyGate OK: health, login, admin, PoW, settings, GeoIP, logs, ALAS settings, logout")
+    print("ScrcpyGate OK: health, login, admin, PoW, settings, network policy, logs, ALAS settings, logout")
 
 
 def main():

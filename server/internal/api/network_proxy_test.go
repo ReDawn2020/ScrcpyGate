@@ -63,11 +63,13 @@ func TestNetworkProxyDeploymentAllowlists(t *testing.T) {
 	}
 	read := networkAdminClient(t, s, "https", "127.0.0.1")
 	lists := read(nil, 200, "")["allowlists"].(M)
+	if _, ok := lists["geo_cidrs"]; ok {
+		t.Fatal("retired geo exceptions exposed as an active allowlist")
+	}
 	for key, want := range map[string][]any{
 		"hosts":              {"localhost", "127.0.0.1", "::1", "scrcpygate", "web-scrcpy", "ui.example", "panel.example"},
 		"origins":            {"https://ui.example:8443", "https://panel.example:8443"},
 		"proxy_ips":          {"10.0.0.0/24", "fd00::1"},
-		"geo_cidrs":          {"192.168.0.0/16"},
 		"notification_hosts": {"notify.example"},
 		"alas_hosts":         {"*.device.example"},
 		"alas_cidrs":         {"192.0.2.0/24"},

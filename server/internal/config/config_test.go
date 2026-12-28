@@ -3,8 +3,29 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func TestLegacyGeoEnvironment(t *testing.T) {
+	t.Setenv("SCRCPYGATE_CONFIG_FILE", "")
+	t.Setenv("GEO_ENFORCE_DISABLED", "true")
+	for _, tc := range []struct {
+		env, compose string
+		blocked      bool
+	}{
+		{"", "", false}, {"off", "observe", false}, {"observe", "off", false},
+		{"enforce", "off", true}, {"observe", "enforce", true},
+		{"OFF", "", true}, {"", "unknown", true},
+	} {
+		t.Setenv("GEO_MODE", tc.env)
+		t.Setenv("SCRCPYGATE_COMPOSE_GEO_MODE", tc.compose)
+		_, err := Load()
+		if (err != nil) != tc.blocked || err != nil && (!strings.Contains(err.Error(), "GEO_MODE") || !strings.Contains(err.Error(), "ACL")) {
+			t.Errorf("GEO_MODE=%q, Compose=%q: %v", tc.env, tc.compose, err)
+		}
+	}
+}
 
 func TestBrowserReadLimit(t *testing.T) {
 	for _, tc := range []struct {

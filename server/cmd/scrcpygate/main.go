@@ -72,7 +72,7 @@ func run(args []string) error {
 		if !resetFromStdin && !strings.EqualFold(os.Getenv("SCRCPYGATE_SHOW_GENERATED_PASSWORD"), "true") {
 			return errors.New("generated password output requires explicit authorization")
 		}
-	case "healthcheck", "serve", "ban", "ban-list", "unban", "geo-status", "geo-off", "generate-alas-key", "alas-token-status", "migrate-alas-token":
+	case "healthcheck", "serve", "ban", "ban-list", "unban", "generate-alas-key", "alas-token-status", "migrate-alas-token":
 	default:
 		return errors.New("unknown command")
 	}
@@ -195,10 +195,6 @@ func run(args []string) error {
 			return e
 		}
 		return json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": true, "bans": rows})
-	case "geo-off":
-		e = s.Save(map[string]string{"geo_mode": "off"})
-	case "geo-status":
-		return json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": true, "mode": s.Setting("geo_mode", c.String("GEO_MODE", "off"))})
 	case "generate-alas-key":
 		e = s.Provision()
 	case "migrate-alas-token":
@@ -289,7 +285,6 @@ func serve(s *storage.Store, c *config.Config) error {
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	defer stop()
-	workers.Go(func() { mux.MonitorGeo(ctx) })
 	workers.Go(func() { mux.MonitorALAS(ctx) })
 	workers.Go(func() { mux.MonitorDevices(ctx) })
 	workers.Go(func() { mux.MonitorMirrors(ctx) })

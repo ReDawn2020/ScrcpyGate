@@ -31,6 +31,15 @@ func (c *Config) BrowserReadLimit(routeLimit int64) int64 {
 
 // Load flattens the six supported groups without allowing credentials in runtime YAML.
 func Load() (*Config, error) {
+	// A temporary bypass or a Compose override must not hide a legacy ACL
+	// during an upgrade. Check both sources before any command opens the DB.
+	for _, key := range []string{"GEO_MODE", "SCRCPYGATE_COMPOSE_GEO_MODE"} {
+		switch environment(key) {
+		case "", "off", "observe":
+		default:
+			return nil, errors.New("legacy GeoIP policy may enforce access; migrate rules to an upstream ACL, then run geo-off with the previous version and clear GEO_MODE before upgrading")
+		}
+	}
 	c := &Config{file: map[string]string{}}
 	if raw := environment("SCRCPYGATE_WS_MAX_SIZE"); raw != "" {
 		n, err := strconv.ParseUint(raw, 10, 32)

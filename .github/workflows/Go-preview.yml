@@ -89,8 +89,8 @@ jobs:
             compose exec -T "$mode" /app/bin/scrcpygate healthcheck
             compose exec -T "$mode" /app/bin/scrcpygate alas-token-status --check | python3 -c 'import json,sys; assert json.load(sys.stdin)["current_key_valid"]'
             if [ "$mode" = bridge ]; then
-              # Old docker exec clients still reach the Go CLI, never a second server.
-              compose exec -T bridge python -m app.cli geo-status | python3 -c 'import json,sys; assert json.load(sys.stdin)["ok"]'
+              # The installed Go CLI and image entrypoint must both report the checkout version.
+              compose exec -T bridge /app/bin/scrcpygate version | diff - VERSION
               compose exec -T bridge python -c 'import os, onepush, workers.onepush.sender; assert os.geteuid() != 0'
               compose exec -T bridge test -s /app/app/codec/codec-probe.jar
               compose exec -T bridge test -x /app/bin/sg-bridge
@@ -99,4 +99,4 @@ jobs:
             fi
             compose stop "$mode"
           done
-          docker run --rm sg-go-preview:local python -m app.cli geo-status | python3 -c 'import json, sys; assert json.load(sys.stdin)["ok"]'
+          docker run --rm sg-go-preview:local version | diff - VERSION

@@ -13,7 +13,6 @@ x-preview: &preview
     PUBLIC_BASE_URL: http://127.0.0.1:15000
     SG_RTC_UDP_PORT: "15001"
     ADB_AUTOCONNECT: "false"
-    GEO_UPDATE_ENABLED: "false"
     INITIAL_ADMIN_PASSWORD: ${SG_GO_PREVIEW_INITIAL_PASSWORD:-}
 
 services:

@@ -62,7 +62,7 @@ test('loads on demand, retries failed reads and renders allowlists as text', asy
   assert.ok(!ui.Compatibility.hidden && !ui.Lists.hidden);
   assert.equal(ui.SourceIp.textContent, '::1');
   assert.deepEqual(lists.map(item => item.dataset.networkList).sort(),
-    ['alas_cidrs', 'alas_hosts', 'geo_cidrs', 'hosts', 'notification_hosts', 'origins', 'proxy_ips']);
+    ['alas_cidrs', 'alas_hosts', 'hosts', 'notification_hosts', 'origins', 'proxy_ips']);
   for (const [key, values] of Object.entries(state.allowlists)) {
     assert.equal(lists.find(item => item.dataset.networkList === key).textContent, values.join('\n'));
   }

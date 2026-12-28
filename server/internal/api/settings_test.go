@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// TestSiteSettings round-trips the public export while rejecting credential injection and self lockout.
+// TestSiteSettings round-trips supported settings and rejects credential injection.
 func TestSiteSettings(t *testing.T) {
 	s, db := fixture(t)
 	sid, k := adminSession(t, s)
@@ -23,18 +23,15 @@ func TestSiteSettings(t *testing.T) {
 	if got := request("GET", "settings", nil, 200)["settings"].(M)["accessLogEnabled"]; got != false {
 		t.Fatalf("access detail default = %v, want false", got)
 	}
-	request("PUT", "settings", M{"geoAllowCidrs": "0.0.0.0/0"}, 400)
-	request("PUT", "settings", M{"geoMode": "enforce"}, 409)
-	request("PUT", "settings", M{"themeMode": "dark", "systemName": "Preview", "geoMode": "observe", "geoAllowedCountries": "us,cn,US", "geoAllowCidrs": "10.0.1.1/8"}, 200)
-	if v := request("GET", "geo/simulate?ip=auto", nil, 200); v["self"] != true || v["mode"] != "observe" || v["would"] != "allow" {
-		t.Fatal(v)
+	request("PUT", "settings", M{"expiryReminderDays": 9, "themeMode": "dark", "systemName": "Preview", "language": "en-US", "geoMode": "enforce", "geoAllowedCountries": "CN"}, 200)
+	if got := request("GET", "settings", nil, 200)["settings"].(M); got["geoMode"] != nil || got["themeMode"] != nil || got["systemName"] != nil || got["language"] != nil || got["expiryReminderDays"] != float64(9) {
+		t.Fatal(got)
 	}
-	if v := request("POST", "geo/preview", M{"geoMode": "enforce"}, 200)["simulation"].(M); v["database_available"] != false {
-		t.Fatal(v)
+	if db.Setting("geo_mode", "") != "" || db.Setting("ui_system_name", "") == "Preview" {
+		t.Fatal("retired settings persisted")
 	}
-	request("GET", "geo/status", nil, 200)
 	out := request("GET", "settings/export", nil, 200)
-	if out["settings"].(M)["geoAllowedCountries"] != "US,CN" || out["alas"].(M)["mode"] != "redawn" {
+	if out["settings"].(M)["geoAllowedCountries"] != nil || out["alas"].(M)["mode"] != "redawn" {
 		t.Fatal(out)
 	}
 	request("POST", "settings/reset", M{}, 200)
@@ -51,11 +48,11 @@ func TestSiteSettings(t *testing.T) {
 		request("POST", "settings/import", out, 400)
 		delete(connection, field)
 	}
-	if db.Setting("ui_system_name", "") == "Preview" {
+	if db.Setting("expiry_reminder_days", "") == "9" {
 		t.Fatal("partial import")
 	}
 	request("POST", "settings/import", out, 200)
-	if db.Setting("ui_system_name", "") != "Preview" || db.Setting("alas_base_url", "") != "" || db.Setting("alas_redawn_url", "") != "" {
+	if db.Setting("expiry_reminder_days", "") != "9" || db.Setting("alas_base_url", "") != "" || db.Setting("alas_redawn_url", "") != "" {
 		t.Fatal("round trip")
 	}
 	request("POST", "settings/maintenance", M{"action": "clean-sessions"}, 200)
