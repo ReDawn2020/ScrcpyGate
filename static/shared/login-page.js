@@ -319,13 +319,13 @@
             updateSubmit();
 
             function attempt(proofPayload) {
-                var body = { username: name, password: secret, remember: keepLogin, proof: proofPayload };
+                var body = { username: name, password: secret, remember: keepLogin, proof: proofPayload || undefined };
                 if (setup) {
                     body.setup = true;
                     body.confirm_password = confirmPwd.value;
                     if (needsCode) body.setup_code = setupCode.value.trim();
                 }
-                return window.ScrcpyGateApi.post('auth.login', { body: body });
+                return window.ScrcpyGateApi.configured('auth.login', { body: body });
             }
 
             statusRevision += 1;
@@ -336,7 +336,7 @@
                     // navigating so the user gets an actionable error instead of a redirect loop.
                     loginAccepted = true;
                     if (setup) configureSetup({});
-                    return window.ScrcpyGateApi.get('session.current').then(function (current) {
+                    return window.ScrcpyGateApi.configured('session.current').then(function (current) {
                         if (!current || !current.user || !login || !login.user ||
                             login.user.username !== name || current.user.username !== name ||
                             !login.csrf_token || current.csrf_token !== login.csrf_token) {

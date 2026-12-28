@@ -8,9 +8,52 @@
     promise: null
   };
 
-  function unwrap(payload) {
+  // 会话、账户面板和管理页统一使用浏览器本地时间。
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function timestampDate(value) {
+    if (value === null || value === undefined || value === '') return null;
+    var raw = String(value).trim();
+    var date;
+    if (/^[+-]?\d+(?:\.\d+)?$/.test(raw)) {
+      var numeric = Number(raw);
+      // 服务端通常使用 Unix 秒，兼容代理返回的毫秒时间戳。
+      date = new Date(Math.abs(numeric) >= 1000000000000 ? numeric : numeric * 1000);
+    } else {
+      date = new Date(raw.replace(' ', 'T'));
+    }
+    return isNaN(date.getTime()) ? null : date;
+  }
+  function localDate(d) {
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  }
+  function fmtTs(ts) {
+    if (ts === null || ts === undefined || ts === '') return '—';
+    var d = timestampDate(ts);
+    if (!d) return String(ts);
+    return localDate(d) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+  }
+  function dateStr(ts) {
+    var d = timestampDate(ts);
+    return d ? localDate(d) : '';
+  }
+
+  function sessionUser(payload) {
     if (!payload || typeof payload !== 'object') return null;
-    return payload.user || (payload.data && payload.data.user) || payload.data || payload;
+    var user = payload.user || (payload.data && payload.data.user) || payload.data || payload;
+    var admin = user.is_admin === true || user.role === 'admin';
+    return Object.assign({}, user, {
+      roleKey: admin ? 'admin' : 'user',
+      isAdmin: admin,
+      roleLabel: admin ? '管理员' : '普通用户',
+      displayName: user.username,
+      name: user.username,
+      email: user.username,
+      handle: user.username,
+      expiresAt: dateStr(user.expires_at),
+      lastLoginAt: user.last_login_at ? fmtTs(user.last_login_at) : null,
+      lastLoginIp: user.last_login_ip || '',
+      lastLoginClient: ''
+    });
   }
 
   function value(user, keys, fallback) {
@@ -95,7 +138,7 @@
     options = options || {};
     if (state.promise && !options.force) return state.promise;
     function readSession(retries) {
-      return window.ScrcpyGateApi.get('session.current', { timeout: options.timeout }).catch(function (error) {
+      return window.ScrcpyGateApi.configured('session.current', { timeout: options.timeout }).catch(function (error) {
         var status = error && error.detail && error.detail.status;
         var transient = error && (error.code === 'NETWORK_ERROR' || error.code === 'TIMEOUT' || status >= 500);
         if (!transient || !retries) throw error;
@@ -105,7 +148,7 @@
       });
     }
     state.promise = readSession(2).then(function (payload) {
-      state.user = unwrap(payload);
+      state.user = sessionUser(payload);
       state.loaded = true;
       state.error = null;
       render(state.user);
@@ -128,7 +171,24 @@
     return load(options);
   }
 
+  document.addEventListener('click', function (event) {
+    // 只有账户菜单里的危险项表示退出，不能把其它页面的删除/停用操作当成退出。
+    var target = event.target && event.target.closest ? event.target.closest('.menu-item.logout, .menu-panel .menu-item.danger, [data-logout], #up-logout') : null;
+    if (!target) return;
+    event.preventDefault();
+    event.stopPropagation();
+    window.ScrcpyGateApi.configured('auth.logout', { body: {} }).then(function () {
+      window.location.href = '/login';
+    }).catch(function () {
+      document.dispatchEvent(new CustomEvent('scrcpygate:logout-failed'));
+    });
+  }, true);
+
   window.ScrcpyGateSession = {
+    pad2: pad2,
+    timestampDate: timestampDate,
+    fmtTs: fmtTs,
+    dateStr: dateStr,
     state: state,
     load: load,
     start: start,

@@ -2,12 +2,10 @@
  * ScrcpyGate v2 数据适配层(数据边界)
  *
  * 职责:
- * - 拦截 window.ScrcpyGateApi.configured/get/post/put/patch/del,把 A 仓库页面的
- *   resource.action 契约桥接到 Go 网关端点(ENDPOINTS_MAP 之外的动态端点在此定义);
+ * - 注册需要转换或在本地执行的操作，直连接口由页面清单声明；
  * - 归一化响应形状(devices/users/sessions/quality/alas/logs/audit);
  * - 投屏工作台管道: /ws/devices/{id}/video(Raw v2 H.264 → JMuxer)与
- *   /ws/devices/{id}/control(控制协议 + 30s keepalive);
- * - 全局退出登录委托(.menu-item.logout / .menu-item.danger)。
+ *   /ws/devices/{id}/control(控制协议 + 30s keepalive)。
  *
  * 本文件由网关仓库维护，不在前端仓库维护。
  */
@@ -105,7 +103,6 @@
     videoRateBytes: 0,      // 当前统计窗口内收到的视频字节数
     videoRateFrames: 0,     // 当前统计窗口内收到的帧数（算实测帧率）
     videoFps: 0,            // 最近一个窗口的接收帧率
-    browserDeviceId: '',    // 本浏览器的稳定设备标识（localStorage）
     videoRaw: [],           // 原始数据层（ws-in / ws-out / packet / api / state / env）
     videoRawSeq: 0,
     videoRawBytes: 0,
@@ -206,32 +203,8 @@
 
   /* ---------------- 基础工具 ---------------- */
 
-  function pad2(n) { return (n < 10 ? '0' : '') + n; }
-  function timestampDate(value) {
-    if (value === null || value === undefined || value === '') return null;
-    var raw = String(value).trim();
-    if (/^[+-]?\d+(?:\.\d+)?$/.test(raw)) {
-      var numeric = Number(raw);
-      if (!isFinite(numeric)) return null;
-      // API timestamps are normally epoch seconds; accept epoch milliseconds
-      // as well so mixed proxy/database payloads never render year 58600.
-      return new Date(Math.abs(numeric) >= 1000000000000 ? numeric : numeric * 1000);
-    }
-    var date = new Date(raw.replace(' ', 'T'));
-    return isNaN(date.getTime()) ? null : date;
-  }
-  function fmtTs(ts) {
-    if (ts === null || ts === undefined || ts === '') return '—';
-    var d = timestampDate(ts);
-    if (!d) return String(ts);
-    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
-  }
-  function dateStr(ts) {
-    if (ts === null || ts === undefined || ts === '') return '';
-    var d = timestampDate(ts);
-    if (!d) return '';
-    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
-  }
+  const { pad2, timestampDate, fmtTs, dateStr } = window.ScrcpyGateSession;
+  const { browserDeviceId } = Api;
   function toEpoch(value) {
     if (value === null || value === undefined || value === '') return null;
     if (typeof value === 'number' || /^[+-]?\d+(?:\.\d+)?$/.test(String(value).trim())) {
@@ -295,11 +268,6 @@
     if (!needle) return true;
     return String(hay || '').toLowerCase().indexOf(String(needle).toLowerCase()) !== -1;
   }
-  function updateCsrfMeta(token) {
-    if (!token) return;
-    var meta = document.querySelector('meta[name="csrf-token"]');
-    if (meta) meta.setAttribute('content', token);
-  }
   function wsBase() {
     var proto = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
     return proto + window.location.host;
@@ -312,7 +280,8 @@
     // Credential forms must never enter optional mirroring diagnostic exports.
     var privateForm = /^\/api\/(?:auth|account|admin\/(?:users|alas))(?:\/|\?|$)/.test(path);
     var recordedBody = privateForm || body === undefined ? null : body;
-    return Api.request(path, {
+    var request = (opts.background === true && method === 'GET') ? Api.backgroundGet : Api.request;
+    return request(path, {
       method: method,
       query: opts.query,
       body: body,
@@ -1364,7 +1333,7 @@
   function adaptAlasOverview(opts) {
     var refresh = !!(opts && opts.refresh);
     var query = refresh ? { overview: '1', refresh: '1' } : { overview: '1' };
-    return apiRequest('/api/admin/alas', { query: query, force: refresh }).then(function (admin) {
+    return apiRequest('/api/admin/alas', { query: query, force: refresh, background: opts && opts.background }).then(function (admin) {
       var settings = admin.settings || {};
       var status = admin.status || {};
       // Only a verified native connection may expose controls, including passwordless localhost.
@@ -2672,30 +2641,6 @@
         status: status || (sample ? 'measured' : 'pending')
       } }));
     } catch (e) {}
-  }
-
-  /* 登录和本机诊断使用稳定的浏览器标识，区别于每次握手生成的 client_id。 */
-  var BROWSER_ID_KEY = 'scrcpygate-device-id';
-
-  function browserDeviceId() {
-    if (state.browserDeviceId) return state.browserDeviceId;
-    var value = '';
-    try { value = String(window.localStorage.getItem(BROWSER_ID_KEY) || ''); } catch (e) { value = ''; }
-    if (!/^b-[0-9a-z]{8,32}$/.test(value)) {
-      var random = '';
-      try {
-        var bytes = new Uint8Array(8);
-        if (window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(bytes);
-        else for (var i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
-        for (var j = 0; j < bytes.length; j++) random += ('0' + bytes[j].toString(16)).slice(-2);
-      } catch (e) {
-        random = String(Date.now().toString(16)) + Math.random().toString(16).slice(2, 10);
-      }
-      value = 'b-' + random.slice(0, 16);
-      try { window.localStorage.setItem(BROWSER_ID_KEY, value); } catch (e) {}
-    }
-    state.browserDeviceId = value;
-    return value;
   }
 
   function resetVideoRateMeter(status) {
@@ -4505,31 +4450,6 @@
 
   /* ---------------- 动态端点分发 ---------------- */
 
-  function handlerSessionCurrent() {
-    return apiGet('/api/me').then(function (payload) {
-      var user = payload.user || {};
-      state.userRole = user.role === 'admin' ? 'admin' : 'user';
-      var adapted = Object.assign({}, user, {
-        roleKey: state.userRole,
-        isAdmin: user.is_admin === true || user.role === 'admin',
-        roleLabel: user.role === 'admin' ? '管理员' : '普通用户',
-        displayName: user.username,
-        name: user.username,
-        email: user.username,
-        handle: user.username,
-        expiresAt: dateStr(user.expires_at),
-        // The API stores login times as Unix seconds. Keep the session
-        // contract display-ready so the account drawer does not expose the
-        // raw epoch value to users.
-        lastLoginAt: user.last_login_at ? fmtTs(user.last_login_at) : null,
-        lastLoginIp: user.last_login_ip || '',
-        lastLoginClient: ''
-      });
-      updateCsrfMeta(payload.csrf_token);
-      return { user: adapted, csrf_token: payload.csrf_token };
-    });
-  }
-
   function handlerDevicesList(opts) {
     var query = (opts && opts.query) || {};
     return fetchDevicesEnriched(query.permission === 'watch', opts).then(function (list) {
@@ -4752,11 +4672,6 @@
         loggingHealth: loggingHealth
       };
     });
-  }
-
-  function handlerWorkbenchSnapshot(opts) {
-    var query = (opts && opts.query) || {};
-    return apiGet('/api/workbench/snapshot', query);
   }
 
   // 无条件解绑当前观看:关闭视频与控制通道并清空会话/设备状态。
@@ -5384,10 +5299,6 @@
     return apiPost('/api/admin/users/' + encodeURIComponent(params.id || '') + '/password-reminder', {});
   }
 
-  function handlerAccountPasswordReminderDismiss() {
-    return apiPost('/api/account/password-reminder/dismiss', {});
-  }
-
   function handlerDevicePermissionUpdate(opts) {
     var body = (opts && opts.body) || {};
     return apiPut('/api/admin/permissions', {
@@ -5606,7 +5517,7 @@
   }
 
   function handlerAlasOverview(opts) {
-    return adaptAlasOverview({ refresh: !!(opts && opts.query && opts.query.refresh) });
+    return adaptAlasOverview({ refresh: !!(opts && opts.query && opts.query.refresh), background: opts && opts.background });
   }
 
   // Test and save the same WebUI address. A blank field never replaces a saved password.
@@ -6074,39 +5985,6 @@
     });
   }
 
-  function handlerAuthLogin(opts) {
-    var body = (opts && opts.body) || {};
-    var request = {
-      username: body.username,
-      password: body.password,
-      remember: body.remember === true,
-      proof: body.proof || undefined
-    };
-    if (body.setup === true) {
-      request.setup = true;
-      request.confirm_password = body.confirm_password;
-      request.setup_code = body.setup_code || '';
-    }
-    return apiPost('/api/auth/login', request).then(function (payload) {
-      updateCsrfMeta(payload && payload.csrf_token);
-      return payload;
-    });
-  }
-
-  function handlerLoginGuard(opts) {
-    return apiGet('/api/admin/login-guard').then(function (payload) { return payload || {}; });
-  }
-
-  function handlerLoginGuardUpdate(opts) {
-    var body = (opts && opts.body) || {};
-    return apiPut('/api/admin/login-guard', body.config || body);
-  }
-
-  function handlerLoginGuardUnlock(opts) {
-    var body = (opts && opts.body) || {};
-    return apiPost('/api/admin/login-guard/unlock', { key: body.key });
-  }
-
   /* 账户到期策略：只读写提醒提前天数，其余设置保持不变。 */
   function accountPolicyPayload(payload) {
     var settings = (payload && payload.settings) || payload || {};
@@ -6151,12 +6029,6 @@
       .then(function (payload) { return logRetentionPayload(payload); });
   }
 
-  function handlerAuthLogout() {
-    return apiPost('/api/auth/logout', {}).then(function (payload) {
-      return payload || { ok: true };
-    });
-  }
-
   function handlerAccountPassword(opts) {
     var body = (opts && opts.body) || {};
     return apiPut('/api/account/password', {
@@ -6178,22 +6050,14 @@
     return Promise.reject(unsupportedError(detail));
   }
 
-  var HANDLERS = {
-    'auth.login': handlerAuthLogin,
-    'auth.logout': handlerAuthLogout,
-    'session.current': handlerSessionCurrent,
+  Api.register({
     'account.password': handlerAccountPassword,
-    'account.password-reminder.dismiss': handlerAccountPasswordReminderDismiss,
-    'login.guard': handlerLoginGuard,
-    'login.guard.update': handlerLoginGuardUpdate,
-    'login.guard.unlock': handlerLoginGuardUnlock,
     'account.policy': handlerAccountPolicy,
     'account.policy.update': handlerAccountPolicyUpdate,
     'logs.retention': handlerLogRetention,
     'logs.retention.update': handlerLogRetentionUpdate,
     'users.permissions': handlerUsersPermissions,
     'dashboard.overview': handlerDashboardOverview,
-    'workbench.snapshot': handlerWorkbenchSnapshot,
     'devices.list': handlerDevicesList,
     'sessions.create': handlerSessionsCreate,
     'sessions.viewer.start': handlerViewerStart,
@@ -6242,7 +6106,6 @@
     'users.reset-password': handlerUsersResetPassword,
     'devices.permissions.update': handlerDevicePermissionUpdate,
     'devices.alas.bind': handlerDeviceAlasBinding,
-    'permissions.catalog': function () { return apiGet('/api/admin/permissions'); },
     'alas.permissions.catalog': function () { return apiGet('/api/admin/alas/permissions'); },
     'alas.catalog': function () { return apiGet('/api/admin/alas/configs'); },
     'logs.list': handlerLogsList,
@@ -6318,52 +6181,7 @@
     'devices.permission.request': function () { return handlerUnsupported('该功能暂未支持：请由管理员在后台直接调整设备权限'); },
     'account.renewal.request': function () { return handlerUnsupported('该功能暂未支持：请由管理员在后台延长账户有效期'); },
     'users.renewal.request': function () { return handlerUnsupported('该功能暂未支持：请由管理员在后台延长账户有效期'); }
-  };
-
-  /* ---------------- 拦截与安装 ---------------- */
-
-  var originalConfigured = Api.configured ? Api.configured.bind(Api) : function (name, opts) { return Api.call(name, opts); };
-  var originalIsConfigured = Api.isConfigured ? Api.isConfigured.bind(Api) : function (name) { return false; };
-
-  function dispatch(name, opts) {
-    var handler = HANDLERS[name];
-    if (handler) {
-      // Invoke local handlers in the originating event stack. Mobile and
-      // desktop browsers may reject focus() for the hidden keyboard proxy
-      // once user activation has crossed a Promise microtask boundary.
-      try {
-        return Promise.resolve(handler(opts || {}));
-      } catch (error) {
-        return Promise.reject(error);
-      }
-    }
-    return originalConfigured(name, opts);
-  }
-
-  Api.configured = function (name, opts) { return dispatch(name, opts); };
-  Api.get = function (name, opts) { return dispatch(name, Object.assign({}, opts, { method: 'GET' })); };
-  Api.post = function (name, opts) { return dispatch(name, Object.assign({}, opts, { method: 'POST' })); };
-  Api.put = function (name, opts) { return dispatch(name, Object.assign({}, opts, { method: 'PUT' })); };
-  Api.patch = function (name, opts) { return dispatch(name, Object.assign({}, opts, { method: 'PATCH' })); };
-  Api.del = function (name, opts) { return dispatch(name, Object.assign({}, opts, { method: 'DELETE' })); };
-  Api.isConfigured = function (name) { return !!HANDLERS[name] || originalIsConfigured(name); };
-
-  /* ---------------- 全局退出登录委托 ---------------- */
-
-  document.addEventListener('click', function (event) {
-    // 退出登录只认账户菜单里的危险项：这里曾经是全局的 `.menu-item.danger`，
-    // 于是任何页面只要用这个类做「删除/停用」这类危险动作，点一下就把自己登出了。
-    // 账户菜单都是 `.menu-panel`（8 个后台页），/mirror 用 `.logout`/`data-logout`。
-    var target = event.target && event.target.closest ? event.target.closest('.menu-item.logout, .menu-panel .menu-item.danger, [data-logout], #up-logout') : null;
-    if (!target) return;
-    event.preventDefault();
-    event.stopPropagation();
-    handlerAuthLogout({}).then(function () {
-      try { window.location.href = '/login'; } catch (e) {}
-    }).catch(function () {
-      try { document.dispatchEvent(new CustomEvent('scrcpygate:logout-failed')); } catch (e) {}
-    });
-  }, true);
+  });
 
   /* ---------------- 公开工具(供调试/测试) ---------------- */
 

@@ -113,11 +113,9 @@ def main():
             constructor(url) { this.url = url; sockets.push(this); }
             close() { this.closed = true; }
           };
-          window.ScrcpyGateApi = {};
         }""")
-        page.add_script_tag(path=str(Path(__file__).resolve().parents[1] / "static/shared/raw-v2.js"))
-        page.add_script_tag(path=str(Path(__file__).resolve().parents[1] / "static/shared/viewer-policy.js"))
-        page.add_script_tag(path=str(Path(__file__).resolve().parents[1] / "static/shared/v2-adapter.js"))
+        for script in ("api.js", "session.js", "raw-v2.js", "viewer-policy.js", "v2-adapter.js"):
+            page.add_script_tag(path=str(Path(__file__).resolve().parents[1] / "static/shared" / script))
         page.evaluate("""async () => {
           function check(value, name) { if (!value) throw Error(name); }
           const call = (name, deviceId) => ScrcpyGateApi.configured('sessions.' + name, {body:{deviceId}});

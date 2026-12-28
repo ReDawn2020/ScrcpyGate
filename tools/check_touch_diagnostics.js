@@ -45,8 +45,7 @@ function fixture({admin = true, frameApi = true, request} = {}) {
     destroy() {}
   }
   const window = {addEventListener:noop,document,performance:{now:()=>ms,timeOrigin:origin},location:{protocol:'http:',host:'fixture.local'},
-    ScrcpyGateConfig:{}, ScrcpyGateSession:{current:()=>({roleKey:admin?'admin':'user',username:'tester'})},
-    ScrcpyGateApi:{request:request || (async path=>path.endsWith('/start')?{ok:true,viewer_token:'local'}:{})},
+    ScrcpyGateConfig:{},
     ViewerPolicy:{limit:noop,join:noop,leave:noop,update:noop,sync:noop,control:noop},
     ScrcpyInput:Input, WebSocket:Socket, setTimeout(fn, wait){timers.set(++number,{fn,at:ms+wait});return number},
     clearTimeout(id){timers.delete(id);}, setInterval(fn){if(fn.name==='flushVideoRate') flushRate=fn;intervals.add(++number);return number},
@@ -68,7 +67,11 @@ function fixture({admin = true, frameApi = true, request} = {}) {
   };
   class ClockDate extends Date { static now(){return origin+ms;} }
   const context = {window,document,performance:window.performance,CustomEvent,Date:ClockDate,ArrayBuffer,Uint8Array,console};
-  vm.runInNewContext(fs.readFileSync(require.resolve('../static/shared/record-cadence.js'),'utf8'),context);
+  for (const name of ['api','session','record-cadence']) {
+    vm.runInNewContext(fs.readFileSync(require.resolve('../static/shared/'+name+'.js'),'utf8'),context);
+  }
+  window.ScrcpyGateSession.current = () => ({roleKey:admin?'admin':'user',username:'tester'});
+  window.ScrcpyGateApi.request = request || (async path=>path.endsWith('/start')?{ok:true,viewer_token:'local'}:{});
   vm.runInNewContext(src,context);
   const {videoRecord, state, videoRecordRaw} = window.ScrcpyGateV2;
   const call = (name,opts) => window.ScrcpyGateApi.configured(name,opts);

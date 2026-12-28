@@ -1,11 +1,8 @@
 (function (window, document) {
   'use strict';
 
-  /*
-   * The UI never invents API paths. A server-rendered bootstrap may provide
-   * window.ScrcpyGateConfig = { endpoints: { 'resource.action': '/path' } }.
-   * Until that contract exists, pages stay in an explicit unavailable state.
-   */
+  // 清单只声明直连接口；需要转换的操作由页面模块注册，不保留 HTTP 兜底。
+  var handlers = Object.create(null);
   var DEFAULT_TIMEOUT = 15000;
   var authRedirecting = false;
   var authInvalidEventSent = false;
@@ -72,17 +69,19 @@
   }
 
   function routeConfig(name) {
-    var route = routes()[name];
-    if (!route) {
-      throw createError('API_NOT_CONFIGURED', '接口尚未配置：' + name);
-    }
-    if (typeof route === 'string') {
-      return { path: route, method: 'GET' };
-    }
-    if (!route.path) {
-      throw createError('API_ROUTE_INVALID', '接口配置无效：' + name);
-    }
-    return route;
+    var endpoints = routes();
+    if (!Object.prototype.hasOwnProperty.call(endpoints, name)) return null;
+    var route = endpoints[name];
+    return typeof route === 'string' ? { path: route } : route;
+  }
+
+  function register(actions) {
+    var entries = Object.entries(actions);
+    entries.forEach(function ([name, handler]) {
+      if (handlers[name] || routeConfig(name)) throw createError('API_ROUTE_CONFLICT', '接口重复注册：' + name);
+      if (typeof handler !== 'function') throw createError('API_ROUTE_INVALID', '接口配置无效：' + name);
+    });
+    entries.forEach(function ([name, handler]) { handlers[name] = handler; });
   }
 
   function baseUrl() {
@@ -162,10 +161,13 @@
     return url.href;
   }
 
+  var sessionCsrf = '';
   function csrfToken() {
     var meta = document.querySelector('meta[name="csrf-token"]');
     if (meta && meta.content) return meta.content;
-    var match = document.cookie.match(/(?:^|; )csrf_token=([^;]+)/);
+    // 首次登录时服务端尚未渲染会话 meta。
+    if (sessionCsrf) return sessionCsrf;
+    var match = (document.cookie || '').match(/(?:^|; )csrf_token=([^;]+)/);
     return match ? decodeURIComponent(match[1]) : '';
   }
 
@@ -197,21 +199,32 @@
     });
   }
 
-  /* 浏览器稳定设备标识：由适配器生成（localStorage 里存一份随机 id），
-     适配器还没加载时退回直接读 localStorage；都没有就不带这个头。 */
+  // 登录、投屏和诊断共用浏览器标识；存储不可用时仍在当前页面内保持一致。
   var DEVICE_ID_KEY = 'scrcpygate-device-id';
-  function deviceIdHeader() {
-    try {
-      if (window.ScrcpyGateV2 && typeof window.ScrcpyGateV2.browserDeviceId === 'function') {
-        return String(window.ScrcpyGateV2.browserDeviceId() || '');
+  var cachedDeviceId;
+  function browserDeviceId() {
+    if (cachedDeviceId) return cachedDeviceId;
+    var value = '';
+    try { value = String(window.localStorage.getItem(DEVICE_ID_KEY) || ''); } catch (e) {}
+    if (!/^b-[0-9a-z]{8,32}$/.test(value)) {
+      var random = '';
+      try {
+        var bytes = new Uint8Array(8);
+        if (window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(bytes);
+        else for (var i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+        for (var j = 0; j < bytes.length; j++) random += ('0' + bytes[j].toString(16)).slice(-2);
+      } catch (e) {
+        random = Date.now().toString(16) + Math.random().toString(16).slice(2, 10);
       }
-      return String(window.localStorage.getItem(DEVICE_ID_KEY) || '');
-    } catch (error) {
-      return '';
+      value = 'b-' + random.slice(0, 16);
+      try { window.localStorage.setItem(DEVICE_ID_KEY, value); } catch (e) {}
     }
+    cachedDeviceId = value;
+    return value;
   }
 
-  function request(path, options) {    options = options || {};
+  function request(path, options) {
+    options = options || {};
     var method = String(options.method || 'GET').toUpperCase();
     var headers = new Headers(options.headers || {});
     headers.set('Accept', 'application/json');
@@ -223,8 +236,7 @@
     var token = csrfToken();
     if (token) headers.set('X-CSRF-Token', token);
     // 浏览器稳定设备标识：登录会话列表据此把同一台设备的多条会话归并成一行。
-    var deviceId = deviceIdHeader();
-    if (deviceId) headers.set('X-Device-Id', deviceId);
+    headers.set('X-Device-Id', browserDeviceId());
     var body = options.body;
     if (body !== undefined && body !== null && headers.get('Content-Type') === 'application/json' && typeof body !== 'string') {
       body = JSON.stringify(body);
@@ -296,6 +308,11 @@
           recentGets.set(requestKey, { at: Date.now(), payload: clonePayload(payload) });
           if (recentGets.size > 64) recentGets.delete(recentGets.keys().next().value);
         }
+        if ((path === '/api/me' || path === '/api/auth/login') && payload && payload.csrf_token) {
+          sessionCsrf = payload.csrf_token;
+          var meta = document.querySelector('meta[name="csrf-token"]');
+          if (meta) meta.setAttribute('content', sessionCsrf);
+        }
         if (method !== 'GET') invalidateReadCache();
         return payload;
       });
@@ -326,8 +343,7 @@
       return Promise.reject(createError('BACKGROUND_BACKOFF', '自动刷新正在退避中', { retryAfterMs: job.nextAt - now }));
     }
     var requestOptions = Object.assign({}, options, { method: 'GET', coalesce: true });
-    delete requestOptions.force;
-    var promise = request(path, requestOptions).then(function (payload) {
+    var promise = window.ScrcpyGateApi.request(path, requestOptions).then(function (payload) {
       job.failures = 0;
       job.nextAt = 0;
       return payload;
@@ -366,17 +382,18 @@
     });
   }
 
-  function call(name, options) {
+  async function configured(name, options) {
     options = options || {};
+    // 必须在当前手势的调用栈内执行：先 await 或 then 会使移动端失去键盘焦点权限。
+    if (handlers[name]) return handlers[name](options);
     var route = routeConfig(name);
-    var params = options.params || {};
+    if (!route) throw createError('API_NOT_CONFIGURED', '接口尚未配置：' + name);
+    if (!route.path) throw createError('API_ROUTE_INVALID', '接口配置无效：' + name);
+    var { params, background, ...requestOptions } = options;
     var path = replaceParams(route.path, params);
-    var requestOptions = {};
-    Object.keys(options).forEach(function (key) {
-      if (key !== 'params') requestOptions[key] = options[key];
-    });
-    requestOptions.method = options.method || route.method || 'GET';
-    return request(path, requestOptions);
+    requestOptions.method = String(route.method || options.method || 'GET').toUpperCase();
+    if (background === true && requestOptions.method === 'GET') return backgroundGet(path, requestOptions);
+    return window.ScrcpyGateApi.request(path, requestOptions);
   }
 
   function payloadList(payload) {
@@ -440,25 +457,6 @@
     return '请求失败，请稍后重试';
   }
 
-  function callConfigured(name, options) {
-    if (!routes()[name]) {
-      return Promise.reject(createError('API_NOT_CONFIGURED', '接口尚未配置：' + name));
-    }
-    options = options || {};
-    if (options.background === true) {
-      var route = routeConfig(name);
-      var params = options.params || {};
-      var path = replaceParams(route.path, params);
-      var requestOptions = {};
-      Object.keys(options).forEach(function (key) {
-        if (key !== 'params' && key !== 'background') requestOptions[key] = options[key];
-      });
-      requestOptions.method = 'GET';
-      return backgroundGet(path, requestOptions);
-    }
-    return call(name, options);
-  }
-
   // Treat user-controlled values as text, including formulas preceded by whitespace.
   function csvCell(value) {
     if (value && typeof value === 'object') {
@@ -497,19 +495,21 @@
     toCsv: toCsv,
     saveBlob: saveBlob,
     request: request,
+    browserDeviceId: browserDeviceId,
     backgroundGet: backgroundGet,
     clearBackground: clearBackground,
-    call: call,
-    get: function (name, options) { return call(name, Object.assign({}, options, { method: 'GET' })); },
-    post: function (name, options) { return call(name, Object.assign({}, options, { method: 'POST' })); },
-    put: function (name, options) { return call(name, Object.assign({}, options, { method: 'PUT' })); },
-    patch: function (name, options) { return call(name, Object.assign({}, options, { method: 'PATCH' })); },
-    del: function (name, options) { return call(name, Object.assign({}, options, { method: 'DELETE' })); },
-    isConfigured: function (name) { return !!routes()[name]; },
+    register: register,
+    configured: configured,
+    call: configured,
+    get: function (name, options) { return configured(name, Object.assign({}, options, { method: 'GET' })); },
+    post: function (name, options) { return configured(name, Object.assign({}, options, { method: 'POST' })); },
+    put: function (name, options) { return configured(name, Object.assign({}, options, { method: 'PUT' })); },
+    patch: function (name, options) { return configured(name, Object.assign({}, options, { method: 'PATCH' })); },
+    del: function (name, options) { return configured(name, Object.assign({}, options, { method: 'DELETE' })); },
+    isConfigured: function (name) { return !!handlers[name] || !!routeConfig(name)?.path; },
     list: payloadList,
     errorMessage: errorMessage,
     safeDownloadUrl: safeDownloadUrl,
     configuration: config
-    ,configured: callConfigured
   };
 })(window, document);
