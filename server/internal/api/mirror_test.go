@@ -149,7 +149,31 @@ func TestMirrorSockets(t *testing.T) {
 		}
 		return c, hello
 	}
+	events, _, e := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+"/ws/events", &websocket.DialOptions{HTTPHeader: http.Header{"Cookie": {"wsid=" + admin}, "Origin": {server.URL}}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer events.CloseNow()
+	receive(events, "hello")
+	// Only actual video connections count. Control changes share the event socket.
+	checkViewers := func(want int) {
+		t.Helper()
+		for {
+			var m M
+			if err := wsjson.Read(ctx, events, &m); err != nil {
+				t.Fatal(err)
+			}
+			if m["type"] != "viewer_count" {
+				continue
+			}
+			if len(m) != 3 || m["device_id"] != pub || m["viewer_count"] != float64(want) {
+				t.Fatal("unexpected viewer count or private fields", m)
+			}
+			return
+		}
+	}
 	video, hello := dial("/video?rtc=1&viewer_token="+token, sid)
+	checkViewers(1)
 	if hello["video_transport"] != "raw-v2" || hello["rtc"] == true || hello["video_upstream"] != "adb-direct" {
 		t.Fatal(hello)
 	}
@@ -178,6 +202,7 @@ func TestMirrorSockets(t *testing.T) {
 		return grid, tile
 	}
 	grid, tile := joinGrid()
+	checkViewers(2)
 	if tile["session"].(M)["viewer_count"] != float64(2) || tile["client_id"] == hello["client_id"] {
 		t.Fatal("viewers did not get separate subscriptions")
 	}
@@ -202,6 +227,7 @@ func TestMirrorSockets(t *testing.T) {
 	if _, _, err := grid.Read(ctx); websocket.CloseStatus(err) != 4412 {
 		t.Fatal("grid tile still attached", err)
 	}
+	checkViewers(1)
 	for _, body := range []string{stopTile, `{"viewer_token":"retired"}`} {
 		if w = call(s, "POST", stopSelf, body, admin, key); w.Code != 200 || !strings.Contains(w.Body.String(), `"stopped":false`) {
 			t.Fatal("retired viewer cleanup", w.Code, w.Body)
@@ -363,6 +389,7 @@ func TestMirrorSockets(t *testing.T) {
 		t.Fatal("restoring control permission did not allow a new lease")
 	}
 	grid, _ = joinGrid()
+	checkViewers(2)
 	inject(ctrl, touch(0, 1, 25))
 	grant(false, false)
 	if got := next(); !bytes.Equal(got, touch(1, 1, 25)) {
@@ -373,6 +400,7 @@ func TestMirrorSockets(t *testing.T) {
 			t.Fatal("access not revoked", e)
 		}
 	}
+	checkViewers(1)
 	var n int
 	if e = db.QueryRow("SELECT count(*) FROM control_locks").Scan(&n); e != nil || n != 0 {
 		t.Fatal(n, e)
@@ -386,6 +414,7 @@ func TestMirrorSockets(t *testing.T) {
 	if _, _, err := grid.Read(ctx); websocket.CloseStatus(err) != 4412 {
 		t.Fatal("administrator stop left a viewer connected", err)
 	}
+	checkViewers(0)
 	if w = call(s, "POST", prefix+"/mirror/idle-stop", "{}", admin, key); w.Code != 200 || !strings.Contains(w.Body.String(), `"stopped":true`) {
 		t.Fatal(w.Code, w.Body)
 	}

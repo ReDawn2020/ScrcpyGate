@@ -144,6 +144,7 @@ let timer = 0,
   revision = 0,
   catalogGeneration = 0;
 let observe: ResizeObserver | undefined;
+const pendingCounts = new Map<string, number>();
 
 const collapsed = ref(false);
 const measurements = ref('');
@@ -185,6 +186,7 @@ async function refresh() {
   if (loading.value) return;
   const stamp = ++revision;
   loading.value = true;
+  pendingCounts.clear();
   try {
     const data = await request<Snapshot>('/api/workbench/snapshot');
     if (stamp !== revision) return;
@@ -201,6 +203,7 @@ async function refresh() {
     if (data.user) session.alas_visible = data.user.alas_visible;
     snapshot.value = data;
     devices.value = data.devices.map(normalizeDevice).filter((d) => d.id && d.permission);
+    for (const d of devices.value) d.viewers = pendingCounts.get(d.id) ?? d.viewers;
     const ids = devices.value.map((d) => d.id);
     if (initialDevice) {
       if (!ids.includes(initialDevice)) toast(t('未找到设备或没有访问权限', 'Device not found or access denied'));
@@ -437,8 +440,18 @@ async function stopAll() {
 
 // Receive state changes through the single presence socket.
 function event({ detail }: CustomEvent) {
+  if (detail?.type === 'hello' && detail.sessions) {
+    for (const d of devices.value) {
+      d.viewers = detail.sessions[d.id]?.viewer_count ?? 0;
+      if (loading.value) pendingCounts.set(d.id, d.viewers);
+    }
+    return;
+  }
+  // A slow snapshot must not overwrite a count received while it was loading.
+  if (detail?.type === 'viewer_count' && loading.value) pendingCounts.set(detail.device_id, detail.viewer_count);
   const d = devices.value.find((item) => item.id === detail?.device_id);
   if (!d) return;
+  if (detail.type === 'viewer_count') d.viewers = detail.viewer_count;
   if (detail.type === 'device_status') {
     d.online = detail.adb_ok;
     d.state = detail.adb_state;

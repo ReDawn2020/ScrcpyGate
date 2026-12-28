@@ -114,6 +114,48 @@ describe('mirror workbench', () => {
     history.replaceState(null, '', '/mirror');
   });
 
+  it('updates counts during a snapshot request and resyncs on presence reconnect', async () => {
+    const page = mountWorkbench();
+    const send = (detail: object) => document.dispatchEvent(new CustomEvent('scrcpygate:event', { detail }));
+    const expectCount = (count: number) => expect(page.get('.bar .status').text()).toMatch(new RegExp(`(?:观看端|Viewers)\\s*${count}(?!\\d)`));
+    send({ type: 'viewer_count', device_id: 'a', viewer_count: 1 });
+    await flushPromises();
+    expectCount(1);
+    send({ type: 'viewer_count', device_id: 'b', viewer_count: 8 });
+    send({ type: 'viewer_count', device_id: 'a', viewer_count: 2 });
+    await flushPromises();
+    expectCount(2);
+    send({ type: 'hello', sessions: { a: { viewer_count: 1 } } });
+    await flushPromises();
+    expectCount(1);
+    send({ type: 'viewer_count', device_id: 'a', viewer_count: 0 });
+    await flushPromises();
+    expectCount(0);
+    page.unmount();
+  });
+
+  it('exposes only the decoded player to keyboard and pointer input across RTC and WS switches', async () => {
+    const page = mountWorkbench();
+    await flushPromises();
+    const options = state.opts.get('a')!;
+    const ws = page.get('video[aria-label]').element;
+    const rtc = await options.mountRtc!(true);
+    expect(rtc).toBeInstanceOf(HTMLVideoElement);
+    expect(page.get('video[aria-label]').element).toBe(ws);
+    expect(rtc?.tabIndex).toBe(-1);
+    options.onStats?.({ protocol: 'webrtc' });
+    await flushPromises();
+    expect(page.findAll('video[aria-label]')).toHaveLength(1);
+    expect(page.get('video[aria-label]').element).toBe(rtc);
+    expect(rtc?.tabIndex).toBe(0);
+    expect(ws.classList.contains('pointer-events-none')).toBe(true);
+    await options.mountRtc!(false);
+    await flushPromises();
+    expect(page.findAll('video')).toHaveLength(1);
+    expect(page.get('video[aria-label]').element).toBe(ws);
+    page.unmount();
+  });
+
   it('shows active transport measurements, deep links and visibility choices', async () => {
     state.toggles = { keyboard: false };
     history.replaceState(null, '', '/mirror?device=b');
