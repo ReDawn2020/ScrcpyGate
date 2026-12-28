@@ -20,7 +20,10 @@ ScrcpyGate is a self-hosted [scrcpy](https://github.com/Genymobile/scrcpy) gatew
 
 *Captured from a running ScrcpyGate instance with simulated devices and test video. The displayed performance figures are illustrative.*
 
-`ReDawnGate` runs a Go gateway. Python is still used by the separate OnePush notification worker. [Upgrading an existing Gate](docs/deployment/guide.md#upgrading-an-existing-gate) · [Isolated Windows setup](server/PREVIEW.md)
+`ReDawnGate` runs a Go gateway. Python is still used by the separate OnePush notification worker. [Isolated Windows setup](server/PREVIEW.md)
+
+> [!IMPORTANT]
+> **Upgrading?** [Back up the stopped gateway and check the migration steps](docs/deployment/guide.md#upgrading-an-existing-gate) before starting this build or running database commands. It upgrades the main database from v3 to v4. If GeoIP enforced access, verify equivalent filtering at your proxy first, then disable GeoIP with the old release.
 
 ## Quick start
 
@@ -49,8 +52,8 @@ docker compose version
 | ![Resolution, frame rate and bitrate controls](docs/assets/screenshots/en-US-quality.webp) | ![Toolbar and status bar settings by role](docs/assets/screenshots/en-US-mirror-admin.webp) |
 
 - **Watch together and take turns.** Grant view and control permissions separately for each device and set account expiry dates. Other viewers stay connected while one person interacts.
-- **Find the device that needs attention.** Check live screens and connection status in the grid and request control per device.
-- **Match quality to your connection.** Pick a preset and a fullscreen preference. A still screen can stream well below the configured frame rate cap.
+- **Monitor several devices.** Administrators can arrange [multiple windows (Chinese)](docs/deployment/multiview.zh.md) and request control per device.
+- **Match quality to your connection.** Pick a [target up to 100 Mbps](docs/deployment/configuration.md#video-bitrate-limits) and a fullscreen preference. A still screen can stream well below the configured frame rate cap.
 - **Follow automation tasks.** Connect [ALAS++](#connect-alas) to check task status and open its native panel from the workbench.
 
 ## Connect ALAS
@@ -106,12 +109,13 @@ bitrate on the next stream. Raw streams keep keyframe requests enabled.
 | --- | --- |
 | Deploy and connect | [Installation guide](docs/deployment/guide.md) · [Docker Compose](docs/deployment/guide.md#docker-compose) · [Standalone Docker](docs/deployment/docker-run.md) |
 | Use the workbench | [Keyboard, mouse and rotation](docs/deployment/guide.md#workbench-controls) · [UI layout](docs/contributing/ui-layout.md) |
-| Configure access | [Environment and YAML settings](docs/deployment/configuration.md) · [Reverse proxy](docs/deployment/guide.md#security-model) |
+| Configure the service | [Environment and YAML settings](docs/deployment/configuration.md) · [Automatic stream cleanup](docs/deployment/configuration.md#automatic-stream-cleanup) |
+| Configure access | [Network access](docs/deployment/configuration.md#network-access) · [Access records and IP bans](docs/deployment/configuration.md#access-records-and-ip-bans) · [Reverse proxy](docs/deployment/guide.md#security-model) |
 | Maintain a deployment | [Backups and recovery](docs/deployment/guide.md#backups-and-recovery) · [Updates](docs/deployment/guide.md#updates) · [Troubleshooting](docs/deployment/guide.md#troubleshooting) |
 | Contribute | [Local development](docs/deployment/guide.md#local-development) · [Contributing](CONTRIBUTING.md) · [CI and releases](docs/deployment/ci-cd.md) |
 
 > [!IMPORTANT]
-> Restoring a backup replaces the data directory. Keep `.env` and external secrets separately. Check the archive manifest for `config.yaml`, ADB identity and mirror history before restoring older backups.
+> Restoring a backup replaces the data directory. Keep `.env` and external secrets separately. Check the archive manifest for `webscrcpy.db`, `config.yaml`, the local encryption key and ADB identity before restoring.
 
 ## Support and credits
 

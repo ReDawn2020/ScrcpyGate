@@ -16,7 +16,7 @@ Both Compose entrypoints load `.env` through an optional `env_file`. A missing f
 | Host bind | `WEB_SCRCPY_BIND` | `127.0.0.1` | In bridge mode this controls the published host address. The container still listens on `0.0.0.0:5000`. |
 | Host port | `WEB_SCRCPY_PORT` | `5000` | Published host port in bridge mode. |
 | Data path | `WEB_SCRCPY_DATA_HOST` | `./data` | Host path for the Compose bind mount. |
-| Public URL | `PUBLIC_BASE_URL` | empty | Complete HTTP/HTTPS URL behind the reverse proxy. |
+| Public URL | `PUBLIC_BASE_URL` | `http://127.0.0.1:5000` (Compose) | Complete HTTP/HTTPS URL behind the reverse proxy. |
 | Image | `SCRCPYGATE_IMAGE` | `scrcpygate:local` | [Build this branch](guide.md#quick-start) or supply a known compatible image. |
 | ADB | `ADB_AUTOCONNECT` | `true` | Allows the network ADB `adb connect` fallback. |
 | ADB | `ADB_SERVER_SOCKET` | empty | Reuses a host ADB server only with host networking. |
@@ -60,8 +60,15 @@ Each page saves its own overrides. Choose **Inherit** and save to remove an over
 | Quality & transfer → Runtime settings | WebRTC master switch, encoder, transport, ADB discovery and per-device WebRTC |
 | Security → Login sessions | Session limits, persistence and active sessions |
 | Security → Network access | [Client IPs, HTTP and effective allowlists](#network-access) |
+| Security → Access records | [Optional request logging, retention and filtered exports](#access-records-and-ip-bans) |
 | Site settings | Login page name, notice, version visibility and deployment diagnostics |
-| Log audit → Storage and maintenance | Logging levels, file rotation and watch history retention |
+| Log audit → Storage and maintenance | Logging levels, rotation and retention of audit records and runtime logs |
+
+## Legacy runtime settings
+
+Before upgrading, [back up the old release and check the network policy](guide.md#upgrading-an-existing-gate). Replace any GeoIP restrictions **before** disabling them with the previous release. An enforcing or invalid mode blocks the upgrade. Remove `GEO_MODE` and other retired `GEO_*` entries from the deployment environment.
+
+If you mount a runtime YAML file, remove `ADB_ROTATION_RESTART_FALLBACK` and `ADB_ROTATION_POLL_INTERVAL` from `adb`, and `VIEWER_WATCH_RETENTION_DAYS` from `logs`. Gate ignores those three fields in their original groups; it still rejects unknown keys. Compare your file with the [current example](../../config.example.yaml). The v4 migration removes obsolete database overrides; it does not edit your files. Language and theme are browser preferences, not site-wide overrides. The login page title is still configurable.
 
 ## WebRTC and scrcpy
 
@@ -102,10 +109,7 @@ not block or disconnect viewers. Actual traffic can still exceed the target, and
 its own `.env` value. An explicitly empty value falls through to runtime YAML or the built-in default. Saved global/device
 settings still take precedence; a new budget applies when that device starts its next stream.
 
-To undo the policy on this version, set `shared` and start a new device stream. **Before reverting to V8**,
-select **Inherit** for this new key in each global/device scope that saved it and save the changes.
-Remove the key from runtime YAML as well. Saving an explicit `shared` is not enough on older releases
-which do not recognize the key. Existing V8 settings need no migration.
+To undo the policy on this version, set `shared` and start a new device stream. To revert to an older release, [restore its matching database and configuration](guide.md#upgrading-an-existing-gate). Releases that predate `SG_AUTO_RATE_POLICY` cannot read this key even if its value is `shared`.
 
 ## Network access
 
@@ -114,7 +118,7 @@ Open **Security → Network access** (`/security#network`) as an administrator. 
 1. Check the client IP and protocol Gate sees. If they are wrong, fix the [proxy](#minimal-reverse-proxy-setup) before saving. Switch to HTTPS before requiring it.
 2. Set the maximum source scope: `local` means loopback only; `lan` includes loopback, RFC 1918 IPv4 and IPv6 unique local addresses (ULA); `public` includes all sources.
 3. Choose where to allow plain HTTP: `none` (HTTPS only), `local`, `lan` or `public`, no wider than the source scope. For example, `public` with HTTP `local` requires HTTPS outside loopback. Secure cookies (`SESSION_COOKIE_SECURE=true` or an HTTPS `PUBLIC_BASE_URL`) force HTTP to `none`. This page cannot disable that protection.
-4. Optionally enter up to 256 IPs or CIDR blocks, separated by commas or newlines. Leave blank for no extra restriction. Otherwise **include your own source**: clients must match both the list and the scopes. IP bans and geographic restrictions still apply.
+4. Optionally enter up to 256 IPs or CIDR blocks, separated by commas or newlines. Leave blank for no extra restriction. Otherwise **include your own source**: clients must match both the list and the scopes. An allowlist entry does not override an IP ban.
 
 For a phone on a trusted LAN without HTTPS, set both scopes to `lan`. If remote users must also connect, set the source scope to `public` and keep HTTP at `lan` to require HTTPS outside the LAN. Gate rejects a save that would block your current connection.
 
@@ -122,7 +126,16 @@ For a phone on a trusted LAN without HTTPS, set both scopes to `lan`. If remote 
 
 Save to apply immediately. Gate closes WebSockets that no longer qualify; `/healthz` is exempt. Saving does not change deployment settings, publish ports or modify firewalls. If locked out, reconnect from an allowed address over an allowed protocol or use the pre-change backup.
 
-The read-only lists show **effective rules**, not additional ways to allow HTTP. `Host` checks the requested server name; `Origin` checks the browser origin. Trusted proxy IPs identify who may supply forwarding headers. Geo exceptions apply only to geographic checks. ALAS hostnames and networks govern **outbound** connections (a matching hostname or all resolved IPs in allowed networks). OnePush notification hosts allow private destinations; public targets still require HTTPS.
+The read-only lists show **effective rules**, not additional ways to allow HTTP. `Host` checks the requested server name; `Origin` checks the browser origin. Trusted proxy IPs identify who may supply forwarding headers. ALAS hostnames and networks govern **outbound** connections (a matching hostname or all resolved IPs in allowed networks). OnePush notification hosts allow private destinations; public targets still require HTTPS.
+
+## Access records and IP bans
+
+1. As an administrator, open **Security → Access records → Collection and retention**. Collection is off by default. Changes save automatically. Retention defaults to 7 days; choose 1, 3, 7, 15 or 30 days, or disable age-based cleanup. The 200,000-row limit still applies.
+2. Filter by time (last 24 hours by default), source IP, status or status class, decision, ban state, identity or request type. Include admin polling if needed. A network denial and an IP ban are different decisions: check [Network access](#network-access) before changing a ban.
+3. Refresh or load more for inspection. **Export CSV** or **Export JSON** downloads the newest **10,000 matching records** at most, not just the displayed page. Narrow the filters for a smaller export and protect files containing IP addresses and account details.
+4. Ban an address from the details, or use **Security → IP bans** to set temporary or permanent bans, review history or unban. Turning collection off does not disable bans or network policy.
+
+**Log audit → Security audit** records sign-ins, grants, device and control actions independently. You can filter events, inspect details, verify the integrity chain and export the current view. The full log archive includes retained audit records, integrity information and runtime logs regardless of pagination and filters.
 
 ## Minimal reverse-proxy setup
 
@@ -157,9 +170,9 @@ To keep a manually stopped instance stopped, review every shared user's exit pre
 
 ## Advanced variables
 
-- `ADB_*` controls device probing, reconnects and the opt-in rotation fallback.
+- `ADB_*` controls device probing, heartbeats and reconnects.
 - `SCRCPY_*` controls encoder hints, Raw v2 limits, timeouts and socket keepalive.
-- `VIDEO_*` and `MIRROR_*` control queues, viewer cleanup and record upload limits.
+- `VIDEO_*` and `MIRROR_*` control queues, viewer reservations and stream cleanup.
 - `ALAS_*` controls ALAS proxy sizes, policy traversal budgets, outbound restrictions and the daily health check.
 - `LOGIN_*`, `MIN_PASSWORD_LENGTH` and `PASSWORD_PBKDF2_ITERATIONS` control login protection and password policy.
 - `LOG_*` and `AUDIT_*` control logging, queues and audit retention bounds.
@@ -181,12 +194,12 @@ Official references:
 
 ## Automatic stream cleanup
 
-Open **Admin → Quality & transport → Auto-stop**. Settings are stored in SQLite. No Compose changes are needed.
+Open **Admin → Quality & transfer → Auto-stop**. Gate stores the policy in SQLite. The following defaults apply to new installations. Reload workbench tabs after upgrading.
 
-New installations release control after 5 minutes without a successful device command. Viewing continues. The workbench stops watching after 30 minutes without interaction or 5 minutes in a hidden tab, whichever occurs first. Focus loss is optional. Switching tabs does not restart a running focus timer. Grid view can opt out of inactivity only.
+- **Focus mode on (default):** viewing is unlimited while the workbench is visible and focused. Hidden or unfocused time accumulates: a 30-second grace period is followed by a 300-second countdown. A brief return pauses the clock; 10 continuous seconds back in focus clear it.
+- **Focus mode off:** separate timers apply. Viewing stops after 30 minutes without interaction or 5 minutes hidden, whichever comes first. Multi-window view can opt out of the inactivity rule only. A separate loss-of-focus timer and a per-viewer session limit are off by default. If enabled, the session limit can renew on control input. Expiry stops only that viewer, not the shared stream.
+- **In either mode:** 5 minutes without a successful device command releases control but does not stop viewing. The warning is part of the timeout (last 60 seconds by default; set to 0 for no warning). A frozen tab may miss it. The server checks deadlines using the last reported browser state.
 
-The 60-second warning is included in the timeout. Clicks, drags, scrolling and keyboard input count as activity. Heartbeats, pointer movement without dragging, automatic reconnects and incoming frames do not. Keep watching resets inactivity only. Restart stopped views manually. The server checks deadlines using the latest browser reports. Frozen tabs may miss warnings.
+Clicks, drags, scrolling and keyboard input reset inactivity. Heartbeats, pointer movement without dragging, automatic reconnects and incoming frames do not. **Keep watching** resets inactivity only. Restart stopped views manually.
 
-The last viewer leaving normally starts a 30-second cleanup timer. Network loss uses a separate 15-second grace period. Returning viewers and pending reservations protect the stream. A device-wide session limit, disabled by default, ends viewing for everyone on that device.
-
-On upgrade, existing unattended stream delays are converted from minutes to seconds for both timers. A previous zero preserves the runtime grace setting for normal departures and initializes the network delay to 5 seconds. Both new inactivity timers start disabled on upgrades. Existing visibility and focus durations are retained and now include the warning. Reload workbench tabs after upgrading.
+Normal exits and network disconnects use the same transport grace period (`MIRROR_VIEWER_DISCONNECT_GRACE`, default 5 seconds). When the last viewer leaves and no reservations remain, Gate stops the encoder after that grace period unless a viewer returns.

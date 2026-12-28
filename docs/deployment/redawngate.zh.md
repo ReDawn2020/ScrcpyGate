@@ -53,16 +53,24 @@ Gate 只连接填写的地址，不再尝试其他协议或端口。未写端口
 ## 升级与回退
 
 1. **先停旧托管。** 如果旧版 Gate 的工具曾托管 ALAS，请在替换旧程序和部署脚本前，用原工具停止托管实例并取消自启。新版不会接管或停止该进程。不要让两个启动入口同时操作同一实例。
-2. **停写并备份。** 保存原版本、[Gate 数据和配置](guide.zh.md#备份与恢复)、ADB 身份、`.env`、`.alas-token-encryption-key` 或匹配的外部密钥。另存 ALAS 的实例配置；Gate 的归档不含远端 ALAS 数据。限制备份访问权限。
-3. **更新 Gate。** 按[升级已有网关](guide.zh.md#升级已有网关)检查库版本。非空库必须是 v3；如需导入旧版 `users.json` 或升级更早的数据库，先用旧部署完成，再停服另存快照。用本分支新提交同时更新程序和静态资源，只重建原项目的 Gate 服务，保留原卷、密钥、网络和端口。
+2. **停写并备份。** 在启动新版或运行其数据库管理命令前，保存原版本、[整个 Gate 数据目录的快照](guide.zh.md#备份与恢复)、配置、ADB 身份、`.env`、`.alas-token-encryption-key` 或匹配的外部密钥。另存 ALAS 的实例配置；Gate 的归档不含远端 ALAS 数据。限制备份访问权限。
+3. **检查旧策略并更新 Gate。** 按[升级清单](guide.zh.md#升级已有网关)检查版本。首次可写打开会把 v3 主库升级到 v4，已有 v4 可直接使用。更早的非空库或待导入的 `users.json` 先用兼容旧版处理。原来启用了 GeoIP 地区限制的站点，须先在代理或防火墙验证等效规则，再用旧版关闭地区限制；未处理的强制策略会阻止升级。使用本分支同一提交的程序和静态资源，保留原卷、密钥、网络和端口。无需更换 ALAS 或启动器。
 4. **核对原连接与授权。** 已验证的 `alas_mode=redawn` 站点沿用原地址、密码和启用状态。旧库若缺少 `alas_mode` 或值不是 `redawn`，即使保留 `alas_enabled=true` 和 `alas_redawn_ready=true`，也按**未验证、已禁用**处理，不自动连接。旧令牌不会导入为 WebUI 密码。
 5. **核对同名实例后再连接。** Gate 保留用户、设备和按配置名保存的绑定，不会迁移 ALAS 实例。重新连接前请暂停相关用户访问，对照上游逐个核实同名实例的账号、设备授权、共享权限、退出后按需启动和 OnePush 模板及收件人。先解除或调整不匹配的关联，再按[首次接入](#首次接入)显式验证并连接。核对原账号、设备、任务目录和普通用户面板后再恢复访问。
 
 **设置导入**：旧版原生站点导出的设置仍可在同一地址恢复，旧协议的备用地址字段会被忽略。导入不会改变原生地址、凭据或验证状态。历史绑定名即使不符合原生实例命名规则也可查看，但不能用于启动实例，需重新核对并关联实际配置。
 
-**回退**：先停新 Gate，另存升级后的数据，再用**旧版程序、升级前的原始快照和匹配密钥**一起恢复。`e29f44f` 是本轮迁移前的双后端代码基线，不一定是你的原版本。不能在新版切换回旧协议，也不要让旧版直接打开升级后的数据库。恢复 Gate 不会撤销已向 ALAS 提交的配置变更或启停动作。
+**回退**：先停新 Gate，另存升级后的数据，再一起恢复**旧版程序及静态资源、升级前的原始快照、配置和匹配密钥**。只切换镜像不能撤销数据库迁移，不要让旧版打开 v4 库。恢复 Gate 不会撤销已向 ALAS 提交的配置变更或启停动作。
 
 ### 分支同步记录
+
+**PR #3：单库和前端精简。** 核对了 NEANC/ScrcpyGate `master` 从 `c62bdd9` 到 `bc96b6844ed0a816a753c77f3b575b46ffbdb3df` 的 18 个改动提交。先分别适配、测试和提交，再记录上游合并关系。合并时保留已验证的本分支文件树，不覆盖 ReDawnUI 和启动器适配。
+
+- **数据与升级**：`c913e64` 将编码能力缓存并入主库，`843c9bc` 负责 v3 → v4 迁移。`97098d1` 移除地区库而保留网络访问范围、来源白名单和 IP 封禁。`d4b87f1` 保护升级前的 v3 快照，库版本已变或无法确认时不自动重启旧镜像。
+- **日常操作**：`149b80e`、`2f6105d` 移除服务端观看历史、协同录制、访问汇总和告警面板。保留管理员[本机诊断](touch-and-media-diagnostics.zh.md)、[访问明细与筛选导出](configuration.zh.md#访问明细与-ip-封禁)、审计链和运行日志。`1068531` 区分退出自己的观看与管理员停止整台设备投屏。
+- **页面与请求**：`b760599`、`3f58feb`、`bc2cacc`、`2e345b5` 清理旧资源，投屏传输只在工作台加载，用户管理与原生面板按页加载。`9f1d0b7`、`407dbe2` 复用保存结果，避免重复读取；`dbc0930` 移除无法提交的授权和续期申请。保留自主建号、[手机多窗口与同步控制](multiview.zh.md)以及 100 Mbps 目标码率上限。
+
+**PR #2：独立部署和原生面板。**
 
 已审查 NEANC/ScrcpyGate `master` 从 `b6ea695` 到 `c62bdd95295b6d6ceca2882eba51598b9f7f8fd4`（PR #2）的增量。先移植兼容改动，再以已审提交为第二父提交记录合并，合并树与第一父提交相同。历史包含上游提交不代表启用了所有上游功能。
 
@@ -110,9 +118,11 @@ Gate 只连接填写的地址，不再尝试其他协议或端口。未写端口
 
 ## 开发维护
 
-本轮联测版本：Gate `ReDawnGate`（`979da9c`）、ALAS `ReDawnUI`（`890652840`）、启动器 `Alas-Launcher`（`6449c66`）。本分支不改后两者。协议变化时先核对 ALAS 的 `module/api/router.py`、`protocol.py` 和 `socket.py`。
+本轮联测版本：Gate `ReDawnGate`（`dbc0930`）、ALAS `ReDawnUI`（`890652840`）、启动器 `Alas-Launcher`（`6449c66`）。本分支不改后两者。协议变化时先核对 ALAS 的 `module/api/router.py`、`protocol.py` 和 `socket.py`。
 
 联测在回环地址运行真实 Go 网关、ALAS WebUI 后端和启动器的 Python 桥接服务，关闭任务运行时，使用临时配置和模拟的启动器 v2 客户端。已验证 v1 登录、实例目录、面板配置读取，以及启动器断开后 WebUI 仍显示在线。该测试不覆盖桌面客户端、真实设备或任务执行。
+
+迁移演练分别用精简前的 `ebfbdcc` 和已合入编码缓存的过渡版 `2f6105d` 创建临时 v3 库，再用新版升级并重启。两个账号的旧会话、设备与实例授权、白名单、封禁、访问明细和审计链均通过检查。没有使用生产数据。旧程序和新静态资源混用时，旧程序可能因找不到已移除的脚本而无法启动。
 
 - **上游连接**：[Go 客户端](../../server/internal/alas/redawn.go) 先识别健康端点，再建立 v1 WebSocket；需要认证时由服务端调用 `auth.login`。目录与状态共用短期 `instances.list` 快照，直接使用 `currentTask`。写入后使快照失效。
 - **管理接口**：[Go 路由](../../server/internal/api/alas.go) 验证连接时显式提交 `mode=redawn`、WebUI 地址及所需的 `webui_password`，不要传旧版令牌字段。`POST /api/admin/alas/instances` 接收 `{name, source?}`，只允许管理员显式新建或复制。原生 `PUT /api/admin/alas/config` 仅接受同名配置和读取时的 `revision`，目标须停止或异常；检查返回体 `ok`，版本冲突时 `status_code` 为 `409`。
@@ -121,7 +131,7 @@ Gate 只连接填写的地址，不再尝试其他协议或端口。未写端口
 - **验证**：以下检查使用隔离环境和模拟上游，不要求运行实际 ALAS。Python 脚本是测试客户端，`--go` 后填写本地构建的 Gate 可执行文件路径。
 
 ```sh
-node --test tools/check_redawn_embed.js tools/check_alas_overview.js
+node --test tools/check_redawn_embed.js tools/check_alas_overview.js tools/check_dispatch.js
 python tools/check_initial_setup.py --go /path/to/scrcpygate
 go -C server test -mod=readonly ./cmd/scrcpygate ./internal/alas ./internal/api -run 'Redawn|Native|Network|AlasEditorOverview|InitialAdminPreset'
 python tools/check_redawn_integration.py --go /path/to/scrcpygate

@@ -41,12 +41,27 @@ Finish administrator setup locally or over SSH before opening access to others t
 
 ## Upgrading an existing Gate
 
-1. Stop writers and keep the old release and a [pre-upgrade snapshot](#backups-and-recovery) of the entire data directory, `.env`, external configuration, matching encryption keys and ADB identity. If using ALAS, follow the [ALAS migration steps](#upgrading-an-existing-alas-site) before replacing the old release.
-2. **A populated database must be at schema v3.** Check a consistent offline snapshot (including its WAL if present): `sqlite3 -readonly /path/to/snapshot/webscrcpy.db 'PRAGMA user_version;'` should print `3`. Do not edit the version number. Use the old deployment to import any outstanding `users.json` and upgrade older databases to v3, then stop it and take another snapshot.
-3. Keep the original data mount (`./data` → `/app/data` by default), keys, ports and network. Remove old gateway command or entrypoint overrides and [rebuild from source](#updates). Run only one gateway against the data. Existing v3 accounts sign in as before. Check `/healthz`, login, device grants, ADB and notifications before reopening access.
-4. To roll back, stop the new gateway and save its data separately. Restore the **old release, pre-upgrade snapshot and matching keys** together. `e29f44f` is the dual-backend baseline before this migration, not necessarily your original release. Never open the upgraded live database with an older release.
+> [!IMPORTANT]
+> The first writable open of `webscrcpy.db` upgrades schema **v3 → v4**. This includes starting Gate and running management commands such as `ban-list` or `reset-admin`. Back up before using **any** of them. Rehearse on an [isolated copy](../../server/PREVIEW.md#migration-rehearsal-and-rollback), not on live data.
 
-The Go gateway supports only the built-in proof-of-work login challenge. `device_metrics` reports that metrics are unavailable.
+1. **Stop all writers and take a full snapshot.** Keep the original release, the entire [data directory](#backups-and-recovery) including any SQLite `-wal` and `-shm` files, `.env`, external configuration, encryption keys and ADB identity. Back up ALAS separately and check the [ALAS migration steps](#upgrading-an-existing-alas-site) before replacing the old release.
+2. **Check the snapshot.** Run `sqlite3 -readonly /path/to/snapshot/webscrcpy.db 'PRAGMA user_version;'`. A valid v3 database upgrades automatically; v4 reopens directly. Use a compatible old release to import any pending `users.json` and bring older populated databases to v3. For newer schemas, use the matching release. Never edit `user_version` or start over with an empty data directory.
+3. **Check the old GeoIP policy.** Check `geo_mode` in the old database, runtime overrides and `GEO_MODE` in the environment. Only an unset mode, `off` or `observe` is accepted. `enforce` or an invalid mode blocks startup, even with `GEO_ENFORCE_DISABLED`.
+   - If enforcement was enabled or the mode is invalid, configure and verify equivalent filtering at your reverse proxy or firewall, including any exceptions. Prevent direct access around it. **Only then** use the **previous** gateway's `geo-off` command on the v3 data and clear legacy overrides.
+   - Remove `GEO_MODE` from `.env` and the service environment. The new gateway has no GeoIP controls. [IP bans and source allowlists](configuration.md#network-access) still apply but do not look up countries.
+4. **Prepare the new configuration.** Remove the [retired runtime YAML keys](configuration.md#legacy-runtime-settings) from the copy to be deployed. If you changed the old data, stop writers and take a second snapshot without overwriting the original. Keep the original mount (`./data` → `/app/data` by default), keys, ports and network. Remove old gateway command or entrypoint overrides and [rebuild this branch](#updates). Run only one gateway on that directory.
+5. **Verify before reopening access.** Check `/healthz`, sign-in with an existing account, allowed and denied sources, device grants, ADB, mirroring, native ALAS bindings and notifications. Reload open workbench tabs. The first encoder probe repopulates `codec_cache` in the main database. The `device_metrics` compatibility endpoint still reports metrics as unavailable.
+
+The schema change runs in one SQLite transaction. A migration error rolls back that transaction; a later startup failure does **not** undo a committed upgrade. New installations use v4 directly.
+
+| Migration | Main database contents |
+| --- | --- |
+| Preserved | Accounts, sessions, device permissions, network policy, IP bans, ALAS bindings and credentials, OnePush settings, audit chain, access records and active login proof-of-work state |
+| Removed | Personal viewing history, obsolete login challenges, per-IP summaries, region fields, audit alerts and obsolete settings |
+
+The gateway does not import, rewrite or delete legacy `codec-cache.db`, `mirror-history.sqlite3` or MMDB files. Keep them with the original backup for rollback.
+
+**Always deploy the binary and static assets from the same revision.** An older gateway may require scripts removed in this release. To roll back, stop the new gateway, save its data separately, then restore the **old binary and assets, complete pre-upgrade snapshot, configuration and matching keys** together. Never point an older release at a v4 database.
 
 ## Connect a device
 
@@ -81,7 +96,9 @@ aspect ratio.
 
 Leaving your own view does not interrupt other viewers. Only an administrator can
 stop a shared capture for everyone, even when a regular user holds control.
-For multiple devices, see [Multi-window mirroring (Chinese)](multiview.zh.md).
+Administrators can arrange [multiple windows (Chinese)](multiview.zh.md), acquire control per device and synchronize input across selected devices they control.
+
+For playback issues, administrators can open the single-view diagnostic timeline, record events in the current browser and export JSON. The gateway does not collect these recordings from other viewers or store a diagnostic history. Check **Logs → Runtime logs** for server events. Remove identifying details before sharing an export. See [touch and media measurements (Chinese)](touch-and-media-diagnostics.zh.md).
 
 ## Connect ALAS
 
@@ -222,8 +239,7 @@ users see. Keep ADB endpoints on a private network.
   `TRUSTED_PROXY_IPS` to the proxy addresses seen by the application.
 - Follow the [proxy configuration example](configuration.md#minimal-reverse-proxy-setup)
   and run `./deploy.sh --check-production` against your deployment's `.env`.
-- Test geographic access rules in observation mode before enforcing them. An
-  unavailable or stale database can block access in enforcement mode.
+- Review [Network access](configuration.md#network-access) for source IPs, HTTP scope and effective allowlists. Use [Access records and IP bans](configuration.md#access-records-and-ip-bans) to investigate denied requests. Login verification uses built-in proof of work.
 
 ## Operations
 
@@ -245,29 +261,26 @@ installer-managed bridge deployment.
 > [!IMPORTANT]
 > Save **`.env`, external secrets and any custom configuration files separately**.
 > Restoring an archive replaces the data directory. Check `MANIFEST` before restoring
-> an older archive. It may lack the YAML file, pairing keys or history.
+> an older archive. It may lack the YAML file, encryption key or ADB identity.
 
-The archive includes `webscrcpy.db` and, when present, `mirror-history.sqlite3`,
-`config.yaml`, `.alas-token-encryption-key`, GeoIP settings and the container's
-`.android/adbkey` and `.android/adbkey.pub`. Keep a private off-host copy of the
-archive. A host ADB server keeps its own identity outside this directory.
+The gateway uses one database, `webscrcpy.db`. The installer archive also includes `config.yaml`, `.alas-token-encryption-key` and the container's `.android/adbkey` and `.android/adbkey.pub` when present. It can include legacy `mirror-history.sqlite3` and private GeoIP configuration files for rollback. The archive is **not** a full directory snapshot. Keep a protected off-host copy and back up a host ADB server's identity separately.
 
-Online backups snapshot each database separately. If a snapshot or transfer fails,
-the command leaves earlier backups intact. For a single point in time across both
-databases, stop all writers before running the backup.
+Online backups use SQLite snapshots. A snapshot or transfer failure leaves earlier backups intact. Before a schema upgrade, stop all writers and save the entire data directory separately, including any files outside the archive manifest.
+
+**Preserve manual backups separately.** `--backup` archives, even for v3, count toward the configured retention limit. Unless skipped, `--update` automatically saves a v3 database in a protected `scrcpygate-pre-update-*.tar.gz` archive outside normal pruning. Use `./deploy.sh --list-backups` to locate it. Automatic v4 backups follow normal retention.
 
 To restore, verify the archive and its checksum, preserve the current data and
 configuration, then run `./deploy.sh --restore /path/to/backup.tar.gz`. Use
 `--no-restart` if you need to put the YAML file back before starting the service.
 Use `--data-only` only after the service is stopped. It checks Docker for an active
 writer and does not stop or start the service itself, even on a copy failure.
-Check the restored configuration and device access before discarding the old copy.
+The installer keeps the previous directory as `<data>.pre-restore-<stamp>-<pid>` even with `--data-only`. Protect it like a backup and verify the restored configuration and device access before retiring any copies.
 
 ### Updates
 
 For a source installation, follow [Upgrading an existing Gate](#upgrading-an-existing-gate) and update the `ReDawnGate` checkout. To switch from a pinned remote image to the local build, back up `.env` and remove the old `SCRCPYGATE_IMAGE` and `SCRCPYGATE_UPDATE_IMAGE` overrides from both `.env` and the shell. Run `./deploy.sh --build-from-source` in the same project. For manual Compose, rebuild and repeat `up` with the original network and mounts.
 
-`./deploy.sh --update --image IMAGE_REFERENCE` is for sites with a known compatible prebuilt image, not for rebuilding local source. The updater checks service health and attempts to restore the previous image if the replacement fails.
+`./deploy.sh --update --image IMAGE_REFERENCE` is for sites with a known compatible prebuilt image, not for rebuilding local source. Use the current [update script](ci-cd.md#update-an-existing-bridge-deployment). It reads the schema version before switching images. If the replacement fails, it attempts an image rollback **only if it can confirm the schema version is unchanged**. A changed or unreadable version after the switch requires manual recovery (exit 3).
 
 **Image rollback leaves database changes in place.** Restore the matching snapshot before reverting to an older release. Updating the image also leaves the host's
 deployment script and Compose files unchanged. Review those files separately
@@ -282,7 +295,7 @@ when upgrading across releases.
 | A phone stays offline | Check the ADB address, authorization prompt and reachability from the selected Docker network. For USB, check the host ADB server and serial. |
 | The page loads but video fails behind a proxy | Verify WebSocket upgrades and the exact public origin, including scheme and port. |
 | The container cannot write to `/app/data` | Check the mounted directory against the runtime UID and GID of the [image you built](#docker-compose). |
-| Geographic rules block administrator access | Run `./deploy.sh --geo-off` on the host, then review the policy and database status. |
+| Upgrade refuses a legacy GeoIP policy | Follow the [migration checklist](#upgrading-an-existing-gate). Verify replacement filtering, disable the policy with the old release and remove `GEO_MODE` before retrying. |
 
 ## Local development
 
@@ -294,7 +307,7 @@ devdir=$(mktemp -d) || exit 1
 go -C server build -mod=readonly -o "$devdir/scrcpygate" ./cmd/scrcpygate &&
 env -i PATH="$PATH" HOME="$devdir" WEB_SCRCPY_DATA_DIR="$devdir/data" \
   WEB_SCRCPY_INTERNAL_BIND=127.0.0.1 WEB_SCRCPY_INTERNAL_PORT=15000 \
-  GEO_UPDATE_ENABLED=false ADB_AUTOCONNECT=false SG_RTC_ENABLED=false \
+  ADB_AUTOCONNECT=false SG_RTC_ENABLED=false \
   "$devdir/scrcpygate" serve
 ```
 

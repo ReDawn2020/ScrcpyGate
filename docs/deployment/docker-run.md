@@ -104,7 +104,7 @@ before continuing. If the old container was already deleted, restore those keys 
 authorize the new identity on the device. This migration is unnecessary when using the host's ADB server.
 On a fresh installation, Go provisions a local encryption key at startup. For retained encrypted data, restore the original [ALAS and OnePush key](configuration.md#alas-and-onepush-keys). An HTTPS `PUBLIC_BASE_URL` enables Secure cookies.
 
-Before replacing the old container, follow the [migration checklist](guide.md#upgrading-an-existing-gate). Stop writers and keep the original image, data snapshot, ADB keys and environment. Import any legacy `users.json` and bring older populated databases to schema v3 with the old deployment first.
+Before replacing the old container, follow the [migration checklist](guide.md#upgrading-an-existing-gate). Stop writers and keep the original image, full directory snapshot, encryption and ADB keys, and environment. Use the old release to import any pending `users.json` and bring older populated databases to v3. Replace any GeoIP restrictions at the proxy, verify them, then disable the policy with the old release and remove `GEO_MODE` from `docker run` and environment files. The first writable open with the new image upgrades `webscrcpy.db` from v3 to v4 in one transaction.
 
 ```sh
 docker logs -f scrcpygate            # follow logs

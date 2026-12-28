@@ -158,8 +158,7 @@ ghcr.io/<owner>/scrcpygate@sha256:<published-digest>`. It uses the script's
 data/configuration backup, health gate, and rollback. The image is pinned to
 the published digest rather than a mutable tag; see Docker's
 [digest pull documentation](https://docs.docker.com/reference/cli/docker/image/pull/#pull-an-image-by-digest-immutable-identifier).
-An incompatible database migration still requires restoring the matching data
-backup manually. The Actions job does not connect to real devices or validate
+Before enabling a rollout across schema versions, [prepare the migration and back up the stopped service](guide.md#upgrading-an-existing-gate). Use the [current updater](#update-an-existing-bridge-deployment) on the host. A schema change requires manual data restoration to roll back. The Actions job does not connect to real devices or validate
 ALAS behavior after deployment. Keep the host deployment files current through
 the documented deployment-package upgrade path when a release changes them.
 
@@ -189,6 +188,9 @@ the verified image digest above the full PR list. Review the draft before
 publishing; mark release candidates as prereleases.
 
 ## Update an existing bridge deployment
+
+> [!IMPORTANT]
+> Before moving from v3 to v4, [save a full offline snapshot, replace any GeoIP restrictions and check the old configuration](guide.md#upgrading-an-existing-gate). Use the old release to disable the legacy policy, then update the host's `deploy.sh` and Compose files. An image pull alone does not update them.
 
 Check the published tag or digest in GHCR before updating. Current images and
 local builds read their baked `VERSION`. Verify the image reference as well as
@@ -260,17 +262,14 @@ target persistence and the `dev` menu entry. Updating the application image does
 not replace host deployment scripts or Compose files. Sync those files separately
 only when the release's upgrade notes require it.
 
-The script pulls the target first. If the container needs replacing, it tags
-the running image ID for rollback and creates an online SQLite snapshot with
-the matching ALAS key. A protected `.env` copy stays beside the data archive. If an online
-snapshot cannot be obtained, the update stops. `--skip-update-backup` skips the
-data snapshot but retains the configuration backup and rollback image.
+If the container needs replacing, the script reads `PRAGMA user_version` on `webscrcpy.db` before switching images. It aborts if it cannot read the version. It tags the running image for rollback and creates an online SQLite snapshot with the matching ALAS key. A protected `.env` copy stays beside the archive. If a requested snapshot cannot be obtained, the update stops. `--skip-update-backup` skips only the data snapshot, **not** the schema check, configuration backup or rollback image.
 
-Startup uses the downloaded image without rebuilding or pulling again. On failure,
-the script attempts to restore the previous configuration and pinned image and
-checks its identity and health. Exit code 2 means image rollback passed; 3 means
-recovery needs attention. Database migrations are **not** automatically reversed:
-an incompatible migration requires restoring the matching data backup manually.
+When the current schema is **v3**, the automatic update backup uses `scrcpygate-pre-update-YYYYmmdd-HHMMSS-<pid>.tar.gz`. Keep its `.env` and `.sha256` sidecars and, if migrating an old network template, the `.env.compose.yaml` copy. `./deploy.sh --list-backups` shows the archive. Neither `--keep` nor `SCRCPYGATE_BACKUP_KEEP` prunes this set. Manual v3 backups and automatic v4 backups still use ordinary retention.
+
+Startup uses the downloaded image without rebuilding or pulling again. If the new image fails, the script stops it and compares the database version with the original:
+
+- **Unchanged:** the updater can attempt to restore the previous configuration and pinned image. Exit 2 means the rollback image and its health were verified.
+- **Changed or unknown:** the updater does not start the previous image. Exit 3 means manual recovery is needed, including when an attempted image rollback cannot be verified. Database migrations are **not** reversed. Preserve the failed deployment's data and restore the original release, matching configuration, keys and pre-upgrade snapshot together.
 
 The Logs page now defaults to 30 days of age-based retention. Existing row-count
 and file-rotation limits still apply. Choose **Do not clean up** to disable only
@@ -341,16 +340,15 @@ including other projects and old unlabeled builds. Use it only after reviewing
 that scope. Tagged rollback images are retained. Avoid using volume removal or
 `docker system prune -a --volumes` as an update cleanup shortcut.
 
-To bound ordinary/pre-update backups, set `SCRCPYGATE_BACKUP_KEEP=3` in `.env`.
+To bound ordinary backups, set `SCRCPYGATE_BACKUP_KEEP=3` in `.env`.
 Pruning happens when a subsequent backup is created, including matching checksum
-and configuration sidecars. Pre-restore archives and tagged rollback images are
-retained separately; review those against recovery needs rather than deleting
-them automatically. No new automatic deletion policy is enabled by upgrading.
+and configuration sidecars. Protected v3 pre-update archives, pre-restore archives
+and tagged rollback images are retained separately. Review those against recovery
+needs rather than deleting them automatically.
 
 ## Deploy manually
 
-For an existing bridge-mode deployment, use the health-gated deployment
-helper with the verified digest:
+The following helper is for an existing bridge deployment **without a schema change**. It can automatically restart the old image without checking the database version. Do not use it for the v3 → v4 migration. For a same-schema update, use a verified digest:
 
 ```sh
 sh tools/deploy_release.sh \

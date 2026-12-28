@@ -20,7 +20,10 @@ ScrcpyGate 是基于 [scrcpy](https://github.com/Genymobile/scrcpy) 的自托管
 
 *本页截图来自实际运行的 ScrcpyGate。设备和视频流均为模拟数据，画面中的性能数值仅供演示。*
 
-`ReDawnGate` 的网关服务只使用 Go，独立的 OnePush 通知进程仍使用 Python。[旧站点升级与回退](docs/deployment/guide.zh.md#升级已有网关) · [Windows 隔离运行](server/PREVIEW.md)
+`ReDawnGate` 的网关服务只使用 Go，独立的 OnePush 通知进程仍使用 Python。[Windows 隔离运行](server/PREVIEW.md)
+
+> [!IMPORTANT]
+> **已有站点升级前**，请先[停服备份并核对迁移步骤](docs/deployment/guide.zh.md#升级已有网关)。新版启动或运行数据库管理命令时会把主库从 v3 升至 v4。原来用 GeoIP 限制访问的站点，须先在反向代理验证等效规则，再用旧版关闭地区限制。
 
 ## 快速开始
 
@@ -49,8 +52,8 @@ docker compose version
 | ![调整分辨率、帧率上限和目标码率](docs/assets/screenshots/zh-CN-quality.webp) | ![按角色配置工具栏和顶部状态栏](docs/assets/screenshots/zh-CN-mirror-admin.webp) |
 
 - **一起看，轮流操作。** 在「用户与权限」中按设备分配观看和控制权限，设置账号有效期。其他人可以在操作期间继续观看。
-- **从多台设备中找到需要关注的一台。** 在宫格中查看实时画面和连接状态，按设备申请控制。
-- **按网络和用途选择画质。** 调整画质预设和全屏偏好。静止画面下实际帧率可能远低于设定上限。
+- **同时查看多台设备。** 管理员可自定义[多窗口布局](docs/deployment/multiview.zh.md)，按设备申请控制。
+- **按网络和用途选择画质。** 调整[目标码率（最高 100 Mbps）](docs/deployment/configuration.zh.md#encoder)和全屏偏好。静止画面下实际帧率可能远低于设定上限。
 - **跟进自动化任务。** 接入 [ALAS++](#连接-alas) 后，可在工作台查看任务状态并打开原生面板。
 
 ## 连接 ALAS
@@ -86,12 +89,13 @@ flowchart LR
 | --- | --- |
 | 安装和连接设备 | [部署与使用指南](docs/deployment/guide.zh.md) · [Docker Compose](docs/deployment/guide.zh.md#docker-compose) · [独立 Docker 部署](docs/deployment/docker-run.zh.md) |
 | 了解投屏操作 | [键盘、鼠标和画面方向](docs/deployment/guide.zh.md#工作台操作) · [界面布局](docs/contributing/ui-layout.zh.md) |
-| 配置服务 | [环境变量与 YAML](docs/deployment/configuration.zh.md) · [反向代理](docs/deployment/guide.zh.md#安全与反向代理) |
+| 配置服务 | [环境变量与 YAML](docs/deployment/configuration.zh.md) · [投屏自动停止策略](docs/deployment/configuration.zh.md#投屏自动停止策略) |
+| 配置访问 | [网络访问](docs/deployment/configuration.zh.md#网络访问) · [访问明细与 IP 封禁](docs/deployment/configuration.zh.md#访问明细与-ip-封禁) · [反向代理](docs/deployment/guide.zh.md#安全与反向代理) |
 | 维护已有实例 | [备份与恢复](docs/deployment/guide.zh.md#备份与恢复) · [版本更新](docs/deployment/guide.zh.md#更新版本) · [常见问题](docs/deployment/guide.zh.md#常见问题) |
 | 参与开发 | [本地运行](docs/deployment/guide.zh.md#本地开发) · [贡献指南](CONTRIBUTING.md) · [持续集成与发布](docs/deployment/ci-cd.zh.md) |
 
 > [!IMPORTANT]
-> 恢复会替换数据目录。请另存 `.env` 和外部密钥。使用旧归档前请核对清单中是否包含 `config.yaml`、ADB 身份和投屏历史。
+> 恢复会替换数据目录。请另存 `.env` 和外部密钥。恢复前请核对归档清单中的 `webscrcpy.db`、`config.yaml`、本地加密密钥和 ADB 身份。
 
 ## 反馈与致谢
 

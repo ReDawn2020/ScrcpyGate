@@ -36,12 +36,27 @@ ssh -N -L 5000:127.0.0.1:5000 user@server
 
 ## 升级已有网关
 
-1. 停止写入，保留旧版本，并[备份](#备份与恢复)完整数据目录、`.env`、外部配置、匹配的加密密钥和 ADB 身份。使用 ALAS 时，替换旧版前还需按[旧站点升级](#旧站点升级)处理原托管实例。
-2. **非空数据库必须是 v3 结构。** 在一致的离线快照上执行 `sqlite3 -readonly /path/to/snapshot/webscrcpy.db 'PRAGMA user_version;'`，应输出 `3`。如有 WAL 文件，须与快照一并保留。不要手改版本号。如有旧版 `users.json` 待导入或数据库结构早于 v3，先用旧部署完成导入并升级至 v3，再停服另存一份快照。
-3. 沿用原数据挂载（默认 `./data` → `/app/data`）、密钥、端口和网络，移除旧网关的启动命令或入口覆盖，按[更新版本](#更新版本)从源码重建。同一数据目录只能运行一个网关。v3 库已有账号照常登录。恢复访问前检查 `/healthz`、登录、设备授权、ADB 和通知。
-4. 如需回退，先停止新网关，另存当前数据，再同时恢复**旧版本、升级前快照和匹配的密钥**。`e29f44f` 是本轮迁移前的双后端代码基线，不一定是你的原版本。不要让旧版直接打开升级后的在线数据库。
+> [!IMPORTANT]
+> 新版首次以可写方式打开 `webscrcpy.db` 时，会将主库从 **v3 升至 v4**。除了启动 Gate，运行 `ban-list`、`reset-admin` 等管理命令也可能触发升级。**先备份，再运行新版**。请用[隔离副本演练](../../server/PREVIEW.md#迁移演练与回退)，不要直接用在线数据试跑。
 
-Go 网关仅支持内置的登录工作量证明（PoW）验证，`device_metrics` 接口会返回指标不可用。
+1. **停写并保存完整快照。** 保留旧版本，[备份整个数据目录](#备份与恢复)（包括存在的 SQLite `-wal`、`-shm` 文件）、`.env`、外部配置、加密密钥和 ADB 身份。另存 ALAS 自身的配置，并在替换旧版前核对[旧站点升级](#旧站点升级)步骤。
+2. **检查快照。** 在离线副本上执行 `sqlite3 -readonly /path/to/snapshot/webscrcpy.db 'PRAGMA user_version;'`。结构正常的 v3 库会自动升级，v4 库可直接打开。若有待导入的 `users.json` 或非空库早于 v3，先用兼容的旧版本完成导入并升至 v3。高于 v4 的库须使用匹配版本。不要手改 `user_version`，也不要换空目录重新建号。
+3. **核对旧版 GeoIP 策略。** 检查旧库中的 `geo_mode`、运行参数覆盖和环境变量 `GEO_MODE`。仅接受未设置、`off` 或 `observe`。`enforce` 或无效值会阻止启动，临时设置 `GEO_ENFORCE_DISABLED` 也不例外。
+   - 如原来启用了地区限制或模式无效，先在反向代理或防火墙配置并验证等效规则和例外，确保不能绕过代理直连。**验证通过后**，再用**旧版**网关的 `geo-off` 命令关闭 v3 库中的地区限制，清除旧覆盖。
+   - 从 `.env` 和服务环境移除 `GEO_MODE`。新版不再提供 GeoIP 功能。[IP 封禁与来源白名单](configuration.zh.md#网络访问)仍生效，但不会按国家或地区判断。
+4. **准备新配置。** 从待部署的 YAML 副本中移除[已停用的运行参数](configuration.zh.md#旧版运行参数)。若改动过旧数据，停写后另存一份快照，不要覆盖原始备份。沿用原数据挂载（默认 `./data` → `/app/data`）、密钥、端口和网络，移除旧网关的启动命令或入口覆盖，按[更新版本](#更新版本)从本分支源码重建。同一数据目录只能运行一个网关。
+5. **验收后再恢复访问。** 检查 `/healthz`、原账号登录、允许和拒绝的来源、设备授权、ADB、投屏、原生 ALAS 绑定及通知。刷新已打开的工作台。首次探测编码能力时会重新填充主库的 `codec_cache` 表。兼容接口 `device_metrics` 仍返回指标不可用。
+
+主库迁移在一个 SQLite 事务中完成。迁移出错时事务回滚；若迁移已提交，后续启动失败**不会**撤销升级。全新安装直接使用 v4。
+
+| 升级结果 | 主库数据 |
+| --- | --- |
+| 保留 | 账号、会话、设备授权、网络策略、IP 封禁、ALAS 绑定和凭据、OnePush 配置、审计链、访问明细及仍在使用的登录工作量证明状态 |
+| 移除 | 个人观看历史、已停用的登录挑战、按 IP 汇总的访问统计、地区字段、审计告警及废弃设置 |
+
+升级不会导入、改写或删除旧的 `codec-cache.db`、`mirror-history.sqlite3` 或 MMDB 文件。请连同原始备份保留，以备回退。
+
+**升级和回退都要配套更换程序与静态资源。** 旧程序可能依赖新版已删除的脚本。回退时先停新网关并另存当前数据，再同时恢复**旧程序及静态资源、升级前完整快照、配置和匹配的密钥**。不要让旧版直接打开 v4 库。
 
 ## 连接设备
 
@@ -65,6 +80,8 @@ Go 网关仅支持内置的登录工作量证明（PoW）验证，`device_metric
 画质预设中的帧率上限和目标码率是编码参数。实际帧率和码率会随画面变化及设备能力波动，静止画面下帧率可能很低。选择 720p 等画质档位时，画面仍保持设备原有的宽高比。
 
 停止自己的观看不会中断其他人。只有管理员可以停止整台设备的共享投屏，即使普通用户已取得控制权也不例外。多台设备的控制方式见[多窗口投屏](multiview.zh.md)。
+
+排查画面问题时，管理员可在单画面工作台打开「投屏记录」，在当前浏览器记录事件并导出 JSON。网关不会收集其他观看端的诊断记录或保存诊断历史。服务端事件请查看「日志审计 → 运行日志」。分享前先隐去敏感信息，字段含义见[触控取样与链路导出](touch-and-media-diagnostics.zh.md)。
 
 ## 连接 ALAS
 
@@ -182,7 +199,7 @@ docker compose -f compose.host.yaml up -d --pull never --wait
 - 反向代理需支持 HTTPS 和 WebSocket 升级。根据实际对外网址设置 `PUBLIC_BASE_URL`、`ALLOWED_HOSTS` 和 `ALLOWED_ORIGINS`。
 - 使用 HTTPS 时设置 `SESSION_COOKIE_SECURE=true`。启用 `TRUST_PROXY` 时，`TRUSTED_PROXY_IPS` 仅填写应用实际看到的可信代理地址。
 - 参考[反向代理最小配置](configuration.zh.md#反向代理最小配置)，在部署目录执行 `./deploy.sh --check-production` 检查 `.env`。
-- 地域限制建议先用观察模式验证。强制执行时，地域数据库不可用或过期可能导致访问被拒绝。
+- 在[网络访问](configuration.zh.md#网络访问)核对来源 IP、HTTP 范围和生效的白名单，通过[访问明细与 IP 封禁](configuration.zh.md#访问明细与-ip-封禁)排查被拒请求。登录验证使用内置工作量证明（PoW）。
 
 ## 日常维护
 
@@ -200,19 +217,21 @@ docker compose -f compose.host.yaml up -d --pull never --wait
 ### 备份与恢复
 
 > [!IMPORTANT]
-> **请单独保存 `.env`、外部密钥和自定义路径的配置文件。** 恢复会替换整个数据目录。旧归档可能缺少 YAML 配置、ADB 身份或投屏历史，恢复前请核对 `MANIFEST`。
+> **请单独保存 `.env`、外部密钥和自定义路径的配置文件。** 恢复会替换整个数据目录。旧归档可能缺少 YAML 配置、加密密钥或 ADB 身份，恢复前请核对 `MANIFEST`。
 
-归档包含主库 `webscrcpy.db`，并在文件存在时保存投屏历史库 `mirror-history.sqlite3`、`config.yaml`、`.alas-token-encryption-key`、地域库下载配置，以及容器内的 `.android/adbkey` 和 `.android/adbkey.pub`。备份含有敏感信息，请限制访问并在其他主机上保留副本。使用宿主机 ADB 服务时，需单独备份宿主机的身份文件。
+新版网关只使用 `webscrcpy.db`。脚本归档还会保存已有的 `config.yaml`、`.alas-token-encryption-key` 及容器内的 `.android/adbkey`、`.android/adbkey.pub`。若目录中有旧版 `mirror-history.sqlite3` 和 GeoIP 私有配置，脚本也会打包以备回退。归档**不等同于完整目录快照**。请限制访问并在其他主机上保留副本。使用宿主机 ADB 服务时，需单独备份宿主机的身份文件。
 
-在线备份会逐库创建快照。任一快照或传输失败时，命令都会中止，保留旧备份。如果需要两个数据库对应同一时刻，请先停止所有写入进程再备份。
+在线备份使用 SQLite 快照。快照或传输失败时，命令中止并保留旧备份。升级数据库结构前，请停止所有写入进程，另存整个数据目录，包含归档清单以外的文件。
 
-恢复前先核对归档和校验和，并另外保存当前数据与配置。执行 `./deploy.sh --restore /path/to/backup.tar.gz` 时，将示例路径替换为实际归档路径。如需先放回 YAML 配置，请加上 `--no-restart`，恢复配置后再启动服务。`--data-only` 只用于服务已停止时；它会检查 Docker 中是否还有写入进程，即使复制失败也不会启停服务。确认配置及设备访问正常后再清理旧副本。
+**手动备份需另存。** `--backup` 创建的归档即使是 v3 库也计入保留份数。除非显式跳过备份，`--update` 会将 v3 库自动备份为 `scrcpygate-pre-update-*.tar.gz`，不参与常规清理，可用 `./deploy.sh --list-backups` 查找。v4 库的自动备份仍按常规规则清理。
+
+恢复前先核对归档和校验和，并另外保存当前数据与配置。执行 `./deploy.sh --restore /path/to/backup.tar.gz` 时，将示例路径替换为实际归档路径。如需先放回 YAML 配置，请加上 `--no-restart`，恢复配置后再启动服务。`--data-only` 只用于服务已停止时；它会检查 Docker 中是否还有写入进程，即使复制失败也不会启停服务。脚本会把原目录保留为 `<data>.pre-restore-<stamp>-<pid>`，使用 `--data-only` 也一样。请像保护备份一样限制该目录的访问，确认配置及设备访问正常后再处理旧副本。
 
 ### 更新版本
 
 源码部署请先按[升级已有网关](#升级已有网关)完成准备，再更新 `ReDawnGate` 源码。从固定远端镜像切到本地构建时，请先备份 `.env`，再从 `.env` 和当前 Shell 中移除旧的 `SCRCPYGATE_IMAGE` 和 `SCRCPYGATE_UPDATE_IMAGE` 覆盖。随后在原项目中执行 `./deploy.sh --build-from-source`。手动使用 Compose 时重新构建，沿用原网络和挂载执行 `up`。
 
-`./deploy.sh --update --image IMAGE_REFERENCE` 仅用于已确认兼容的预构建镜像，不会重建本地源码。脚本会检查服务健康状态，新镜像启动失败时会尝试恢复旧镜像。
+`./deploy.sh --update --image IMAGE_REFERENCE` 仅用于已确认兼容的预构建镜像，不会重建本地源码。请使用当前的[更新脚本](ci-cd.zh.md#更新现有-bridge-部署)。脚本会在切换镜像前读取主库版本，若启动失败，**只有能确认库版本未变时才尝试恢复旧镜像**。切换后库版本已变或无法确认时，需人工恢复（退出码 3）。
 
 旧部署请先替换一次 `deploy.sh`，仅拉取镜像不会升级宿主机上的脚本。更新时会显示版本、端口和重建计划。对于可识别的官方旧版 bridge 模板，若目标镜像声明 UDP 5001，脚本会备份并补齐 WebRTC 映射，沿用自定义 UDP 地址和端口。自定义模板需手动核对。镜像相同但缺少标准映射时也会重建，投屏会短暂中断。端口已发布仅代表 Docker 映射已生效，公网连通性需另行验证。
 
@@ -227,7 +246,7 @@ docker compose -f compose.host.yaml up -d --pull never --wait
 | 手机一直离线 | 检查 ADB 地址、设备授权和容器网络连通性。USB 模式还需检查宿主机 ADB 服务和设备序列号。 |
 | 通过代理能打开页面，但无法投屏 | 检查 WebSocket 升级配置，并核对访问来源的协议、域名和端口。 |
 | 容器无法写入 `/app/data` | 按[镜像实际的运行用户和组](#docker-compose)核对挂载目录的写入权限。 |
-| 地域规则阻止管理员访问 | 在宿主机执行 `./deploy.sh --geo-off`，再检查访问规则和地域数据库状态。 |
+| 升级提示旧版 GeoIP 策略未关闭 | 按[升级清单](#升级已有网关)验证替代规则，用旧版关闭地区限制，移除 `GEO_MODE` 后重试。 |
 
 ## 本地开发
 
@@ -238,7 +257,7 @@ devdir=$(mktemp -d) || exit 1
 go -C server build -mod=readonly -o "$devdir/scrcpygate" ./cmd/scrcpygate &&
 env -i PATH="$PATH" HOME="$devdir" WEB_SCRCPY_DATA_DIR="$devdir/data" \
   WEB_SCRCPY_INTERNAL_BIND=127.0.0.1 WEB_SCRCPY_INTERNAL_PORT=15000 \
-  GEO_UPDATE_ENABLED=false ADB_AUTOCONNECT=false SG_RTC_ENABLED=false \
+  ADB_AUTOCONNECT=false SG_RTC_ENABLED=false \
   "$devdir/scrcpygate" serve
 ```
 

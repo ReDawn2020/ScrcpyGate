@@ -96,7 +96,7 @@ docker exec scrcpygate sh -c 'if [ -d /tmp/.android ]; then test ! -e /app/data/
 或在设备上重新授权。复用宿主 ADB server 时不需要此迁移。
 全新安装时 Go 服务会在启动时配置本地加密密钥；已有加密数据应恢复原 [ALAS 和 OnePush 密钥](configuration.zh.md#alas-与-onepush-密钥)。`PUBLIC_BASE_URL` 使用 HTTPS 时自动启用 Secure Cookie。
 
-替换旧容器前，请先按[迁移清单](guide.zh.md#升级已有网关)停写并保留原镜像、数据快照、ADB 密钥和环境配置。如需导入旧版 `users.json` 或将更早的非空库升级到 v3，请先用旧部署完成。
+替换旧容器前，请先按[迁移清单](guide.zh.md#升级已有网关)停写并保留原镜像、整个数据目录的快照、加密密钥、ADB 身份和环境配置。如需导入旧版 `users.json` 或将更早的非空库升级到 v3，请先用旧部署完成。原来使用 GeoIP 限制访问的站点，先在反向代理配置并验证等效规则，再用旧版关闭原策略，从 `docker run` 和环境文件移除 `GEO_MODE`。新镜像首次以可写方式打开 `webscrcpy.db` 时，会在一个事务中将主库从 v3 升至 v4。
 
 ```sh
 docker logs -f scrcpygate            # 跟踪日志
