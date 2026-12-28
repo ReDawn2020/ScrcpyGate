@@ -354,7 +354,7 @@
 
   function invalidateReadCache() {
     // A successful mutation can change devices, permissions, quality, ALAS,
-    // alerts, or dashboard aggregates. Do not keep stale snapshots for their
+    // bans, or dashboard aggregates. Do not keep stale snapshots for their
     // normal TTL after the user has just saved a change.
     readCacheEpoch += 1;
     recentGets.clear();
@@ -459,7 +459,43 @@
     return call(name, options);
   }
 
+  // Treat user-controlled values as text, including formulas preceded by whitespace.
+  function csvCell(value) {
+    if (value && typeof value === 'object') {
+      try { value = JSON.stringify(value); } catch (e) { value = String(value); }
+    }
+    var text = String(value == null ? '' : value);
+    if (/^(?:\s*[=+\-@]|[\t\r\n])/.test(text)) text = "'" + text;
+    return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+  }
+
+  // Keep UTF-8 and column order consistent across access, audit and runtime logs.
+  function toCsv(columns, records) {
+    var rows = [columns.map(csvCell).join(',')];
+    records.forEach(function (row) {
+      rows.push(columns.map(function (key) { return csvCell(row[key]); }).join(','));
+    });
+    return '\ufeff' + rows.join('\r\n');
+  }
+
+  function saveBlob(blob, filename) {
+    var link = document.createElement('a');
+    var url = URL.createObjectURL(blob);
+    try {
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+    } finally {
+      link.remove();
+      // Give the browser time to start reading the download before revocation.
+      window.setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+    }
+  }
+
   window.ScrcpyGateApi = {
+    toCsv: toCsv,
+    saveBlob: saveBlob,
     request: request,
     backgroundGet: backgroundGet,
     clearBackground: clearBackground,

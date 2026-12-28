@@ -316,21 +316,13 @@
       "path": "/api/admin/logs",
       "method": "GET"
     },
-    "access.summary": {
-      "path": "/api/admin/access/summary",
-      "method": "GET"
-    },
     "access.records": {
       "path": "/api/admin/access/records",
       "method": "GET"
     },
-    "access.hints": {
-      "path": "/api/admin/access/hints",
-      "method": "GET"
-    },
-    "access.status": {
-      "path": "/api/admin/access/status",
-      "method": "GET"
+    "access.settings.update": {
+      "path": "/api/admin/settings",
+      "method": "PUT"
     },
     "ban.list": {
       "path": "/api/admin/ip-bans",
@@ -355,14 +347,6 @@
     "logs.audit.detail": {
       "path": "/api/admin/logs/:id",
       "method": "GET"
-    },
-    "alerts.list": {
-      "path": "/api/admin/alerts",
-      "method": "GET"
-    },
-    "alerts.resolve": {
-      "path": "/api/admin/alerts/:id/resolve",
-      "method": "POST"
     },
     "admin.dashboard.snapshot": {
       "path": "/api/admin/dashboard/snapshot",

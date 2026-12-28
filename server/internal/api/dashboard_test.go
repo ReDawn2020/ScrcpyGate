@@ -8,21 +8,24 @@ import (
 	"testing"
 )
 
-// TestHTTPAlerts keeps a redacted route in the audit log and actionable failures in the dashboard.
-func TestHTTPAlerts(t *testing.T) {
+// HTTP failures remain searchable by redacted route, without a second alert pipeline.
+func TestHTTPFailuresDoNotCreateAuditAlerts(t *testing.T) {
 	s, db := fixture(t)
 	sid, key := adminSession(t, s)
-	w := call(s, "GET", "/api/admin/ip-bans/invalid-example/events", "", sid, key)
+	w := call(s, "GET", "/api/admin/ip-bans/not-an-ip/events?ip=invalid-example", "", sid, key)
 	if w.Code != 400 {
 		t.Fatal(w.Code)
 	}
 	call(s, "GET", "/api/admin/unknown", "", sid, key)
-	w = call(s, "GET", "/api/admin/alerts", "", sid, key)
-	var result M
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || len(result["items"].([]any)) != 1 || strings.Contains(w.Body.String(), "invalid-example") {
-		t.Fatal("incorrect alert list")
+	if w = call(s, "GET", "/api/admin/alerts", "", sid, key); w.Code != 404 {
+		t.Fatalf("alert endpoint still available: %d", w.Code)
 	}
-	row := result["items"].([]any)[0].(M)
+	w = call(s, "GET", "/api/admin/logs?action=http_operation&outcome=denied&keyword=http_400", "", sid, key)
+	var result M
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || len(result["logs"].([]any)) != 1 || strings.Contains(w.Body.String(), "invalid-example") || strings.Contains(w.Body.String(), "not-an-ip") {
+		t.Fatal("incorrect or unredacted audit event", w.Code, w.Body)
+	}
+	row := result["logs"].([]any)[0].(M)
 	if row["action"] != "http_operation" || row["reason"] != "http_400" || row["target_id"] != "/api/admin/ip-bans/{ip}/events" || row["target_type"] != "route" {
 		t.Fatal(row)
 	}
@@ -31,25 +34,20 @@ func TestHTTPAlerts(t *testing.T) {
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &dashboard) != nil {
 		t.Fatal(w.Code)
 	}
-	alert := dashboard["alerts"].(M)["items"].([]any)[0].(M)
-	if alert["alertId"] != row["event_id"] || alert["logUrl"] != row["log_url"] || alert["level"] != "warning" {
-		t.Fatal("missing dashboard aliases")
-	}
-	var count int
-	if err := db.QueryRow("SELECT count(*) FROM audit_log WHERE reason='http_404'").Scan(&count); err != nil || count != 1 {
-		t.Fatal(count, err)
+	if dashboard["alerts"] != nil || dashboard["attention"] == nil {
+		t.Fatal("unexpected dashboard attention contract")
 	}
 	if !s.events.Barrier(t.Context()) || audit.Verify(t.Context(), db)["ok"] != true {
 		t.Fatal("integrity")
 	}
 }
 
-// TestDashboardAndAudit exercises the admin gate, log barrier, alert resolution and integrity check.
+// TestDashboardAndAudit exercises the admin gate, log barrier, exports and integrity check.
 func TestDashboardAndAudit(t *testing.T) {
 	s, db := fixture(t)
 	sid, key := adminSession(t, s)
 	user, _ := addViewer(t, s)
-	for _, path := range []string{"dashboard/snapshot", "overview", "overview/alas", "logs", "alerts", "logs/facets"} {
+	for _, path := range []string{"dashboard/snapshot", "overview", "overview/alas", "logs", "logs/facets", "access/records", "ip-bans"} {
 		if w := call(s, "GET", "/api/admin/"+path, "", user, ""); w.Code != 403 {
 			t.Fatal(path, w.Code)
 		}
@@ -76,15 +74,15 @@ func TestDashboardAndAudit(t *testing.T) {
 	if meta["http_method"] != "POST" || meta["http_status_code"] != float64(403) {
 		t.Fatal("event context", meta)
 	}
-	if logs["page"].(M)["total"] != float64(1) {
+	if logs["page"].(M)["total"] != float64(1) || logs["summary"] != nil {
 		t.Fatal(logs)
 	}
 	id := logs["logs"].([]any)[0].(M)["event_id"].(string)
 	if read("GET", "logs/"+id, "")["event"].(M)["metadata"] == nil {
 		t.Fatal("metadata")
 	}
-	if read("POST", "alerts/"+id+"/resolve", "{}")["alert"].(M)["handled"] != true {
-		t.Fatal("resolve")
+	if w := call(s, "POST", "/api/admin/alerts/"+id+"/resolve", "{}", sid, key); w.Code != 404 {
+		t.Fatalf("alert resolution still available: %d", w.Code)
 	}
 	if read("POST", "logs/export", `{"format":"json","actor":"viewer","category":"dev"}`)["exported_count"] != float64(1) {
 		t.Fatal("export")

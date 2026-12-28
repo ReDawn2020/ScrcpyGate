@@ -54,12 +54,15 @@ def check(port, password, *, setup=False):
     assert "settings" in json.loads(request("/api/admin/settings"))
     policy = json.loads(request("/api/admin/network-access"))
     assert "scope" in policy and "alas_hosts" in policy["allowlists"]
+    records = json.loads(request("/api/admin/access/records"))
+    assert records["enabled"] is False and records["items"] == []
+    assert "stats" not in records and "hints" not in records
     assert "entries" in json.loads(request("/api/admin/runtime-logs"))
     assert "snapshot" in json.loads(request("/api/admin/logs/storage"))
     alas = json.loads(request("/api/admin/alas"))
     assert alas["ok"] and "settings" in alas and "status" in alas
     request("/api/auth/logout", {})
-    print("ScrcpyGate OK: health, login, admin, PoW, settings, network policy, logs, ALAS settings, logout")
+    print("ScrcpyGate OK: health, login, admin, PoW, settings, network policy, access logging off, logs, ALAS settings, logout")
 
 
 def main():

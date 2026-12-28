@@ -85,11 +85,8 @@ DELETE /api/admin/devices/{device_id}
 GET /api/admin/permissions
 PUT /api/admin/permissions
 PUT /api/admin/users/{username}/permissions
-GET /api/admin/access/summary
 GET /api/admin/access/records
 POST /api/admin/access/export
-GET /api/admin/access/status
-GET /api/admin/access/hints
 GET /api/admin/network-access
 PUT /api/admin/network-access
 GET /api/admin/ip-bans
@@ -137,8 +134,6 @@ GET /api/admin/workbench
 PUT /api/admin/workbench
 POST /api/admin/workbench/reset
 GET /api/admin/logs
-GET /api/admin/alerts
-POST /api/admin/alerts/{event_id}/resolve
 POST /api/admin/logs/export
 GET /api/admin/logs/storage
 POST /api/admin/logs/cleanup
