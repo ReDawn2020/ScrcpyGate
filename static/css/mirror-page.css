@@ -1337,6 +1337,8 @@
       background:var(--c-surface); color:var(--c-text-faint); text-decoration:none; font-size:11px; line-height:16px;
     }
     .mg-alas-item[href]:hover { background:var(--c-surface-hover); border-color:var(--brand-400); }
+    .mg-alas-item[aria-current="true"] { background:color-mix(in srgb,var(--brand-500) 13%,var(--c-surface)); border-color:var(--brand-500); }
+    .mg-alas-item[aria-current="true"] :is(.mg-alas-name,.mg-alas-task) { color:var(--brand-500); }
     .mg-alas-item:focus-visible { outline:2px solid var(--brand-500); outline-offset:-2px; }
     .mg-alas-name, .mg-alas-task { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .mg-alas-name { color:var(--c-text-strong); font-size:13px; font-weight:600; }
@@ -1363,10 +1365,13 @@
     @media (max-width:640px), (pointer:coarse) {
       .mirror-grid { --grid-control-height:44px; }
     }
-    .app.is-grid .mirror-panel,
-    .app.is-grid .ctrl-dock,
-    .app.is-grid .status-pill,
-    .app.is-grid .fullscreen-dock-toggle { display:none; }
+    .app:is(.is-grid,.is-alas) :is(.mirror-panel,.ctrl-dock,.status-pill,.fullscreen-dock-toggle),
+    #mirror-grid[hidden], #alas-inline[hidden] { display:none; }
+    #alas-inline {
+      display:flex; width:100%; flex:1 1 0; min-height:0; overflow:hidden;
+      background:var(--c-surface); border:1px solid var(--c-border); border-radius:12px;
+    }
+    #alas-inline-frame { display:block; width:100%; height:100%; border:0; }
     @media (max-width:640px){
       /* 触屏：按钮抬到 44px 最小点击区（Apple Copy 触控目标规范）。 */
       .mg-btn { height:44px; padding:0 14px; font-size:12.5px; }
@@ -1975,7 +1980,7 @@
     .app .topnav { gap:10px; }
     .app .topnav-left { flex:none; }
     .app .topnav .view-switch-btn { min-width:0; white-space:nowrap; }
-    .app:not(.is-grid) .mg-toolbar, .app.is-grid #fullscreen-dock-toggle, #mg-controls-home:empty { display:none; }
+    .app:not(.is-grid) .mg-toolbar, .app:is(.is-grid,.is-alas) #fullscreen-dock-toggle, #mg-controls-home:empty { display:none; }
     .mg-toolbar {
       display:flex; align-items:center; gap:8px; flex:1; min-width:0; white-space:nowrap;
       container:console / inline-size;

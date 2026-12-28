@@ -51,6 +51,9 @@ def check_grid_layout(browser):
       }
       if (doc.querySelector('[data-view=single]') || !doc.querySelector('#sidebar #mg-add-device'))
         throw Error('unexpected device navigation');
+      const frame = doc.querySelector('#workspace #alas-inline[hidden] > #alas-inline-frame');
+      if (!frame || frame.hasAttribute('src') || !doc.querySelector('#sidebar #mg-alas-list'))
+        throw Error('ALAS must start as an unloaded inline workspace');
       const section = doc.getElementById('mirror-grid');
       section.hidden = false;
       document.querySelector('.workspace').appendChild(section);
