@@ -95,16 +95,6 @@
     return Array.isArray(value) ? value : [];
   }
 
-  function allowedDownloadOrigins() {
-    var out = [];
-    ['allowedDownloadOrigins', 'allowedExportOrigins', 'downloadAllowedOrigins'].forEach(function (key) {
-      var value = config()[key];
-      if (typeof value === 'string') value = [value];
-      if (Array.isArray(value)) out = out.concat(value);
-    });
-    return out;
-  }
-
   function normalizeOrigin(origin) {
     try {
       return new URL(String(origin), window.location.origin).origin;
@@ -121,20 +111,6 @@
     var allowed = allowedApiOrigins().map(normalizeOrigin).filter(Boolean);
     if (allowed.indexOf(url.origin) === -1) {
       throw createError('API_ORIGIN_NOT_ALLOWED', '接口来源未被允许：' + url.origin);
-    }
-  }
-
-  function safeDownloadUrl(raw) {
-    var value = String(raw == null ? '' : raw).trim();
-    if (!value || value === '#') return '';
-    try {
-      var url = new URL(value, window.location.origin);
-      if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
-      if (url.origin === window.location.origin) return url.href;
-      var allowed = allowedDownloadOrigins().map(normalizeOrigin).filter(Boolean);
-      return allowed.indexOf(url.origin) >= 0 ? url.href : '';
-    } catch (error) {
-      return '';
     }
   }
 
@@ -305,6 +281,14 @@
           throw createError(responseCode, message, {
             status: response.status, retryAfterMs: retryMs, payload: payload
           });
+        }
+        // Older gateways return a Base64 envelope even when the page requests ZIP bytes.
+        if (options.accept === 'application/zip' && payload?.encoding === 'base64' && typeof payload.content === 'string') {
+          const chunks = [];
+          for (let i = 0; i < payload.content.length; i += 65536) {
+            chunks.push(Uint8Array.from(window.atob(payload.content.slice(i, i + 65536)), c => c.charCodeAt(0)));
+          }
+          return new Blob(chunks, {type:'application/zip'});
         }
         if (cacheTtl && requestEpoch === readCacheEpoch) {
           recentGets.set(requestKey, { at: Date.now(), payload: clonePayload(payload) });
@@ -511,7 +495,6 @@
     isConfigured: function (name) { return !!handlers[name] || !!routeConfig(name)?.path; },
     list: payloadList,
     errorMessage: errorMessage,
-    safeDownloadUrl: safeDownloadUrl,
     configuration: config
   };
 })(window, document);

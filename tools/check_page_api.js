@@ -111,3 +111,21 @@ test('the mirror inbox localizes live notices and sends numeric read IDs without
     ['/api/notifications/read','POST','{"all":true}']
   ]);
 });
+
+// A localized warning must not hide a failed event or rewrite the exported record.
+test('audit labels follow the locale and the strongest event signal', () => {
+  let lang = 'zh-CN';
+  const window = {ScrcpyGateI18n:{getLang:() => lang}};
+  vm.runInNewContext(fs.readFileSync(require.resolve('../static/shared/audit-mapping.js'),'utf8'), {window});
+  const labels = window.ScrcpyGateDashboard;
+  const event = Object.freeze({action:'mirror_start',severity:'error',outcome:'success',reason:'device_offline'});
+  assert.equal(labels.title(event),'设备离线');
+  assert.equal(labels.resultClass(event),'fail');
+  assert.equal(labels.resultLabel(event),'失败');
+  lang = 'en-US';
+  assert.equal(labels.title(event),'Device offline');
+  assert.equal(labels.runtimeEventLabel('http.request'),'HTTP request');
+  assert.equal(labels.resultClass({action:'login',outcome:'success'}),'success');
+  assert.equal(labels.resultClass({severity:'warning',outcome:'success'}),'denied');
+  assert.equal(event.outcome,'success');
+});

@@ -57,7 +57,7 @@ test('CSV quotes delimiters, line breaks and object fields and neutralizes sprea
   assert.equal(api.toCsv(['metadata'], [{ metadata: { a: 1 } }]), '\ufeffmetadata\r\n"{""a"":1}"');
 });
 
-test('download removes its temporary link before delayed Blob revocation and rejects foreign URLs', () => {
+test('downloads use only a local Blob URL and revoke it after removing the link', () => {
   const { api, downloads, timers, revoked } = client();
   api.saveBlob(new Blob(['test']), 'logs.txt');
   assert.equal(downloads[0].href, 'blob:local');
@@ -67,8 +67,7 @@ test('download removes its temporary link before delayed Blob revocation and rej
   assert.ok(timers[0].delay > 0);
   timers[0].fn();
   assert.deepEqual(revoked, ['blob:local']);
-  assert.equal(api.safeDownloadUrl('https://external.test/logs'), '');
-  assert.equal(api.safeDownloadUrl('javascript:alert(1)'), '');
+  assert.doesNotMatch(source('shared/logs-page.js'), /downloadUrl|safeDownloadUrl|window\.open\(/);
 });
 
 test('direct ban and access settings routes retain methods, CSRF and IP encoding', async () => {

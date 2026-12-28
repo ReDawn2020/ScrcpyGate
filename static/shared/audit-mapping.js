@@ -674,23 +674,5 @@
     }
   };
 
-  // Explicit aliases keep the split owner compatible with the historical
-  // dashboard vocabulary while exposing the new fixed audit-mapping API.
-  mapping.actionKey = action;
-  mapping.category = category;
-  mapping.reason = reasonLabel;
-  mapping.result = result;
-  mapping.resultLabel = resultLabel;
-  mapping.resultClass = resultClass;
-  mapping.severity = severity;
-  mapping.isAlert = isAlertRecord;
-  mapping.readableText = readableText;
-
-  var owner = Object.freeze(mapping);
-  global.ScrcpyGateAuditMapping = owner;
-  // Pages that still include the legacy dashboard asset get the same object;
-  // the compatibility proxy is deliberately not replaced.
-  if (!global.ScrcpyGateDashboard || global.ScrcpyGateDashboard.__auditCompatibilityProxy === true) {
-    global.ScrcpyGateDashboard = owner;
-  }
+  global.ScrcpyGateDashboard = Object.freeze(mapping);
 })(window);

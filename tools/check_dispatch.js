@@ -81,21 +81,40 @@ test('only a current workbench snapshot can change the cached principal', async 
   assert.deepEqual(changes, ['owner', 'next']);
 });
 
+test('logs use direct routes without loading the workbench or dashboard adapter', async () => {
+  const {api, requests} = client('logs');
+  assert.doesNotMatch(scripts['logs.html'].join(' '), /v2-adapter|dashboard-state|admin-dashboard/);
+  for (const [name, path, method] of [
+    ['list','runtime-logs','GET'], ['audit','logs','GET'], ['audit.facets','logs/facets','GET'],
+    ['audit.detail','logs/event%2F42','GET'], ['export','logs/export','POST'],
+    ['integrity','logs/integrity-check','POST'], ['storage','logs/storage','GET'],
+    ['cleanup','logs/cleanup','POST'], ['retention','settings','GET'], ['retention.update','settings','PUT']
+  ]) {
+    await api.configured('logs.' + name, {params:{id:'event/42'}});
+    assert.equal(requests.at(-1).path, '/api/admin/' + path);
+    assert.equal(requests.at(-1).method, method);
+  }
+});
+
 test('log export accepts ZIP bytes and legacy JSON without treating errors as downloads', async () => {
   const bytes = new Uint8Array([80,75,255,0]);
-  const {api, window, requests} = client('logs', ({headers}) => {
+  const {api, window, requests} = client('logs', ({headers,method,path}) => {
+    assert.equal(method, 'POST');
+    assert.match(path, /^\/api\/admin\/logs\/export-full\?runtime_only=(true|false)$/);
+    assert.equal(headers.get('X-CSRF-Token'), 'initial');
     assert.equal(headers.get('Accept'), 'application/zip');
     if (requests.length === 1) return new Response(bytes, {headers:{'Content-Type':'application/zip'}});
     if (requests.length === 2) return {encoding:'base64',content:Buffer.from(bytes).toString('base64')};
     return Response.json({error:'export_busy'}, {status:409});
   });
   window.atob = atob;
+  const download = runtime_only => api.configured('logs.export.full', {query:{runtime_only}, body:{}, accept:'application/zip'});
   for (const runtime_only of [true, false]) {
-    const result = await api.configured('logs.export.full', {query:{runtime_only}});
-    assert.deepEqual(new Uint8Array(await result.blob.arrayBuffer()), bytes);
-    assert.equal(result.filename, runtime_only ? 'scrcpygate-logs-runtime.zip' : 'scrcpygate-logs-full.zip');
+    const blob = await download(runtime_only);
+    assert.deepEqual(new Uint8Array(await blob.arrayBuffer()), bytes);
+    assert.equal(blob.type, 'application/zip');
   }
-  await assert.rejects(api.configured('logs.export.full'), e => e.detail.status === 409);
+  await assert.rejects(download(true), e => e.detail.status === 409);
 });
 
 test('a direct route cannot shadow a local operation, even through a legacy shortcut', async () => {
