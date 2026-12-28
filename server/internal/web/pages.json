@@ -100,7 +100,7 @@
       "path": "/api/devices/:deviceId/mirror/start",
       "method": "POST"
     },
-    "sessions.stop": {
+    "devices.stop": {
       "path": "/api/devices/:deviceId/mirror/stop",
       "method": "POST"
     },
@@ -120,7 +120,7 @@
       "path": "/api/devices/:deviceId/control/takeover",
       "method": "POST"
     },
-    "sessions.control.release": {
+    "devices.release": {
       "path": "/api/devices/:deviceId/control/release",
       "method": "POST"
     },

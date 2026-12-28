@@ -990,6 +990,8 @@
     '任务目录无效，请刷新后重试。': 'Invalid task list. Refresh and try again.',
     '任务不在当前目录中，请刷新后重试': 'Task not found in the current list. Refresh and try again.',
     '可见性或连接已更改，请刷新后重试。': 'Task visibility or the connection changed. Refresh and try again.',
+    '未能释放控制权，请刷新后重试': 'Control was not released. Refresh and try again.',
+    '控制权已释放': 'Control released', '投屏会话已停止': 'Casting stopped',
     '任务可见性暂不可用，请检查连接后重试。': 'Task visibility is unavailable. Check the connection and try again.',
     '可见': 'Visible', '受限': 'Restricted',
     '已开启': 'On', '已隐藏': 'Hidden',

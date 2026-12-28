@@ -5933,36 +5933,18 @@
   }
 
   function handlerSessionsStop(opts) {
-    var generation = watchBindingGeneration;
     var params = (opts && opts.params) || {};
     var deviceId = params.deviceId || (opts && opts.body && opts.body.deviceId) || state.deviceId;
-    var clientId = params.clientId || params.client_id || (opts && opts.body && (opts.body.clientId || opts.body.client_id));
-    if (clientId) {
-      if (!deviceId) return Promise.reject(unsupportedError('缺少观看会话所属设备'));
-      return apiPost('/api/admin/devices/' + encodeURIComponent(deviceId) + '/viewers/' + encodeURIComponent(clientId) + '/disconnect', {})
-        .then(function (payload) {
-          if (generation === watchBindingGeneration) clearCurrentSession(deviceId, clientId);
-          return payload || { ok: true };
-        });
-    }
     if (!deviceId) return Promise.reject(unsupportedError('请先选择设备'));
-    var stopDevice = params.admin === true || (opts && opts.body && opts.body.stopDevice === true);
-    var endpoint = '/api/devices/' + encodeURIComponent(deviceId) + (stopDevice ? '/mirror/stop' : '/mirror/stop-self');
-    var body = stopDevice ? {} : {
-      client_id: state.session && state.session.client_id || '',
-      viewer_token: state.viewerToken || ''
-    };
+    if (state.deviceId && String(deviceId) !== String(state.deviceId)) return Promise.resolve({ ok: true, stale: true });
+    // Only detach this viewer. Device-wide actions belong to the admin HTTP routes.
+    var clientId = state.session && state.session.client_id;
+    var pending = clientId || state.viewerToken
+      ? handlerViewerStop({ body: { deviceId: deviceId, clientId: clientId, viewerToken: state.viewerToken } })
+      : Promise.resolve({ ok: true });
     // Cancel pending starts immediately. A late stop response must not detach the next viewer.
-    if (!stopDevice) {
-      if (state.deviceId && String(deviceId) !== String(state.deviceId)) return Promise.resolve({ ok: true, stale: true });
-      var pending = body.client_id || body.viewer_token ? apiPost(endpoint, body) : Promise.resolve({ ok: true });
-      resetWatchBinding();
-      return pending;
-    }
-    return apiPost(endpoint, body).then(function (payload) {
-      if (generation === watchBindingGeneration) clearCurrentSession(deviceId, '');
-      return payload || { ok: true };
-    });
+    resetWatchBinding();
+    return pending;
   }
 
   // 宫格视图专用：只申请观看令牌 / 只结束自己的观看，不触碰单画面会话状态。
