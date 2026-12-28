@@ -2028,11 +2028,7 @@
     },
     'logs.integrity': handlerLogsIntegrity,
     'notifications.list': handlerNotificationsList,
-    'notifications.markRead': handlerNotificationsMarkRead,
-    'permissions.request': function () { return handlerUnsupported('该功能暂未支持：请由管理员在后台直接调整权限'); },
-    'devices.permission.request': function () { return handlerUnsupported('该功能暂未支持：请由管理员在后台直接调整设备权限'); },
-    'account.renewal.request': function () { return handlerUnsupported('该功能暂未支持：请由管理员在后台延长账户有效期'); },
-    'users.renewal.request': function () { return handlerUnsupported('该功能暂未支持：请由管理员在后台延长账户有效期'); }
+    'notifications.markRead': handlerNotificationsMarkRead
   });
 
   /* ---------------- 公开工具(供调试/测试) ---------------- */

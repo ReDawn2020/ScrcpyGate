@@ -203,6 +203,16 @@ test('only the workbench installs the player, local diagnostic buffers and contr
   }
 });
 
+test('the workbench offers a device switch instead of unsupported access and renewal requests', () => {
+  const {api} = client('mirror');
+  for (const name of ['permissions.request','devices.permission.request','account.renewal.request','users.renewal.request']) {
+    assert.equal(api.isConfigured(name), false, name);
+  }
+  const page = fs.readFileSync(require.resolve('../static/pages/mirror.html'), 'utf8');
+  assert.doesNotMatch(page, /id="(?:noperm-apply|expired-renew)"/);
+  assert.match(page, /data-cstate="noperm"[^]*?id="noperm-pick"/);
+});
+
 test('mirror keyboard stays synchronous but checks control ownership, selected device and admin role', async () => {
   const {api, window, session, requests} = client('mirror', () => ({user:{username:'viewer', role:'user'}}));
   assert.equal((await session.load()).isAdmin, false);
