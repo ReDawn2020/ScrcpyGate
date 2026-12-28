@@ -1,10 +1,12 @@
 """Check a fresh ScrcpyGate server privately on loopback, with or without Docker."""
 
 import argparse
+from contextlib import contextmanager
 import http.cookiejar
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import socket
 import subprocess
@@ -35,7 +37,14 @@ def check(port, password, *, setup=False):
             time.sleep(0.2)
     else:
         raise RuntimeError("ScrcpyGate did not start")
-    assert b"pow-solver.js" in request("/login")
+    page = request("/login")
+    assert b"window.ScrcpyGateConfig" in page and b'id="app"' in page
+    assets = re.findall(rb'(?:href|src)="(/static/assets/[^"]+\.(?:js|css))"', page)
+    for suffix in (b".js", b".css"):
+        assert any(asset.endswith(suffix) for asset in assets), f"Missing {suffix!r} asset"
+    for asset in assets:
+        content = request(asset.decode("ascii"))
+        assert content and not content.lstrip().startswith(b"<"), asset
     credentials = {"username": "admin", "password": password}
     if setup:
         status = json.loads(request("/api/auth/challenge?status=1"))
@@ -65,6 +74,26 @@ def check(port, password, *, setup=False):
     print("ScrcpyGate OK: health, login, admin, PoW, settings, network policy, access logging off, logs, ALAS settings, logout")
 
 
+@contextmanager
+def preview(exe: Path):
+    """Launch a disposable loopback gateway for HTTP and browser checks."""
+    exe = exe.resolve()
+    with tempfile.TemporaryDirectory() as tmp, socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        sock.close()
+        env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "TEMP", "TMP") if k in os.environ}
+        env.update(WEB_SCRCPY_DATA_DIR=tmp, WEB_SCRCPY_INTERNAL_PORT=str(port), WEB_SCRCPY_INTERNAL_BIND="127.0.0.1",
+                   SCRCPYGATE_ROOT=str(Path(__file__).resolve().parents[1]))
+        proc = subprocess.Popen([str(exe), "serve"], env=env, cwd=exe.parent)
+        try:
+            yield port
+            assert not Path(tmp, "admin_setup_code.txt").exists()
+        finally:
+            proc.terminate()
+            proc.wait(timeout=20)
+
+
 def main():
     """Always launch binaries against new disposable data and never use a production password."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -77,20 +106,8 @@ def main():
             parser.error("--container-port must be in 1..65535")
         check(args.container_port, os.environ["PREVIEW_TEST_PASSWORD"])
         return
-    exe = args.binary.resolve()
-    with tempfile.TemporaryDirectory() as tmp, socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-        sock.close()
-        env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "TEMP", "TMP") if k in os.environ}
-        env.update(WEB_SCRCPY_DATA_DIR=tmp, WEB_SCRCPY_INTERNAL_PORT=str(port), WEB_SCRCPY_INTERNAL_BIND="127.0.0.1")
-        proc = subprocess.Popen([str(exe), "serve"], env=env, cwd=exe.parent)
-        try:
-            check(port, secrets.token_urlsafe(24), setup=True)
-            assert not Path(tmp, "admin_setup_code.txt").exists()
-        finally:
-            proc.terminate()
-            proc.wait(timeout=20)
+    with preview(args.binary) as port:
+        check(port, secrets.token_urlsafe(24), setup=True)
 
 
 if __name__ == "__main__":

@@ -27,6 +27,19 @@ class SourceValidationTests(unittest.TestCase):
         self.git("add", "--", "VERSION", name)
         return path
 
+    def test_vue_test_sources_are_allowed_but_build_outputs_and_private_files_are_not(self):
+        (self.root / "frontend/tests/core").mkdir(parents=True)
+        self.track("frontend/tests/core/auth.test.ts", "export {}")
+        ci.check_files()
+        for name in ("frontend/tests/private.txt", "frontend/tests/data/private.ts", "tests/local.ts",
+                     "frontend/.npmrc", "server/internal/web/dist/manifest.json"):
+            with self.subTest(name=name):
+                (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+                self.track(name, "{}")
+                with self.assertRaises(ValueError) as failure:
+                    ci.check_files()
+                self.assertIn(name, str(failure.exception))
+
     def test_checks_regular_files_and_keeps_report_count(self):
         self.track("source.py", "READY = True\n")
         self.track("payload.json", "{}\n")

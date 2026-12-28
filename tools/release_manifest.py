@@ -30,6 +30,10 @@ ROOT_FILES = (
     "compose.yaml",
     "config.example.yaml",
     "deploy.sh",
+    "frontend/package.json",
+    "frontend/package-lock.json",
+    "frontend/tsconfig.json",
+    "frontend/vite.config.ts",
     "scrcpy-server",
     "scrcpy-server-auto-5.1",
     "rtc/README.md",
@@ -44,7 +48,7 @@ ROOT_FILES = (
     "rtc/gateway.go",
     "rtc/media.go",
 )
-ROOT_DIRECTORIES = ("app/codec", "static", "server", "workers/onepush")
+ROOT_DIRECTORIES = ("app/codec", "frontend/src", "frontend/public", "server", "workers/onepush")
 SKIPPED_NAMES = {"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"}
 FORBIDDEN_NAMES = {
     ".geo-credentials.json",
@@ -54,6 +58,7 @@ FORBIDDEN_NAMES = {
     "backups",
     "browser-data",
     "data",
+    "dist",
     "initial_admin_password.txt",
     "admin_setup_code.txt",
     "node_modules",

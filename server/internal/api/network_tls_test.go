@@ -31,7 +31,7 @@ func TestNetworkTLSLoopback(t *testing.T) {
 			t.Fatalf("GET %s%s: got %d, want %d (read error: %v)", endpoint.URL, path, res.StatusCode, want, err)
 		}
 	}
-	paths := []string{"/login", "/static/shared/login-page.js", "/api/access-status", "/alas/access-status"}
+	paths := []string{"/login", "/static/assets/alas-shell.js", "/api/access-status", "/alas/access-status"}
 	for _, path := range paths {
 		check(plain, path, 200)
 	}

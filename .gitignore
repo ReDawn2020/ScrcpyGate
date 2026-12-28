@@ -51,6 +51,7 @@ env/
 build/
 dist/
 node_modules/
+/frontend/.npmrc
 /.venv-codex-mobile/
 /.uv-cache-local/
 /.phase4-browser-data/

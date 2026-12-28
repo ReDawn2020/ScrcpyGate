@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 VERSION = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?")
 LOCAL_DIRECTORIES = {
     ".agents", ".claude", ".codex", ".git", ".venv", "__pycache__",
-    "backups", "browser-data", "data", "node_modules", "output",
+    "backups", "browser-data", "data", "dist", "node_modules", "output",
     "playwright-report", "skill", "snapshots", "test-results", "test-tools", "tests",
 }
 
@@ -77,8 +77,11 @@ def check_files() -> None:
     checked = 0
     for name in filter(None, names):
         path = Path(name)
+        # Vue test sources are tracked, but keep local test artifacts and nested private directories out.
+        parts = path.parts[2:] if path.parts[:2] == ("frontend", "tests") and path.suffix == ".ts" else path.parts
         forbidden = (
-            bool(set(path.parts) & LOCAL_DIRECTORIES)
+            bool(set(parts) & LOCAL_DIRECTORIES)
+            or path.name == ".npmrc"
             or name.startswith("docs/organized/")
             or path.name in {"AGENTS.md", "CLAUDE.md", "initial_admin_password.txt", "admin_setup_code.txt"}
             or (path.name.startswith(".env") and path.name != ".env.example")

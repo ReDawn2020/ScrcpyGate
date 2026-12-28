@@ -1,0 +1,730 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue';
+import { KeyRound, Pencil, Plus, RefreshCw, Search, Shield, Trash2, UserRound, UsersRound } from '@lucide/vue';
+import { request } from '../api';
+import { dateTime, errorText, t, toast } from '../app';
+import Dialog from '../components/Dialog.vue';
+import UserGrants from './UserGrants.vue';
+import { grantNotice, saveBinding, type GrantResult } from './grants';
+
+interface User {
+  username: string;
+  role: 'admin' | 'user';
+  enabled: boolean;
+  expires_at: number | null;
+  alas_visible: boolean;
+  must_change_password: boolean | number;
+  password_reminder_pending: boolean | number;
+  qq?: string;
+  is_active?: boolean;
+  expiration_state?: string;
+  last_login_at?: number;
+  last_login_ip?: string;
+}
+interface DeviceGrant {
+  username: string;
+  device_id: string;
+  public_device_id?: string;
+  assigned: boolean;
+  can_view: boolean;
+  can_control: boolean;
+  device_enabled: boolean;
+  effective: boolean;
+}
+interface Binding {
+  username?: string;
+  config_name: string;
+  device_id: string;
+  can_run: boolean;
+  can_edit: boolean;
+  is_default: boolean;
+  grant_view?: boolean;
+  updated_at?: number;
+}
+const users = ref<User[]>([]);
+const devices = ref<Array<{ device_id: string; name: string; enabled: boolean }>>([]);
+const grants = ref<DeviceGrant[]>([]);
+const bindings = ref<Binding[]>([]);
+const configCatalog = ref<string[]>([]);
+const bindingsAvailable = ref(false);
+const permanent = ref(false);
+const loading = ref(false);
+const busy = ref(false);
+const error = ref('');
+const search = ref('');
+const editor = ref(false);
+const permissionsOpen = ref(false);
+const selectedUser = ref('');
+const editingUsername = ref<string>();
+const currentPassword = ref('');
+const permissionDraft = ref<{ grants: Pick<DeviceGrant, 'device_id' | 'can_view' | 'can_control'>[]; bindings: Binding[] }>();
+const deletingUser = ref<User>();
+const deletePassword = ref('');
+const form = ref({
+  username: '',
+  role: 'user' as 'admin' | 'user',
+  password: '',
+  qq: '',
+  enabled: true,
+  must_change_password: false,
+  alas_visible: true,
+  expires_at: '',
+});
+const visibleUsers = computed(() =>
+  users.value.filter((user) => user.username.toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase())),
+);
+const selected = computed(() => users.value.find((user) => user.username === selectedUser.value));
+const selectedGrants = computed(() => permissionDraft.value?.grants ?? []);
+const selectedBindings = computed(() => permissionDraft.value?.bindings ?? []);
+const configNames = computed(() => [
+  ...new Set([...configCatalog.value, ...bindings.value.map((binding) => binding.config_name)]),
+]);
+
+// Removing and reselecting a binding to move it must not upgrade read-only access.
+watch(() => selectedBindings.value.length, () => {
+  if (!permissionsOpen.value) return;
+  for (const item of selectedBindings.value) {
+    if (item.username) continue;
+    const original = bindings.value.find(row => row.username === selectedUser.value && row.config_name === item.config_name);
+    if (original) Object.assign(item, { username: original.username, can_run: original.can_run, can_edit: original.can_edit });
+  }
+}, { flush: 'sync' });
+
+function readPermissions() {
+  return request<{
+    users: User[];
+    devices: Array<{ device_id: string; public_id?: string; name: string; enabled: boolean }>;
+    permissions: DeviceGrant[];
+  }>('/api/admin/permissions');
+}
+function readBindings() {
+  return request<{ assignments: Binding[] }>('/api/admin/alas/permissions');
+}
+
+// The device matrix includes the complete account projection; ALAS reads are optional.
+async function load() {
+  loading.value = true;
+  error.value = '';
+  try {
+    const [accounts, alasResult, catalogResult] = await Promise.allSettled([
+      readPermissions(),
+      readBindings(),
+      request<{ configs: string[] }>('/api/admin/alas/configs'),
+    ]);
+    if (accounts.status === 'rejected') throw accounts.reason;
+    const permissions = accounts.value;
+    users.value = permissions.users.map((user) => ({
+      ...user,
+      must_change_password: Boolean(user.must_change_password),
+      password_reminder_pending: Boolean(user.password_reminder_pending),
+    }));
+    devices.value = (permissions.devices ?? []).map(item => ({ ...item, device_id: item.public_id || item.device_id }));
+    grants.value = permissions.permissions ?? [];
+    bindingsAvailable.value = alasResult.status === 'fulfilled' && Array.isArray(alasResult.value.assignments);
+    bindings.value = alasResult.status === 'fulfilled' ? (alasResult.value.assignments ?? []) : [];
+    configCatalog.value = catalogResult.status === 'fulfilled' ? (catalogResult.value.configs ?? []) : [];
+  } catch (reason) {
+    error.value = errorText(reason);
+  } finally {
+    loading.value = false;
+  }
+}
+
+// Initialize the account form without carrying values from a prior edit.
+function editUser(user?: User) {
+  error.value = '';
+  permanent.value = !!user && user.expires_at == null;
+  permissionDraft.value = user ? undefined : draftFor('');
+  editingUsername.value = user?.username;
+  form.value = user
+    ? {
+        username: user.username,
+        role: user.role,
+        password: '',
+        qq: user.qq ?? '',
+        enabled: user.enabled,
+        must_change_password: Boolean(user.must_change_password),
+        alas_visible: user.alas_visible,
+        expires_at: user.expires_at == null ? '' : localExpiry(user.expires_at),
+      }
+    : {
+        username: '',
+        role: 'user',
+        password: '',
+        qq: '',
+        enabled: true,
+        must_change_password: false,
+        alas_visible: true,
+        expires_at: '',
+      };
+  currentPassword.value = '';
+  editor.value = true;
+}
+
+// Format Unix seconds for the browser's local datetime input.
+function localExpiry(seconds: number) {
+  const value = new Date(seconds * 1000);
+  return new Date(value.getTime() - value.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+}
+
+// Save account fields using Go's Unix-second expiration contract.
+async function saveUser() {
+  if (busy.value) return;
+  const username = form.value.username.trim();
+  if (
+    !editingUsername.value &&
+    users.value.some((user) => user.username.toLocaleLowerCase() === username.toLocaleLowerCase())
+  ) {
+    error.value = t('该用户名已存在，请选择其他名称。', 'That username already exists. Choose another name.');
+    return;
+  }
+  if (!permanent.value && !form.value.expires_at) {
+    error.value = t('请选择到期时间或勾选永久有效。', 'Select an expiration time or choose permanent access.');
+    return;
+  }
+  const initialGrants = !editingUsername.value && form.value.role === 'user' &&
+    (selectedGrants.value.some(item => item.can_view) || selectedBindings.value.length > 0);
+  if (initialGrants && !validGrants()) return;
+  const grantsToSave = initialGrants ? permissionBody() : undefined;
+  busy.value = true;
+  const original = users.value.find(user => user.username === editingUsername.value)?.expires_at;
+  const body: Record<string, unknown> = {
+    username,
+    role: form.value.role,
+    enabled: form.value.enabled,
+    must_change_password: form.value.must_change_password,
+    alas_visible: form.value.alas_visible,
+    expires_at: permanent.value ? null : original != null && form.value.expires_at === localExpiry(original)
+      ? original : Math.floor(new Date(form.value.expires_at).valueOf() / 1000),
+    qq: form.value.qq.trim(),
+  };
+  if (form.value.password) body.password = form.value.password;
+  if (currentPassword.value) body.current_password = currentPassword.value;
+  try {
+    let result = await request<GrantResult>('/api/admin/users', { method: 'PUT', body });
+    editor.value = false;
+    if (grantsToSave) {
+      try {
+        result = await writePermissions(username, grantsToSave);
+      } catch (reason) {
+        await load();
+        error.value = `${t('账户已创建，权限保存失败', 'Account created, but access was not saved')}: ${errorText(reason)}`;
+        return;
+      }
+    }
+    await load();
+    grantNotice(result, t('账户已保存', 'Account saved'));
+  } catch (reason) {
+    error.value = errorText(reason);
+  } finally {
+    busy.value = false;
+  }
+}
+
+// Remove an account only after the administrator supplies their current password.
+async function removeUser(user: User) {
+  deletingUser.value = user;
+  deletePassword.value = '';
+}
+
+// Confirm account deletion with the current administrator password required by Go.
+async function confirmRemoveUser() {
+  if (!deletingUser.value) return;
+  try {
+    await request(`/api/admin/users/${encodeURIComponent(deletingUser.value.username)}`, {
+      method: 'DELETE',
+      body: { current_password: deletePassword.value },
+    });
+    deletingUser.value = undefined;
+    await load();
+    toast(t('账户已删除', 'Account deleted'), 'success');
+  } catch (reason) {
+    error.value = errorText(reason);
+  }
+}
+
+// Ask the server to mark an account for the existing password reminder flow.
+async function remind(user: User) {
+  try {
+    await request(`/api/admin/users/${encodeURIComponent(user.username)}/password-reminder`, {
+      method: 'POST',
+      body: {},
+    });
+    await load();
+    toast(t('已发送改密提醒', 'Password reminder sent'), 'success');
+  } catch (reason) {
+    error.value = errorText(reason);
+  }
+}
+
+// Open a fresh permission snapshot for the selected non-administrator account.
+function draftFor(username: string) {
+  const rows = new Map(grants.value.filter(grant => grant.username === username).map(grant => [grant.public_device_id || grant.device_id, grant]));
+  return {
+    grants: devices.value.map(({ device_id }) => ({ device_id, can_view: !!rows.get(device_id)?.can_view, can_control: !!rows.get(device_id)?.can_control })),
+    bindings: bindings.value.filter((binding) => binding.username === username).map((binding) => ({ ...binding })),
+  };
+}
+function openPermissions(user: User) {
+  error.value = '';
+  selectedUser.value = user.username;
+  permissionDraft.value = draftFor(user.username);
+  permissionsOpen.value = true;
+}
+
+// Discard unsaved permission edits when the dialog is dismissed.
+function cancelPermissions() {
+  permissionDraft.value = undefined;
+  permissionsOpen.value = false;
+}
+
+function validGrants() {
+  for (const item of selectedBindings.value) {
+    if (!item.device_id && !item.username) {
+      error.value = `${item.config_name}: ${t('请选择设备', 'Select a device')}`;
+      return false;
+    }
+    if (item.device_id && !item.grant_view && !selectedGrants.value.some(grant => grant.device_id === item.device_id && grant.can_view)) {
+      error.value = `${item.config_name}: ${t('请授予设备观看权限。', 'Grant device view access.')}`;
+      return false;
+    }
+  }
+  return true;
+}
+
+// The server replaces all submitted bindings; omit the entire field if its read failed.
+function permissionBody() {
+  const device_permissions = selectedGrants.value.filter(grant => grant.can_view).map(grant => ({ ...grant }));
+  if (!bindingsAvailable.value) return { device_permissions };
+  const alas_assignments = selectedBindings.value.map(binding => ({
+    config_name: binding.config_name,
+    device_id: binding.device_id || null,
+    can_run: binding.can_run,
+    can_edit: binding.can_edit,
+    is_default: binding.is_default,
+    grant_view: binding.grant_view === true,
+  }));
+  return { device_permissions, alas_assignments };
+}
+
+function writePermissions(username: string, body: ReturnType<typeof permissionBody>) {
+  return request<GrantResult>(`/api/admin/users/${encodeURIComponent(username)}/permissions`, { method: 'PUT', body });
+}
+
+// Compare stored grants, not transient effective access or other accounts' changes.
+function grantSnapshot(username: string, rows: DeviceGrant[], assignments: Binding[]) {
+  const devices = rows.filter(row => row.username === username && row.can_view)
+    .map(row => [row.public_device_id || row.device_id, row.can_control]).sort();
+  const configs = assignments.filter(row => row.username === username)
+    .map(row => [row.config_name, row.device_id, row.can_run, row.can_edit, row.is_default]).sort();
+  return JSON.stringify([devices, configs]);
+}
+
+async function savePermissions() {
+  if (busy.value || !selected.value || !validGrants()) return;
+  busy.value = true;
+  try {
+    const username = selected.value.username;
+    const body = permissionBody();
+    const original = grantSnapshot(username, grants.value, bindings.value);
+    // Matrix PUT replaces every supplied row. Refuse stale drafts before the atomic write.
+    const [matrix, alas] = await Promise.all([readPermissions(), body.alas_assignments ? readBindings() : null]);
+    if (!matrix.users.some(user => user.username === username && user.role === 'user') ||
+        (body.alas_assignments && !Array.isArray(alas?.assignments)) ||
+        original !== grantSnapshot(username, matrix.permissions, alas?.assignments ?? [])) {
+      error.value = t('该用户的权限已变更，请取消并刷新后重试。', 'Access changed. Cancel and refresh before retrying.');
+      return;
+    }
+    const result = await writePermissions(username, body);
+    permissionsOpen.value = false;
+    permissionDraft.value = undefined;
+    await load();
+    grantNotice(result, t('访问权限已保存', 'Access grants saved'));
+  } catch (reason) {
+    error.value = errorText(reason);
+  } finally {
+    busy.value = false;
+  }
+}
+
+onMounted(load);
+</script>
+
+<template>
+  <section class="page">
+    <header class="page-head">
+      <div>
+        <h1>{{ t('用户管理', 'User management') }}</h1>
+        <p>{{ t('维护账户、有效期和设备访问权限', 'Manage accounts, expiry, and device access') }}</p>
+      </div>
+      <div class="actions">
+        <button class="btn" type="button" :disabled="loading" @click="load">
+          <RefreshCw />
+          {{ t('刷新', 'Refresh') }}
+        </button>
+        <button class="btn primary" type="button" :disabled="busy || loading" @click="editUser()">
+          <Plus />
+          {{ t('添加用户', 'Add user') }}
+        </button>
+      </div>
+    </header>
+    <label class="search">
+      <Search />
+      <input v-model="search" type="search" :placeholder="t('搜索用户名', 'Search users')" />
+    </label>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <div v-if="loading && !users.length" class="empty">{{ t('正在加载账户…', 'Loading accounts…') }}</div>
+    <div v-else-if="!visibleUsers.length" class="empty">
+      <UsersRound />
+      <strong>
+        {{ users.length ? t('没有匹配的账户', 'No matching accounts') : t('暂无用户账户', 'No user accounts') }}
+      </strong>
+    </div>
+    <section v-else class="user-grid" aria-label="用户账户列表">
+      <article v-for="user in visibleUsers" :key="user.username" class="user-card">
+        <div class="identity">
+          <span class="avatar"><UserRound /></span>
+          <div>
+            <h2>{{ user.username }}</h2>
+            <p>
+              {{ user.role === 'admin' ? t('管理员', 'Administrator') : t('普通用户', 'User') }} ·
+              {{ !user.enabled ? t('已停用', 'Disabled') : user.expiration_state === 'expired' ? t('已到期', 'Expired') : user.expiration_state === 'expiring' ? t('即将到期', 'Expiring') : t('有效', 'Active') }}
+            </p>
+          </div>
+          <span :class="['status', user.enabled && user.is_active !== false ? 'active' : 'inactive']">
+            {{ user.enabled ? t('启用', 'Enabled') : t('停用', 'Disabled') }}
+          </span>
+        </div>
+        <dl>
+          <div>
+            <dt>{{ t('有效期', 'Expires') }}</dt>
+            <dd>{{ user.expires_at != null ? dateTime(user.expires_at) : t('永久', 'Never') }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('最近登录', 'Last login') }}</dt>
+            <dd>{{ user.last_login_at ? dateTime(user.last_login_at) : '—' }}</dd>
+          </div>
+        </dl>
+        <div v-if="user.must_change_password || user.password_reminder_pending" class="notice">
+          {{
+            user.must_change_password
+              ? t('下次登录必须修改密码', 'Password change required')
+              : t('改密提醒待处理', 'Password reminder pending')
+          }}
+        </div>
+        <footer>
+          <button class="btn" type="button" data-action="edit" @click="editUser(user)">
+            <Pencil />
+            {{ t('编辑', 'Edit') }}
+          </button>
+          <button v-if="user.role !== 'admin'" class="btn" type="button" :disabled="loading || busy" @click="openPermissions(user)">
+            <Shield />
+            {{ t('权限', 'Access') }}
+          </button>
+          <button class="btn" type="button" @click="remind(user)">
+            <KeyRound />
+            {{ t('提醒改密', 'Remind') }}
+          </button>
+          <button class="btn danger" type="button" @click="removeUser(user)">
+            <Trash2 />
+            {{ t('删除', 'Delete') }}
+          </button>
+        </footer>
+      </article>
+    </section>
+    <Dialog
+      v-if="editor"
+      :locked="busy"
+      :title="editingUsername ? t('编辑账户', 'Edit account') : t('添加账户', 'Add account')"
+      @close="editor = false"
+    >
+      <p v-if="error" role="alert" class="error mb-2">{{ error }}</p>
+      <form id="user-form" class="account-form" @submit.prevent="saveUser">
+        <label>
+          {{ t('用户名', 'Username') }}
+          <input
+            v-model="form.username"
+            required
+            maxlength="64"
+            autocomplete="username"
+            :disabled="!!editingUsername"
+          />
+        </label>
+        <label>
+          {{ t('角色', 'Role') }}
+          <select v-model="form.role" name="role">
+            <option value="user">{{ t('普通用户', 'User') }}</option>
+            <option value="admin">{{ t('管理员', 'Administrator') }}</option>
+          </select>
+        </label>
+        <label>
+          {{ t('新密码', 'Password') }}
+          <input v-model="form.password" :required="!editingUsername" type="password" autocomplete="new-password" />
+        </label>
+        <label v-if="editingUsername && form.password">
+          {{ t('当前管理员密码', 'Current administrator password') }}
+          <input v-model="currentPassword" required type="password" autocomplete="current-password" />
+        </label>
+        <label>
+          {{ t('QQ 号码（可选）', 'QQ number (optional)') }}
+          <input v-model="form.qq" inputmode="numeric" pattern="[0-9]{5,15}" />
+        </label>
+        <label>
+          {{ t('账户到期时间', 'Account expiry') }}
+          <input v-model="form.expires_at" type="datetime-local" step="1" :disabled="permanent" :required="!permanent" />
+        </label>
+        <label class="check">
+          <input v-model="form.enabled" type="checkbox" />
+          {{ t('启用账户', 'Enable account') }}
+        </label>
+        <label class="check">
+          <input v-model="form.must_change_password" type="checkbox" />
+          {{ t('要求下次登录修改密码', 'Require password change at next login') }}
+        </label>
+        <label class="check">
+          <input v-model="form.alas_visible" type="checkbox" />
+          {{ t('在工作台显示 ALAS', 'Show ALAS in workbench') }}
+        </label>
+        <label class="check"><input v-model="permanent" type="checkbox" /> {{ t('永久有效', 'Permanent access') }}</label>
+        <details v-if="!editingUsername && form.role === 'user' && permissionDraft">
+          <summary>{{ t('初始访问权限', 'Initial access grants') }}</summary>
+          <UserGrants v-bind="permissionDraft" :devices="devices" :configs="configNames" :available="bindingsAvailable" />
+        </details>
+      </form>
+      <template #footer>
+        <button class="btn" type="button" :disabled="busy" @click="editor = false">{{ t('取消', 'Cancel') }}</button>
+        <button class="btn primary" type="submit" form="user-form" :disabled="busy">
+          {{ t('保存', 'Save') }}
+        </button>
+      </template>
+    </Dialog>
+    <Dialog
+      v-if="permissionsOpen"
+      :locked="busy"
+      :title="`${t('访问权限', 'Access grants')} · ${selectedUser}`"
+      wide
+      @close="cancelPermissions"
+    >
+      <p v-if="error" role="alert" class="error mb-2">{{ error }}</p>
+      <div :inert="busy">
+        <UserGrants v-if="permissionDraft" v-bind="permissionDraft" :devices="devices" :configs="configNames" :available="bindingsAvailable" />
+      </div>
+      <template #footer>
+        <button class="btn" type="button" :disabled="busy" @click="cancelPermissions">{{ t('取消', 'Cancel') }}</button>
+        <button class="btn primary" :disabled="busy" @click="savePermissions">
+          {{ t('保存权限', 'Save access') }}
+        </button>
+      </template>
+    </Dialog>
+    <Dialog
+      v-if="deletingUser"
+      :title="t('确认删除账户', 'Confirm account deletion')"
+      @close="deletingUser = undefined"
+    >
+      <p v-if="error" role="alert" class="error mb-2">{{ error }}</p>
+      <p>
+        {{
+          t(`确定删除账户「${deletingUser.username}」？此操作不可撤销。`, 'This account will be deleted permanently.')
+        }}
+      </p>
+      <label class="delete-password">
+        {{ t('当前管理员密码', 'Current administrator password') }}
+        <input v-model="deletePassword" type="password" autocomplete="current-password" />
+      </label>
+      <template #footer>
+        <button class="btn" type="button" @click="deletingUser = undefined">{{ t('取消', 'Cancel') }}</button>
+        <button class="btn danger" type="button" :disabled="!deletePassword" @click="confirmRemoveUser">
+          {{ t('确认删除', 'Delete account') }}
+        </button>
+      </template>
+    </Dialog>
+  </section>
+</template>
+
+<style scoped>
+.page-head,
+.actions,
+.identity,
+.user-card footer {
+  display: flex;
+  align-items: center;
+}
+.page-head {
+  justify-content: space-between;
+  gap: 14px;
+}
+.page-head h1 {
+  margin: 0;
+  font-size: 22px;
+}
+.page-head p {
+  margin: 5px 0 0;
+  color: var(--muted);
+}
+.actions {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 460px;
+  padding: 0 11px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+}
+.search input {
+  width: 100%;
+  height: 40px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+}
+.user-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr));
+  gap: 12px;
+}
+.user-card {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--panel);
+}
+.identity {
+  gap: 10px;
+  min-width: 0;
+}
+.identity > div {
+  min-width: 0;
+  flex: 1;
+}
+.identity h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+}
+.identity p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.avatar {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  background: var(--soft, var(--hover));
+  color: var(--primary);
+}
+.avatar svg {
+  width: 18px;
+}
+.status {
+  border-radius: 99px;
+  padding: 5px 8px;
+  font-size: 11px;
+}
+.status.active {
+  color: #14734a;
+  background: #e7f7ee;
+}
+.status.inactive {
+  color: var(--muted);
+  background: var(--hover);
+}
+dl {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 0;
+}
+dl div {
+  display: grid;
+  gap: 4px;
+}
+dt {
+  color: var(--muted);
+  font-size: 11px;
+}
+dd {
+  margin: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.notice {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fff6df;
+  color: #806116;
+  font-size: 12px;
+}
+.user-card footer {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.empty {
+  display: grid;
+  place-items: center;
+  gap: 8px;
+  min-height: 180px;
+  color: var(--muted);
+}
+.error {
+  color: var(--danger, #bd3333);
+}
+.empty svg {
+  width: 24px;
+}
+.muted {
+  color: var(--muted);
+}
+.account-form {
+  display: grid;
+  gap: 12px;
+}
+.account-form > label {
+  display: grid;
+  gap: 6px;
+}
+.account-form input:not([type='checkbox']),
+.account-form select,
+.delete-password input {
+  min-height: 38px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+}
+.account-form .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.delete-password {
+  display: grid;
+  gap: 7px;
+}
+@media (max-width: 680px) {
+  .page-head {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .actions {
+    width: 100%;
+  }
+  .user-card footer .btn {
+    flex: 1 0 auto;
+    white-space: nowrap;
+  }
+}
+</style>

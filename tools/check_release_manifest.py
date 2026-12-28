@@ -18,7 +18,7 @@ LAN_INPUTS = {"compose.rtc.lan.yaml", "rtc/build.sh", "rtc/check_lab.py", "rtc/e
 class SnapshotInputChecks(unittest.TestCase):
     def test_private_restore_inputs_are_never_release_material(self):
         root = Path(__file__).resolve().parents[1]
-        for name in ("webscrcpy.db", "mirror-history.sqlite3", "mirror-history.sqlite3-wal",
+        for name in ("internal/web/dist/manifest.json", "webscrcpy.db", "mirror-history.sqlite3", "mirror-history.sqlite3-wal",
                      ".alas-token-encryption-key", ".geo-credentials.json", ".geo-downloads.json",
                      "scrcpygate-pre-update-20260101-010101-123.tar.gz.env",
                      "scrcpygate-pre-restore-20260101-010101-123.tar.gz", "scrcpygate-backup-20260101-010101.tar.gz",
@@ -72,6 +72,8 @@ class ReleaseManifestChecks(unittest.TestCase):
     def test_lan_preset_and_build_tools_are_manifest_inputs(self):
         paths = self.manifest_paths()
         self.assertTrue((LAN_INPUTS | {"compose.go.yaml", "server/input.txt", "workers/onepush/input.txt"}) <= paths)
+        self.assertTrue({"frontend/package.json", "frontend/package-lock.json", "frontend/tsconfig.json",
+                         "frontend/vite.config.ts", "frontend/src/input.txt", "frontend/public/input.txt"} <= paths)
         self.assertNotIn("app/unrelated.txt", paths)
 
     def test_clean_status_does_not_admit_ignored_files(self):

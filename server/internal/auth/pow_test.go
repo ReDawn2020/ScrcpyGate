@@ -21,7 +21,7 @@ func browser(t *testing.T, ch any) string {
 	if e != nil {
 		t.Fatal(e)
 	}
-	cmd := exec.Command("node", "-e", `global.self=globalThis;require('./static/shared/pow-solver.js');const challenge=JSON.parse(require('fs').readFileSync(0,'utf8'));ScrcpyGatePow.solve(challenge).then(({solution})=>process.stdout.write(btoa(JSON.stringify({challenge,solution}))));`)
+	cmd := exec.Command("node", "--no-warnings", "frontend/tests/proof.ts")
 	cmd.Dir = filepath.Join("..", "..", "..")
 	cmd.Stdin = strings.NewReader(string(data))
 	out, e := cmd.CombinedOutput()

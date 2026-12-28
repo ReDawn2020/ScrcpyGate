@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const source = fs.readFileSync(require.resolve('../static/shared/redawn-embed.js'), 'utf8');
+const source = fs.readFileSync(require.resolve('../server/internal/api/native/redawn-embed.js'), 'utf8');
 const endpoint = 'wss://gate.test/alas/embed/proxy/api/v1/ws?channel=control';
 
 function panel(admin, lang) {
@@ -72,7 +72,7 @@ test('only native panel closures are intercepted; disconnects retry and 4403 rel
 function shell(lang, frameId) {
   const html = fs.readFileSync(require.resolve(`../server/internal/alas/panel/shell-${lang}.html`), 'utf8');
   assert.equal(html.match(/<script\b/g)?.length, 1);
-  assert.match(html, /<script src="\/static\/js\/alas-shell\.js\?v=[a-f0-9]+"><\/script>/);
+  assert.match(html, /<script src="\/static\/assets\/alas-shell\.js\?v=[a-f0-9]+"><\/script>/);
   const p = {reloads: 0, meta: {}, posts: [], storage: new Map([['scrcpygate-theme', 'light']])};
   function element(dataset = {}) {
     return Object.assign(new EventTarget(), {dataset, setAttribute(name, value) { this[name] = value; },
@@ -95,7 +95,7 @@ function shell(lang, frameId) {
     matchMedia: () => ({matches: true}), setTimeout(fn) { p.timeout = fn; return 1; },
     setInterval() { return 2; }, clearInterval() {}, clearTimeout() {}
   });
-  const script = fs.readFileSync(require.resolve('../static/js/alas-shell.js'), 'utf8');
+  const script = fs.readFileSync(require.resolve('../frontend/public/assets/alas-shell.js'), 'utf8');
   vm.runInNewContext(script, {window: p.window, document: p.document, URL});
   assert.equal(p.meta.content, '#f6f7f9'); // set before DOMContentLoaded
   p.document.dispatchEvent(new Event('DOMContentLoaded'));

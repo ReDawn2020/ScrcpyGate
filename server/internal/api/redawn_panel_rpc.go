@@ -1,10 +1,9 @@
 package api
 
 import (
+	_ "embed"
 	"encoding/json/v2"
 	"errors"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -23,13 +22,12 @@ type redawnPolicy struct {
 	DefaultVisible []string `json:"defaultVisible"`
 }
 
+//go:embed native/redawn-policy.json
+var redawnPolicyJSON []byte
+
 func (s *Server) redawnPanelPolicy() (redawnPolicy, error) {
 	var policy redawnPolicy
-	raw, err := os.ReadFile(filepath.Join(s.root, "static", "shared", "redawn-policy.json"))
-	if err != nil {
-		return policy, err
-	}
-	if json.Unmarshal(raw, &policy, json.RejectUnknownMembers(true)) != nil || len(policy.DefaultVisible) == 0 || len(policy.Global) == 0 || len(policy.Admin) == 0 {
+	if json.Unmarshal(redawnPolicyJSON, &policy, json.RejectUnknownMembers(true)) != nil || len(policy.DefaultVisible) == 0 || len(policy.Global) == 0 || len(policy.Admin) == 0 {
 		return redawnPolicy{}, errors.New("invalid ReDawnUI panel policy")
 	}
 	known := make(map[string]bool, len(policy.DefaultVisible)+len(policy.Hidden))

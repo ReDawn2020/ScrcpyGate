@@ -39,8 +39,11 @@ assert find_spec("fastapi") is None and find_spec("uvicorn") is None
 assert not os.path.exists("/app/tools")
 assert not os.path.exists("/app/tests")
 assert "Apache License" in Path("/app/LICENSE").read_text()
-for notice in ("THIRD_PARTY.md", "static/vendor/JMUXER_LICENSE", "static/icons/LUCIDE_LICENSE"):
-    assert Path("/app", notice).stat().st_size > 0
+assert Path("/app/THIRD_PARTY.md").stat().st_size > 0
+licenses = Path("/app/licenses/frontend.txt").read_text()
+assert "jmuxer" in licenses and "@lucide/vue" in licenses
+assert Path("/app/licenses/LUCIDE_LICENSE").stat().st_size > 0
+assert not any(Path("/app", name).exists() for name in ("static", "frontend", "node_modules"))
 '
             return 0
         fi

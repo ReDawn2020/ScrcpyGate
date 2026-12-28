@@ -8,7 +8,7 @@ on:
       - 'server/**'
       - 'rtc/**'
       - 'workers/**'
-      - 'static/**'
+      - 'frontend/**'
       - 'app/**'
       - 'tools/**'
       - 'Dockerfile'
@@ -40,7 +40,15 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
-          package-manager-cache: false
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build embedded Vue assets before Go tests
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm run check
+          npm test
+          npm run build
       - name: Test the Go server, OnePush worker and browser contracts
         env:
           SG_PYTHON_INTEROP: '1'
@@ -51,7 +59,7 @@ jobs:
           mkdir -p "$WEB_SCRCPY_DATA_DIR"
           python -m tools.export_panel --check
           python -m unittest discover -s tools -p 'check_*.py'
-          node --test tools/check_*.js
+          node --test tools/check_redawn_embed.js
           for module in server rtc; do
             go -C "$module" mod download
             go -C "$module" mod verify
@@ -94,8 +102,8 @@ jobs:
               compose exec -T bridge python -c 'import os, onepush, workers.onepush.sender; assert os.geteuid() != 0'
               compose exec -T bridge test -s /app/app/codec/codec-probe.jar
               compose exec -T bridge test -x /app/bin/sg-bridge
-              compose exec -T bridge test -s /app/static/shared/redawn-embed.js
-              compose exec -T bridge test -s /app/static/shared/redawn-policy.json
+              compose exec -T bridge test -s /app/licenses/frontend.txt
+              compose exec -T bridge test ! -e /app/static
             fi
             compose stop "$mode"
           done

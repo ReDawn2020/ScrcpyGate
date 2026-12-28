@@ -47,6 +47,8 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: server/go.mod
@@ -60,9 +62,16 @@ jobs:
           python tools/ci.py check-files
           python -m ruff check --no-cache tools workers rtc/check_lab.py server/cmd/scrcpygate/cli.py
           python -m tools.export_panel --check
-          while IFS= read -r -d '' file; do node --check "$file"; done < <(git ls-files -z 'static/*.js' 'static/**/*.js')
+          node --test tools/check_redawn_embed.js
           for file in deploy.sh tools/*.sh rtc/*.sh; do sh -n "$file"; done
           git diff --check
+      - name: Check, test and build the embedded Vue application
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm run check
+          npm test
+          npm run build
       - name: Verify Go runtime, first login, notifications and native ReDawnUI
         env:
           SG_PYTHON_INTEROP: '1'
@@ -71,8 +80,13 @@ jobs:
           go -C server test -mod=readonly ./...
           go -C rtc test -mod=readonly ./...
           go -C server build -mod=readonly -o "$RUNNER_TEMP/scrcpygate" ./cmd/scrcpygate
+          python -m tools.smoke_go --binary "$RUNNER_TEMP/scrcpygate"
           python tools/check_initial_setup.py --go "$RUNNER_TEMP/scrcpygate"
           python tools/check_redawn_integration.py --go "$RUNNER_TEMP/scrcpygate"
+      - name: Exercise Vue playback and native panels in Chrome
+        run: |
+          command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+          python -m tools.check_watch_lifecycle --binary "$RUNNER_TEMP/scrcpygate" --channel chrome
       - name: Validate Compose deployment modes
         run: |
           docker compose --env-file .env.example config --quiet

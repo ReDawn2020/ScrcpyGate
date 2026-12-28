@@ -46,36 +46,21 @@ The Alpine Docker image installs `android-tools` and uses the system `adb` on
 `PATH` (`/usr/bin/adb`), not the repository's glibc build. Compatible hosts
 can point `ADB_PATH` at the latter.
 
-## jMuxer
+## Frontend dependencies
 
-- File: `static/vendor/jmuxer.min.js`
-- Version: `v2.0.7`
-- Upstream: https://github.com/webstream-labs/jmuxer/tree/v2.0.7
-- Purpose: H264 remuxing and MSE playback in the browser.
-- License: MIT (`static/vendor/JMUXER_LICENSE`)
-- SHA-256 of the checked-in LF file: `4c5f204d50f114d116ff6884f4282c1e77d593ccb03c332c98488c07ca315e92`
+The browser application uses Vue 3, Lucide icons, jMuxer for H.264 playback
+and [js-sha256](https://github.com/emn178/js-sha256) for verification when
+Web Crypto is unavailable on explicitly permitted HTTP connections.
+Dependencies, including TypeScript, Tailwind CSS and Vite, are declared in
+`frontend/package.json` and locked in `frontend/package-lock.json`.
+With Node.js 24, Vite builds the assets embedded in the Go gateway and writes
+the bundled dependency notices to `server/internal/web/dist/licenses.txt`.
+Docker images and Windows preview archives include these notices as
+`licenses/frontend.txt`. Keep the notices when redistributing the gateway.
 
-Git normalizes the file to LF. The previously listed SHA-256 `70381d825b1a2462885fb797bb952692e20993bc76d8f5cf5e13d7d4b0a2d6ae`
-corresponds to the same content with CRLF line endings.
-Update the version, hash, and bundled license when replacing this file.
-
-## js-sha256
-
-- File: `static/vendor/sha256.min.js`, unmodified `package/build/sha256.min.js` from [js-sha256 0.11.1](https://registry.npmjs.org/js-sha256/-/js-sha256-0.11.1.tgz).
-- Upstream: https://github.com/emn178/js-sha256
-- Purpose: Local SHA-256 compatibility for browser verification when Web Crypto is unavailable on explicitly permitted HTTP. No CDN or external requests at runtime.
-- License: MIT (`static/vendor/JS_SHA256_LICENSE`), copyright 2014–2025 Chen, Yi-Cyuan.
-- SHA-256: `4b53da9acab6a5d4010107be2025002fe1a22da64804dd5200b46895cb899219`
-
-## Lucide Icons
-
-- Files: `static/vendor/lucide.min.js`, `static/icons/lucide.svg`, `static/icons/LUCIDE_LICENSE`
-- Upstream: https://github.com/lucide-icons/lucide
-- Purpose: Self-hosted interface icons used by the ScrcpyGate shell.
-- License: ISC
-
-Only the symbols used by the product shell are vendored. Keep the bundled ISC
-license and this attribution when updating or redistributing the sprite.
+The native panel also uses a subset of [Lucide](https://github.com/lucide-icons/lucide)
+symbols in `frontend/public/assets/lucide.svg`. Its ISC notice is retained in
+`frontend/public/assets/LUCIDE_LICENSE` and distributed as `licenses/LUCIDE_LICENSE`.
 
 ## OnePush
 

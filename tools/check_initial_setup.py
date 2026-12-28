@@ -34,7 +34,7 @@ def parse_binary(description):
 
 @asynccontextmanager
 async def sandbox(
-    go_binary: Path, *, initial_setup: bool = False, root: Path = ROOT, capsule_dir: Path | None = None
+    go_binary: Path, *, initial_setup: bool = False, root: Path = ROOT, trust_proxy: bool = True
 ):
     """Start a private Go server and yield its HTTP client and data directory."""
     with tempfile.TemporaryDirectory(prefix="scrcpygate-check-") as tmp:
@@ -56,13 +56,9 @@ async def sandbox(
             SESSION_COOKIE_SECURE="false",
             ALAS_TOKEN_ENCRYPTION_KEY=secrets.token_hex(32), ALAS_ALLOWED_CIDRS=f"{HOST}/32",
         )
-        if capsule_dir is not None:
-            # Keep localfilesystem: so Go invokes only the fake CLI, never a host ADB daemon.
-            env.update(ADB_PATH=str(ROOT / "tools/fixtures/capsule-adb"), SG_SMOKE_FIXTURES=str(capsule_dir),
-                       SCRCPY_CODEC_PROBE="false", SG_RTC_ENABLED="false")
         if initial_setup:
             # Allow only the local fixture proxy and keep negative cases below the PoW/lockout thresholds.
-            env.update(TRUST_PROXY="true", TRUSTED_PROXY_IPS=HOST,
+            env.update(TRUST_PROXY=str(trust_proxy).lower(), TRUSTED_PROXY_IPS=HOST,
                        LOGIN_CAPTCHA_AFTER_FAILURES="5", LOGIN_RATE_LIMIT_MAX="6")
         else:
             env["INITIAL_ADMIN_PASSWORD"] = secrets.token_urlsafe(24)

@@ -8,7 +8,7 @@ from string import Template
 
 
 ROOT = Path(__file__).resolve().parents[1]
-STATIC = ROOT / "static"
+STATIC = ROOT / "frontend/public/assets"
 LOCALES = ("zh-CN", "en-US")
 # Static text only. The Go handler supplies the authorized title, message and URLs.
 LABELS = {
@@ -52,14 +52,14 @@ LABELS = {
 
 def asset_url(name):
     version = hashlib.sha256((STATIC / name).read_bytes()).hexdigest()[:12]
-    return f"/static/{name}?v={version}"
+    return f"/static/assets/{name}?v={version}"
 
 
 def assets():
     """Export only public UI strings, styles and scripts. Keep session values as placeholders."""
     template = Template(Path(__file__).with_name("panel-shell.html").read_text(encoding="utf-8"))
     paths = {name: asset_url(path) for name, path in {
-        "shell": "css/alas-shell.css", "alas": "js/alas-shell.js", "icons": "icons/lucide.svg",
+        "shell": "alas-shell.css", "alas": "alas-shell.js", "icons": "lucide.svg",
     }.items()}
     for index, locale in enumerate(LOCALES):
         labels = {key: escape(pair[index]) for key, pair in LABELS.items()}
