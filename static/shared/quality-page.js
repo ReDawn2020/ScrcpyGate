@@ -43,7 +43,7 @@
       var qualityDirty = false;
       var baseline = defaultParams();
       var focusFields = ['viewer_focus_enabled', 'viewer_focus_grace_seconds', 'viewer_focus_timeout_seconds', 'viewer_focus_reset_seconds'];
-      var policyFields = focusFields.concat(['viewer_idle_minutes','control_idle_minutes','viewer_warning_seconds','viewer_grid_idle_enabled','viewer_control_renew_enabled','disconnect_seconds','unwatched_seconds']);
+      var policyFields = focusFields.concat(['viewer_idle_minutes','control_idle_minutes','viewer_warning_seconds','viewer_grid_idle_enabled','viewer_control_renew_enabled']);
       var current = defaultParams();
        var selectedPresetId = null;
       // 卡片上"选中预览"的预设：只影响高亮与徽标，不改表单、不进待保存变更。
@@ -155,7 +155,6 @@
          savedPresetId = selectedPresetId;
          resetPresetId = null;
          emergencyReadonly = payloadUsesEmergency(d, params);
-         statusData = d.status || null;
          qualityState = 'ready'; qualityError = '';
          document.querySelectorAll('#param-real input, #param-real select, #param-real button, #presets button, #btn-save, #btn-reset, #btn-refresh-status, #btn-client-detail').forEach(function (el) { el.disabled = false; });
          userQuality = {
@@ -217,8 +216,9 @@
          qualityState = 'loading'; $('form-skeleton').hidden = false; $('param-real').hidden = true; $('status-skeleton').hidden = false; $('status-real').hidden = true;
          return window.ScrcpyGateApi.configured('quality.admin.config', { method: 'GET' }).then(function (payload) { applyQualityPayload(payload); return loadQualityStatus(false).catch(function () { return payload; }); }).then(function (payload) { if (showMessage) showToast(tr('画质设置已刷新'), 'success'); return payload; }).catch(function (error) { renderCustomPresets(); renderBuiltinPresets(); setDataUnavailable(apiError(error)); throw error; });
        }
-       function reloadAfterPresetChange(message) {
-         return loadQuality(false).then(function () { if (message) showToast(tr(message), 'success'); });
+       function applyPresetChange(payload, message) {
+         applyQualityPayload(payload);
+         showToast(tr(message), 'success');
        }
       function presetName(id) {
         var b = findBuiltin(id);
@@ -668,8 +668,8 @@
         focusFields.slice(1).forEach(function (key) {
           $('row-'+key).hidden = !enabled;
         });
-        ['viewer_idle_minutes','viewer_grid_idle_enabled','viewer-hidden-stop','viewer-blur-stop',
-          'session-limit','viewer_control_renew_enabled'].forEach(function (key) {
+        $('session-limits').hidden = enabled;
+        ['viewer_idle_minutes','viewer_grid_idle_enabled','viewer-hidden-stop','viewer-blur-stop'].forEach(function (key) {
           $('row-'+key).hidden = enabled;
         });
       }
@@ -884,6 +884,10 @@
          // 以前这里无条件带上它，后端会把 video_profile 一起改写成默认预设，
          // 于是保存后总是回到「稳定」，应用的其他预设丢掉了。
          var body = Object.assign({}, current, uqChangedFields(), { presetId: selectedPresetId || null });
+         // Preserve legacy linked timers until the administrator edits them independently.
+         if (body.viewerHiddenStopEnabled !== body.viewerBlurStopEnabled || Number(body.viewerHiddenStopMin) !== Number(body.viewerBlurStopMin)) {
+           body.viewerStopSettingsSynced = false;
+         }
          // 应用了预设、又没单独改「普通用户默认预设」时，把该预设一并设为默认预设：
          // 后端以默认预设为准决定实际画质，不同步的话保存后运行时会继续用旧默认预设，
          // 页面也会跳回旧预设（就是「保存后回到稳定」）。
@@ -1186,9 +1190,9 @@
         if (!presetFormValidate('add', out)) { showToast(tr('新增失败，请检查输入'), 'error'); return; }
         if (!window.ScrcpyGateApi.isConfigured('quality.presets.create')) { showToast(tr('接口尚未配置：quality.presets.create'), 'error'); return; }
         var btn = this; btn.disabled = true;
-        window.ScrcpyGateApi.configured('quality.presets.create', { method: 'POST', body: { name: out.name, width: out.width, height: out.height, fps: out.fps, bitrate: out.bitrate, fullscreen_only: out.fullscreen_only, maxRes: 'none' } }).then(function () {
+        window.ScrcpyGateApi.configured('quality.presets.create', { method: 'POST', body: { name: out.name, width: out.width, height: out.height, fps: out.fps, bitrate: out.bitrate, fullscreen_only: out.fullscreen_only, maxRes: 'none' } }).then(function (payload) {
           closeModal('modal-preset-add');
-          return reloadAfterPresetChange('已创建自定义预设');
+          applyPresetChange(payload, '已创建自定义预设');
         }).catch(function (error) { showToast(apiError(error), 'error'); }).finally(function () { btn.disabled = false; });
       });
 
@@ -1228,9 +1232,9 @@
         if (!p) { closeModal('modal-preset-edit'); return; }
         if (!window.ScrcpyGateApi.isConfigured('quality.presets.update')) { showToast(tr('接口尚未配置：quality.presets.update'), 'error'); return; }
         var btn = this; btn.disabled = true;
-        window.ScrcpyGateApi.configured('quality.presets.update', { params: { id: p.id }, method: 'PUT', body: { name: out.name, width: out.width, height: out.height, fps: out.fps, bitrate: out.bitrate, fullscreen_only: out.fullscreen_only, maxRes: p.maxRes } }).then(function () {
+        window.ScrcpyGateApi.configured('quality.presets.update', { params: { id: p.id }, method: 'PUT', body: { name: out.name, width: out.width, height: out.height, fps: out.fps, bitrate: out.bitrate, fullscreen_only: out.fullscreen_only, maxRes: p.maxRes } }).then(function (payload) {
           closeModal('modal-preset-edit'); editingPresetId = null;
-          return reloadAfterPresetChange('已更新自定义预设');
+          applyPresetChange(payload, '已更新自定义预设');
         }).catch(function (error) { showToast(apiError(error), 'error'); }).finally(function () { btn.disabled = false; });
       });
 
@@ -1246,10 +1250,9 @@
         if (!deletingPresetId) return;
         if (!window.ScrcpyGateApi.isConfigured('quality.presets.delete')) { showToast(tr('接口尚未配置：quality.presets.delete'), 'error'); return; }
         var btn = this; btn.disabled = true;
-        window.ScrcpyGateApi.configured('quality.presets.delete', { params: { id: deletingPresetId }, method: 'DELETE' }).then(function () {
-          if (selectedPresetId === deletingPresetId) selectedPresetId = null;
+        window.ScrcpyGateApi.configured('quality.presets.delete', { params: { id: deletingPresetId }, method: 'DELETE' }).then(function (payload) {
           deletingPresetId = null; closeModal('modal-preset-del');
-          return reloadAfterPresetChange('已删除自定义预设');
+          applyPresetChange(payload, '已删除自定义预设');
         }).catch(function (error) { showToast(apiError(error), 'error'); }).finally(function () { btn.disabled = false; });
       });
 

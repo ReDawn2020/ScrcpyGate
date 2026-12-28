@@ -2,6 +2,8 @@ package api
 
 import (
 	"encoding/json"
+	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -34,6 +36,8 @@ func TestRuntimeEditor(t *testing.T) {
 	}
 	a, b := load("quality"), load("site")
 	save(a, M{"unknown_setting": "unsupported"}, 422)
+	save(a, M{"ADB_ROTATION_POLL_INTERVAL": 2}, 422)
+	save(a, M{"ADB_ROTATION_RESTART_FALLBACK": true}, 422)
 	if len(b["diagnostics"].([]any)) < 4 || len(a["diagnostics"].([]any)) != 0 {
 		t.Fatal("site deployment diagnostics")
 	}
@@ -70,12 +74,28 @@ func TestPresetEditor(t *testing.T) {
 		if w.Code != status || json.Unmarshal(w.Body.Bytes(), &v) != nil {
 			t.Fatal(w.Code, w.Body)
 		}
+		// A preset mutation must be a drop-in replacement for a fresh admin read.
+		if status == 200 && strings.HasPrefix(path, "presets") {
+			reload := call(s, "GET", "/api/admin/video", "", sid, "")
+			var latest M
+			if reload.Code != 200 || json.Unmarshal(reload.Body.Bytes(), &latest) != nil || v["settings"] != nil || v["preset_catalog"] == nil {
+				t.Fatal("missing quality view", method, path)
+			}
+			for key, value := range latest {
+				if got, ok := v[key]; !ok || !reflect.DeepEqual(got, value) {
+					t.Fatalf("%s %s: missing or stale %s", method, path, key)
+				}
+			}
+		}
 		return v
 	}
 	draft := `{"name":"desk","width":1280,"height":720,"fps":30,"bitrate":2.75}`
 	id := op("POST", "presets", draft, 200)["preset"].(M)["id"].(string)
-	op("PUT", "presets/"+id, draft, 200)
+	op("PUT", "presets/"+id, strings.Replace(draft, "2.75", "100", 1), 200)
 	op("POST", "presets/"+id+"/reset", "{}", 400)
+	if w := call(s, "PUT", "/api/admin/video", `{"default_preset_id":"desk","max_size_limit":1280,"presets":{"balanced":{"max_fps":60}}}`, sid, k); w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
 	op("POST", "presets/balanced/reset", "{}", 200)
 	op("DELETE", "presets/"+id, "", 200)
 	op("DELETE", "presets/"+id, "", 404)

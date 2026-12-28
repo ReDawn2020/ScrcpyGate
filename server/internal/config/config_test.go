@@ -51,6 +51,41 @@ func TestPrecedence(t *testing.T) {
 	}
 }
 
+func TestRetiredRuntimeYAML(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	t.Setenv("SCRCPYGATE_CONFIG_FILE", path)
+	load := func(raw string) (*Config, error) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return Load()
+	}
+	c, err := load(`adb:
+  ADB_ROTATION_RESTART_FALLBACK: true
+  ADB_ROTATION_POLL_INTERVAL: 2
+  ADB_CONNECT_TIMEOUT: 9
+transport:
+  MIRROR_VIEWER_DISCONNECT_GRACE: 8
+logs:
+  VIEWER_WATCH_RETENTION_DAYS: 22
+  LOG_LEVEL: INFO
+`)
+	if err != nil || c.file["ADB_CONNECT_TIMEOUT"] != "9" || c.file["MIRROR_VIEWER_DISCONNECT_GRACE"] != "8" || c.file["LOG_LEVEL"] != "INFO" {
+		t.Fatal("existing YAML rejected or active settings lost", err)
+	}
+	for _, key := range []string{"ADB_ROTATION_RESTART_FALLBACK", "ADB_ROTATION_POLL_INTERVAL", "VIEWER_WATCH_RETENTION_DAYS"} {
+		if _, applied := c.file[key]; applied {
+			t.Fatalf("retired field %s is still active", key)
+		}
+	}
+	for _, raw := range []string{"adb:\n  ADB_ROTATION_UNKNOWN: 2\n", "transport:\n  ADB_ROTATION_POLL_INTERVAL: 2\n", "adb:\n  VIEWER_WATCH_RETENTION_DAYS: 2\n"} {
+		if _, err := load(raw); err == nil {
+			t.Fatal("accepted unknown field or wrong group", raw)
+		}
+	}
+}
+
 func TestExactFieldNames(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	t.Setenv("SCRCPYGATE_CONFIG_FILE", path)

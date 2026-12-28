@@ -32,16 +32,67 @@ func TestQualityAndWorkbench(t *testing.T) {
 	if err := db.Save(map[string]string{redawnSecretKey: "v1:sample-private", "push_onepush_config": "p1:sample-private"}); err != nil {
 		t.Fatal(err)
 	}
-	if w := call(s, "GET", "/api/admin/video", "", admin, ""); w.Code != 200 || strings.Contains(w.Body.String(), "device_public_salt") || strings.Contains(w.Body.String(), "sample-private") || strings.Contains(w.Body.String(), redawnSecretKey) || strings.Contains(w.Body.String(), `"alas_token"`) || !strings.Contains(w.Body.String(), `"geo_mode":`) {
+	w := call(s, "GET", "/api/admin/video", "", admin, "")
+	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body)
+	}
+	for _, key := range []string{"device_public_salt", "sample-private", redawnSecretKey, `"alas_token"`, `"geo_mode"`, `"settings"`} {
+		if strings.Contains(w.Body.String(), key) {
+			t.Fatalf("unrelated setting %q in admin quality response", key)
+		}
 	}
 	if e := db.Save(map[string]string{"workbench_alas_visible": "false"}); e != nil {
 		t.Fatal(e)
 	}
-	w := call(s, "GET", "/api/workbench/snapshot", "", sid, "")
+	w = call(s, "GET", "/api/workbench/snapshot", "", sid, "")
 	var data M
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &data) != nil || data["workbench_alas_visible"] != false || data["workbench_features"] == nil || data["quality"] == nil || data["devices"] == nil {
 		t.Fatal(w.Code, w.Body)
+	}
+}
+
+func TestQualityTimers(t *testing.T) {
+	s, db := fixture(t)
+	sid, key := adminSession(t, s)
+	const video = "/api/admin/video"
+	retired := []string{"auto_stop_minutes", "auto_stop_time", "disconnect_seconds", "unwatched_seconds"}
+	for _, name := range retired {
+		if w := call(s, "PUT", video, `{"`+name+`":30}`, sid, key); w.Code != 400 {
+			t.Fatalf("retired timer %q accepted: %d", name, w.Code)
+		}
+	}
+	request := func(method, path, body string) M {
+		t.Helper()
+		w := call(s, method, path, body, sid, key)
+		var data M
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &data) != nil {
+			t.Fatal(path, w.Code, w.Body)
+		}
+		return data
+	}
+	// An admin's personal workbench preset is independent of the system default.
+	const prefs = "/api/video/preferences"
+	request("PUT", prefs, `{"profile":"balanced"}`)
+	admin := request("PUT", video, `{"default_preset_id":"smooth","max_session_minutes":90,"control_idle_minutes":7,"viewer_focus_enabled":false,"viewer_warning_seconds":0}`)
+	personal := request("GET", prefs, "")
+	if admin["selected_preset_id"] != "smooth" || personal["selected_preset_id"] != "balanced" || personal["default_preset_id"] != "smooth" || personal["stored_profiles"] != nil {
+		t.Fatal("admin defaults and workbench preferences were mixed")
+	}
+	for _, data := range []M{admin, personal} {
+		if data["settings"] != nil || data["preset_catalog"] == nil || data["max_session_minutes"] != float64(90) || data["control_idle_minutes"] != float64(7) || data["viewer_focus_enabled"] != false || data["viewer_warning_seconds"] != float64(0) {
+			t.Fatal("missing or incorrect viewer policy in quality response")
+		}
+	}
+	// Legacy imports must still work when every other field uses direct numeric validation.
+	request("POST", "/api/admin/settings/import", `{"settings":{},"video":{"auto_stop_minutes":42,"auto_stop_time":42,"disconnect_seconds":42,"unwatched_seconds":42,"max_session_minutes":120}}`)
+	exported := request("GET", "/api/admin/settings/export", "")["video"].(M)
+	if fmt.Sprint(exported["max_session_minutes"]) != "120" || exported["control_idle_minutes"] != float64(7) {
+		t.Fatal("active timers did not survive import/export")
+	}
+	for _, name := range retired {
+		if admin[name] != nil || personal[name] != nil || exported[name] != nil || db.Setting(name, "") == "42" {
+			t.Fatalf("retired timer %q restored or exposed", name)
+		}
 	}
 }
 

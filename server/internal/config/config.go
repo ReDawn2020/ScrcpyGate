@@ -70,6 +70,11 @@ func Load() (*Config, error) {
 			return nil, fmt.Errorf("invalid configuration group %q", group)
 		}
 		for k, v := range m {
+			// Older installations may still list these retired fields in YAML.
+			if group == "adb" && (k == "ADB_ROTATION_RESTART_FALLBACK" || k == "ADB_ROTATION_POLL_INTERVAL") ||
+				group == "logs" && k == "VIEWER_WATCH_RETENTION_DAYS" {
+				continue
+			}
 			if !names[k] {
 				return nil, fmt.Errorf("invalid setting %q", k)
 			}
