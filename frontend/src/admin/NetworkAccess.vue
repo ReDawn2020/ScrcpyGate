@@ -63,43 +63,54 @@ onMounted(() => sync());
 </script>
 
 <template>
-  <form class="panel stack p-5" @submit.prevent="sync(true)">
-    <h2>{{ t('网络访问范围', 'Network access') }}</h2>
-    <template v-if="policy">
-      <p>{{ t('当前来源', 'Current source') }} · {{ policy.source_ip }} · {{ policy.scheme.toUpperCase() }} · {{ labels[policy.source_scope] }}</p>
-      <p v-if="!policy.configured" class="text-muted">{{ t('当前沿用部署规则，以下选项保存后生效。', 'Deployment rules apply until you save these settings.') }}</p>
-      <fieldset class="grid gap-4 sm:grid-cols-2" :disabled="busy">
-        <label>{{ t('允许访问', 'Allowed sources') }}
-          <select v-model="scope" name="scope" @change="!httpScopes.includes(http) && (http = scope)">
-            <option v-for="value in scopes.slice(1)" :key="value" :value="value">{{ labels[value] }}</option>
-          </select>
-        </label>
-        <label>{{ t('允许 HTTP', 'Allow HTTP') }}
-          <select v-model="http" name="http_scope" :disabled="policy.secure_cookie">
-            <option v-for="value in httpScopes" :key="value" :value="value">{{ labels[value] }}</option>
-          </select>
-        </label>
-        <label class="sm:col-span-2">{{ t('来源白名单（IP 或 CIDR，每行一个，最多 256 条）', 'Source allowlist (one IP or CIDR per line, up to 256)') }}
-          <textarea v-model="sources" name="allowlist" rows="5" placeholder="192.168.1.0/24" />
-          <small>{{ t('留空仅按范围限制。保存后，不符合规则的现有连接会断开。', 'Leave blank to use scopes only. Saving disconnects sessions outside the rules.') }}</small>
-        </label>
-      </fieldset>
-      <details>
-        <summary>{{ t('部署配置与白名单（只读）', 'Deployment and allowlists (read-only)') }}</summary>
-        <p>{{ t('信任反向代理', 'Trust proxy') }} · {{ policy.trust_proxy ? t('是', 'Yes') : t('否', 'No') }}</p>
-        <p v-for="(items,key) in policy.allowlists" :key="key" class="break-all">{{ lists[key] }} · {{ items?.join(', ') || '—' }}</p>
-      </details>
-    </template>
-    <p v-if="error" role="alert" class="text-danger">{{ error }}</p>
-    <div class="flex gap-2">
-      <button type="button" class="btn" :disabled="busy" @click="sync()">{{ t('重新读取', 'Reload') }}</button>
-      <button class="btn primary" :disabled="busy || !policy">{{ t('保存', 'Save') }}</button>
-    </div>
+  <form class="network" @submit.prevent="sync(true)">
+    <section class="card stack">
+      <h2>{{ t('网络访问范围', 'Network access') }}</h2>
+      <template v-if="policy">
+        <p class="rounded-xl bg-surface p-3 wrap-anywhere">{{ t('当前来源', 'Current source') }} · {{ policy.source_ip }} · {{ policy.scheme.toUpperCase() }} · {{ labels[policy.source_scope] }}</p>
+        <p v-if="!policy.configured" class="text-muted">{{ t('当前沿用部署规则，以下选项保存后生效。', 'Deployment rules apply until you save these settings.') }}</p>
+        <fieldset class="grid gap-4 sm:grid-cols-2" :disabled="busy">
+          <label>{{ t('允许访问', 'Allowed sources') }}
+            <select v-model="scope" name="scope" @change="!httpScopes.includes(http) && (http = scope)">
+              <option v-for="value in scopes.slice(1)" :key="value" :value="value">{{ labels[value] }}</option>
+            </select>
+          </label>
+          <label>{{ t('允许 HTTP', 'Allow HTTP') }}
+            <select v-model="http" name="http_scope" :disabled="policy.secure_cookie">
+              <option v-for="value in httpScopes" :key="value" :value="value">{{ labels[value] }}</option>
+            </select>
+          </label>
+          <label class="sm:col-span-2">{{ t('来源白名单（IP 或 CIDR，每行一个，最多 256 条）', 'Source allowlist (one IP or CIDR per line, up to 256)') }}
+            <textarea v-model="sources" name="allowlist" rows="5" placeholder="192.168.1.0/24" />
+            <small>{{ t('留空仅按范围限制。保存后，不符合规则的现有连接会断开。', 'Leave blank to use scopes only. Saving disconnects sessions outside the rules.') }}</small>
+          </label>
+        </fieldset>
+      </template>
+      <p v-if="error" role="alert" class="text-danger">{{ error }}</p>
+      <div class="flex gap-2">
+        <button type="button" class="btn" :disabled="busy" @click="sync()">{{ t('重新读取', 'Reload') }}</button>
+        <button class="btn primary" :disabled="busy || !policy">{{ t('保存', 'Save') }}</button>
+      </div>
+    </section>
+    <section v-if="policy" class="card stack">
+      <h2>{{ t('部署配置与白名单', 'Deployment and allowlists') }}</h2>
+      <span class="tag self-start">{{ t('只读', 'Read-only') }}</span>
+      <p>{{ t('信任反向代理', 'Trust proxy') }} · {{ policy.trust_proxy ? t('是', 'Yes') : t('否', 'No') }}</p>
+      <dl>
+        <div v-for="(items, key) in policy.allowlists" :key="key" class="py-2">
+          <dt class="muted text-xs">{{ lists[key] }}</dt>
+          <dd class="wrap-anywhere">{{ items?.join(', ') || '—' }}</dd>
+        </div>
+      </dl>
+    </section>
   </form>
 </template>
 
 <style scoped>
 label { display: grid; gap: 6px; }
 fieldset, label, select, textarea { min-width: 0; }
-summary { cursor: pointer; }
+.network { display: grid; gap: 18px; align-items: start; max-width: 1100px; width: 100%; margin: auto; }
+@container (min-width: 800px) {
+  .network { grid-template-columns: minmax(0, 1.35fr) minmax(310px, 1fr); }
+}
 </style>
