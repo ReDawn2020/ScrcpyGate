@@ -189,7 +189,10 @@ document.addEventListener('DOMContentLoaded',function(){
         return route.textContent;
       }
       function renderQualityMeta(){
-        if(!workbenchFeatureEnabled('status_quality')) return;
+        if(!workbenchFeatureEnabled('status_quality')){
+          renderUplinkBudget(false);
+          return;
+        }
         var network=document.getElementById('mirror-network');
         var el=document.getElementById('mirror-quality-meta');
         var fps=document.getElementById('mirror-fps');
@@ -5052,8 +5055,7 @@ document.addEventListener('DOMContentLoaded',function(){
           };
           if(moreActionBusy) window.setTimeout(releaseKeyboard,600); else releaseKeyboard();
         }
-        if(workbenchFeatureEnabled('status_quality')) renderQualityMeta();
-        else renderUplinkBudget(false);
+        renderQualityMeta();
         normalizeStatusPill();
       }
       window.addEventListener('scrcpygate:workbench-features',function(e){

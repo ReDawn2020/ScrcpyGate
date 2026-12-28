@@ -58,7 +58,7 @@ function fixture() {
     deviceRenderSignature:'same', deviceListSignature:()=>'same',
     listPayload:data=>data, normalizeMirrorDevice:x=>x, requestedDeviceRef:'',
     deviceById:id=>context.deviceItems.find(item=>item.id===id),
-    syncViewSwitch:noop, viewMode:'single'
+    syncViewSwitch:noop, renderGridDevices:noop, viewMode:'single'
   });
   vm.runInContext(section(read('v2-adapter.js'),'function targetVideoMbps','function streamModeToPage'),context);
   vm.runInContext(section(page,'var qualityMetaBase','function closeMoreMenu')+
