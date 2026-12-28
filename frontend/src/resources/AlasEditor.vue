@@ -56,13 +56,20 @@ function inspectShell(event: Event) {
   <section v-if="links" class="alas-editor" :class="{ inline }">
     <div class="editor-toolbar">
       <span v-if="state === 'loading'" role="status">{{ t('正在加载 ALAS 面板…', 'Loading ALAS panel…') }}</span>
-      <button class="btn" type="button" @click="reload">
+      <button class="btn" type="button" :aria-label="t('刷新', 'Refresh')" :title="t('刷新', 'Refresh')" @click="reload">
         <RefreshCw />
-        {{ t('刷新', 'Refresh') }}
+        <span v-if="!inline">{{ t('刷新', 'Refresh') }}</span>
       </button>
-      <a class="btn" :href="links.standalone" target="_blank" rel="noopener noreferrer">
+      <a
+        class="btn"
+        :href="links.standalone"
+        target="_blank"
+        rel="noopener noreferrer"
+        :aria-label="t('在新窗口打开', 'Open in new window')"
+        :title="t('在新窗口打开', 'Open in new window')"
+      >
         <ExternalLink />
-        {{ t('在新窗口打开', 'Open in new window') }}
+        <span v-if="!inline">{{ t('在新窗口打开', 'Open in new window') }}</span>
       </a>
     </div>
     <p v-if="state === 'failed'" role="alert">
@@ -93,9 +100,36 @@ function inspectShell(event: Event) {
   gap: 8px;
 }
 .alas-editor.inline {
+  position: relative;
   flex: 1;
   min-height: 0;
   height: auto;
+}
+.inline .editor-toolbar {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  max-width: calc(100% - 16px);
+  gap: 4px;
+}
+.inline .btn {
+  width: 32px;
+  height: 32px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 50%;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 14%);
+}
+.inline [role='status'] {
+  background: var(--panel);
+  padding: 4px 8px;
+  border-radius: 8px;
+}
+@media (pointer: coarse) {
+  .inline .btn {
+    width: 40px;
+    height: 40px;
+  }
 }
 .editor-toolbar {
   display: flex;

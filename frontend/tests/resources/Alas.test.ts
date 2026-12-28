@@ -35,6 +35,63 @@ describe('Alas', () => {
     request.mockReset();
   });
 
+  it('separates explicit admin bindings from automatic catalog access and retained records', async () => {
+    request.mockResolvedValue({
+      ...overview,
+      users: [{ username: 'admin', role: 'admin', device_ids: [] }, ...overview.users],
+      status: {
+        ...overview.status, runtime_configs: ['farm', 'second'],
+        config_statuses: [...overview.status.config_statuses, { config: 'second', status: 'running' }],
+      },
+      assignments: [
+        ...overview.assignments,
+        { ...overview.assignments[0], username: 'admin' },
+        { ...overview.assignments[0], config_name: 'retained' },
+      ],
+    });
+    const wrapper = mount(Alas);
+    await flushPromises();
+    expect(wrapper.get('.status-strip').text()).toContain('0 个归属冲突');
+    expect(wrapper.get('.binding-head').text()).toContain('1 个已绑定 · 1 个自动授权');
+    expect(wrapper.findAll('.binding-card')).toHaveLength(2);
+    expect(wrapper.get('.binding-card').text()).toContain('编辑关联');
+    expect(wrapper.get('.automatic').text()).toContain('second');
+    expect(wrapper.get('.automatic').text()).toContain('运行中');
+    expect(wrapper.find('.automatic button').exists()).toBe(false);
+    expect(wrapper.get('.detail').text()).not.toContain('retained');
+    await wrapper.findAll('.list button')[1].trigger('click');
+    expect(wrapper.find('.automatic').exists()).toBe(false);
+    expect(wrapper.get('.detail').text()).toContain('retained');
+    expect(request).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
+  it('filters explicit bindings and conflicting devices, and displays account expiry', async () => {
+    request.mockResolvedValue({
+      ...overview,
+      users: [
+        { username: 'admin', role: 'admin', device_ids: [] }, ...overview.users,
+        { username: 'viewer', role: 'user', expires_at: new Date(2020, 2, 5).getTime() / 1000, device_ids: [] },
+      ],
+      assignments: [...overview.assignments, { ...overview.assignments[0], username: 'viewer', device_id: 'other' }],
+    });
+    const wrapper = mount(Alas);
+    await flushPromises();
+    expect(wrapper.get('.list').text()).toContain('已到期 2020-03-05');
+    expect(wrapper.get('.list .avatar').text()).toBe('A');
+    await wrapper.get('.user-filter').setValue('unlinked');
+    expect(wrapper.findAll('.list button')).toHaveLength(1);
+    expect(wrapper.get('.list').text()).toContain('admin');
+    expect(wrapper.get('.status-strip button').text()).toContain('1 个归属冲突');
+    await wrapper.get('.status-strip button').trigger('click');
+    expect(wrapper.findAll('.list button')).toHaveLength(2);
+    expect(wrapper.get('.detail-head').text()).toContain('operator');
+    await wrapper.get('.search input').setValue('VIEW');
+    expect(wrapper.findAll('.list button')).toHaveLength(1);
+    expect(wrapper.get('.list').text()).toContain('viewer');
+    wrapper.unmount();
+  });
+
   it('requests the editor overview and sends the selected config action', async () => {
     request.mockImplementation((path: string, options?: { query?: Record<string, string> }) =>
       path === '/api/admin/alas' && options?.query?.refresh === '1'
