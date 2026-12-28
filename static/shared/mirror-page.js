@@ -697,7 +697,14 @@ document.addEventListener('DOMContentLoaded',function(){
           syncAdminOnly();
           return;
         }
-        list.innerHTML=deviceItems.map(function(d){ var state=d.status==='disabled'?'disabled':d.online===true?'online':(d.online===false?'offline':'unknown'); var meta=d.online!==true ? tr('暂不可用') : d.permission && d.canControl!==false ? (d.controller ? '有控制权限' : '可获取控制') : '仅观看'; return '<div class="device-card' + (selectedDevice && selectedDevice.id===d.id ? ' selected' : '') + '" role="button" aria-pressed="'+String(!!selectedDevice && selectedDevice.id===d.id)+'" tabindex="0" data-device-id="'+escHtml(d.id)+'"><span class="dev-icon" aria-hidden="true"><i data-lucide="smartphone"></i></span><span class="dev-name">'+escHtml(d.name)+'</span><span class="dev-status '+state+'">'+escHtml(mirrorStatusText(d))+'</span><span class="dev-meta">'+escHtml(meta)+'</span></div>'; }).join('');
+        list.innerHTML=deviceItems.map(function(d){
+          var state=d.status==='disabled'?'disabled':d.online===true?'online':(d.online===false?'offline':'unknown');
+          var meta=d.online!==true ? tr('暂不可用') : d.permission && d.canControl!==false ? (d.controller ? '有控制权限' : '可获取控制') : '仅观看';
+          var selected=viewMode!=='alas'&&!!selectedDevice&&selectedDevice.id===d.id;
+          return '<div class="device-card' + (selected?' selected':'') + '" role="button" aria-pressed="'+selected+'" tabindex="0" data-device-id="'+escHtml(d.id)+'">'+
+            '<span class="dev-icon" aria-hidden="true"><i data-lucide="monitor-smartphone"></i></span><span class="dev-name">'+escHtml(d.name)+'</span>'+
+            '<span class="dev-status '+state+'">'+escHtml(mirrorStatusText(d))+'</span><span class="dev-meta">'+escHtml(meta)+'</span></div>';
+        }).join('');
         list.querySelectorAll('[data-device-id]').forEach(function(card){
           function choose(){
             chooseSidebarDevice(card.getAttribute('data-device-id'));
@@ -3614,7 +3621,8 @@ document.addEventListener('DOMContentLoaded',function(){
           if(!row){
             row=document.createElement('div');
             row.setAttribute('role','listitem');
-            row.innerHTML='<a class="mg-alas-item"><strong class="mg-alas-name"></strong><span class="mg-alas-state"></span><span class="mg-alas-task"></span></a>';
+            row.innerHTML='<a class="mg-alas-item"><span class="mg-alas-icon" aria-hidden="true"><i data-lucide="bot"></i></span>'+
+              '<strong class="mg-alas-name"></strong><span class="mg-alas-state"></span><span class="mg-alas-task"></span></a>';
             sidebarAlasList.appendChild(row);
           }
           var link=row.firstElementChild;
@@ -3632,6 +3640,7 @@ document.addEventListener('DOMContentLoaded',function(){
           link.title=[item.missing?'':tr('打开 ALAS 面板'),item.config,label,task,item.error].filter(Boolean).join(' · ');
         });
         while(sidebarAlasList.children.length>items.length) sidebarAlasList.lastElementChild.remove();
+        if(sidebarAlasList.querySelector('i[data-lucide]')) lucide.createIcons({root:sidebarAlasList});
         syncInlineSelection();
       }
       function refreshSidebarAlas(force){
