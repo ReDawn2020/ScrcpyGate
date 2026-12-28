@@ -90,7 +90,7 @@ func TestPermissionMatrix(t *testing.T) {
 			t.Fatal(w.Code, w.Body)
 		}
 	}
-	put(`{"device_permissions":[{"device_id":"e","can_view":true,"can_control":true}],"alas_assignments":[{"device_id":"d","config_name":"Demo","grant_view":true}]}`, 200)
+	put(`{"device_permissions":[{"device_id":"e","can_view":true,"can_control":true}],"alas_assignments":[{"device_id":"d","config_name":"三 号","grant_view":true}]}`, 200)
 	put(`{"device_permissions":[{"device_id":"missing","can_view":true}],"alas_assignments":[]}`, 400)
 	put(`{"device_permissions":[],"alas_assignments":[{"device_id":"d","config_name":"Demo","grant_view":true},{"config_name":"demo"}]}`, 400)
 	if !s.canDevice("viewer", "d", false) || !s.canDevice("viewer", "e", true) {
@@ -98,7 +98,7 @@ func TestPermissionMatrix(t *testing.T) {
 	}
 	put(`{"devicePermissions":[{"deviceId":"d","canView":true}]}`, 200)
 	names, _ := s.userConfigNames("viewer")
-	if len(names) != 1 || s.canDevice("viewer", "e", true) {
+	if len(names) != 1 || names[0] != "三 号" || s.canDevice("viewer", "e", true) {
 		t.Fatal(names)
 	}
 	put(`{"device_permissions":[{"device_id":"d","can_view":true}],"alas_assignments":[]}`, 200)

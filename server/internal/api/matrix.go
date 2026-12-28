@@ -87,7 +87,8 @@ func replaceGrants(tx *sql.Tx, user string, devices, configs []matrixRow) (int, 
 		for _, c := range configs {
 			name := alas.Name(c.Config)
 			key := strings.ToLower(name)
-			if name == "" || seen[key] || strings.IndexFunc(name, unicode.IsSpace) >= 0 {
+			// Keep legacy names valid and allow native instance names such as “三 号”.
+			if name == "" || seen[key] || (strings.IndexFunc(name, unicode.IsSpace) >= 0 && !alas.RedawnName(name)) {
 				return 0, 0, errGrant
 			}
 			seen[key] = true
