@@ -259,3 +259,63 @@ test('ReDawn and permission updates still use the transforming handlers', async 
     ['/api/admin/alas/setup','POST'], ['/api/admin/alas/redawn-visibility','PUT']
   ]);
 });
+
+test('users list keeps the full admin catalog and joins duplicate display names only by ID', async () => {
+  const payloads = {
+    '/api/admin/users': {users:[{username:'viewer', role:'user', alas_visible:0}]},
+    '/api/admin/permissions': {
+      devices:[{id:'internal-1',public_id:'A',name:'same'}, {id:'internal-2',public_id:'B',name:'same'}],
+      permissions:[{username:'viewer',device_id:'internal-2',can_view:true,can_control:false}]
+    },
+    '/api/admin/alas/permissions': {assignments:[{username:'viewer',config_name:'old',device_id:'B',can_edit:true}]},
+    '/api/admin/alas/configs': {configs:['new']}
+  };
+  const {api,requests} = client('users', ({path}) => payloads[path] || {});
+  const list = await api.configured('users.list');
+  assert.deepEqual(requests.map(r => r.path).sort(), Object.keys(payloads).sort());
+  assert.deepEqual(Array.from(list.devices, d => d.id), ['A','B']);
+  assert.deepEqual(Array.from(list.configs, c => c.id), ['new','old']);
+  assert.deepEqual(Array.from(list.users[0].deviceIds), ['B']);
+  assert.equal(list.users[0].configs[0].canEdit, true);
+  assert.equal(list.users[0].alasVisible, false);
+});
+
+test('account mutations preserve push reports and leave a single final refresh to the page', async () => {
+  const warning = {reason:'manual_config_preserved'};
+  const {api,requests} = client('users', ({method}) => method === 'DELETE' ? {push_cleanup:warning} : {push_setup:warning});
+  const params = {id:'new user'};
+  await api.configured('users.create', {body:{username:params.id, expiry:'2031-01-31'}});
+  const updated = await api.put('users.update', {params,body:{enabled:false}});
+  const removed = await api.del('users.delete', {params,body:{}});
+  assert.equal(updated.push_setup.reason, warning.reason);
+  assert.equal(removed.push_cleanup.reason, warning.reason);
+  assert.deepEqual(requests.map(r => [r.method,r.path]), [
+    ['PUT','/api/admin/users'], ['PUT','/api/admin/users'], ['DELETE','/api/admin/users/new%20user']
+  ]);
+  assert.equal(requests[0].body.expires_at, new Date(2031,0,31,23,59,59).getTime()/1000);
+  assert.equal(requests[1].body.enabled, false);
+});
+
+test('matrix write keeps concurrent grants, never adds unassigned rows and needs no instance catalog', async () => {
+  const {api,requests} = client('users', ({path}) => {
+    if (path === '/api/admin/alas/permissions') return {assignments:[
+      {username:'viewer',config_name:'old'},
+      {username:'viewer',config_name:'new',device_id:'C',is_default:true,can_edit:true}
+    ]};
+    if (path === '/api/admin/permissions') return {permissions:[
+      {username:'viewer',device_id:'1',public_device_id:'A',assigned:true,can_view:true},
+      {username:'viewer',device_id:'2',public_device_id:'B',assigned:false,can_view:false},
+      {username:'viewer',device_id:'3',public_device_id:'C',assigned:true,can_view:true,can_control:true}
+    ]};
+    return {ok:true};
+  });
+  const params = {id:'viewer'};
+  await api.put('users.permissions', {params,body:{devicePermissions:[],deviceIdsBaseline:['A'],configIds:[],configIdsBaseline:['old']}});
+  assert.deepEqual(requests.map(r => r.path), ['/api/admin/alas/permissions','/api/admin/permissions','/api/admin/users/viewer/permissions']);
+  assert.deepEqual(requests.at(-1).body, {
+    device_permissions:[{device_id:'C',can_view:true,can_control:true}],
+    alas_assignments:[{config_name:'new',device_id:'C',can_run:false,can_edit:true,is_default:true}]
+  });
+  assert.equal((await api.put('users.permissions', {params,body:{}})).ok, true);
+  assert.equal(requests.length, 3, 'empty edit cannot revoke grants');
+});

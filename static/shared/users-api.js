@@ -25,38 +25,26 @@ window.ScrcpyGateUsersApi = function createUsersApi({
     return date ? localDayIndex(date) - localDayIndex(new Date()) : null;
   }
 
-  function fetchUsersEnriched() {
+  function handlerUsersList() {
     return Promise.all([
       apiGet('/api/admin/users'),
       apiGet('/api/admin/permissions'),
       apiGet('/api/admin/alas/permissions'),
-      apiGet('/api/devices'),
       apiGet('/api/admin/alas/configs')
-    ]).then(function (results) {
-      var usersPayload = results[0];
-      var permPayload = results[1];
-      var alasPayload = results[2];
-      var devPayload = results[3];
+    ]).then(function ([usersPayload, permPayload, alasPayload, configCatalogPayload]) {
       var perms = permPayload.permissions || [];
       var permDevices = permPayload.devices || [];
       var bindings = alasPayload.assignments || [];
-      var publicDevices = devPayload.devices || [];
-      var configCatalogPayload = results[4] || {};
-      var nameMap = {};
-      var refMap = {};
+      // 权限接口含完整设备目录；工作台的可见设备子集不能用于补全或按名称联表。
+      var refMap = Object.create(null);
       permDevices.forEach(function (ad) {
         var internalId = ad.id || ad.device_id;
         var publicId = ad.public_id || internalId;
         var name = ad.name || ad.display_name || String(publicId);
-        nameMap[name] = { internalId: internalId, publicId: publicId };
         var ref = { internalId: internalId, publicId: publicId, address: ad.address || '', name: name };
         refMap[internalId] = ref;
         refMap[publicId] = ref;
       });
-      // Public device payloads intentionally hide the internal ID. Do not join
-      // them by display name: duplicate device names are valid and must never
-      // change which ADB target a management action affects.
-      state.deviceNameMap = nameMap;
       state.deviceRefMap = refMap;
       var deviceCatalog = permDevices.map(function (d) {
         var internalId = d.id || d.device_id;
@@ -68,7 +56,7 @@ window.ScrcpyGateUsersApi = function createUsersApi({
           ...deviceConnection(d)
         };
       });
-      var configNames = Array.isArray(configCatalogPayload.configs) ? configCatalogPayload.configs.slice() : [];
+      var configNames = Array.isArray(configCatalogPayload?.configs) ? configCatalogPayload.configs.slice() : [];
       bindings.forEach(function (binding) {
         if (configNames.indexOf(binding.config_name) < 0) configNames.push(binding.config_name);
       });
@@ -147,10 +135,7 @@ window.ScrcpyGateUsersApi = function createUsersApi({
     });
   }
 
-  function handlerUsersList() {
-    return fetchUsersEnriched();
-  }
-
+  // 页面在账户、设备和 ALAS 变更全部完成后统一刷新。此处只返回写入结果及推送提示。
   function handlerUsersCreate(opts) {
     var body = (opts && opts.body) || {};
     var req = {
@@ -166,9 +151,7 @@ window.ScrcpyGateUsersApi = function createUsersApi({
     }
     if (body.expiry) req.expires_at = expiryEpoch(body.expiry);
     else req.expires_at = null;
-    return apiPut('/api/admin/users', req).then(function () {
-      return fetchUsersEnriched();
-    });
+    return apiPut('/api/admin/users', req);
   }
 
   function handlerUsersUpdate(opts) {
@@ -183,22 +166,12 @@ window.ScrcpyGateUsersApi = function createUsersApi({
     if (body.alasVisible !== undefined || body.alas_visible !== undefined) {
       req.alas_visible = (body.alasVisible !== undefined ? body.alasVisible : body.alas_visible) !== false;
     }
-    return apiPut('/api/admin/users', req).then(function (saved) {
-      return fetchUsersEnriched().then(function (users) {
-        users.push_setup = saved && saved.push_setup;
-        return users;
-      });
-    });
+    return apiPut('/api/admin/users', req);
   }
 
   function handlerUsersDelete(opts) {
     var params = (opts && opts.params) || {};
-    return apiRequest('/api/admin/users/' + encodeURIComponent(params.id || ''), {method:'DELETE', body:opts.body}).then(function (deleted) {
-      return fetchUsersEnriched().then(function (users) {
-        users.push_cleanup = deleted && deleted.push_cleanup;
-        return users;
-      });
-    });
+    return apiRequest('/api/admin/users/' + encodeURIComponent(params.id || ''), {method:'DELETE', body:opts.body});
   }
 
   function handlerUsersResetPassword(opts) {
@@ -225,9 +198,7 @@ window.ScrcpyGateUsersApi = function createUsersApi({
     var username = params.id;
     var method = String((opts && opts.method) || 'GET').toUpperCase();
     if (method === 'PUT') {
-      // The management drawer submits a complete matrix. One server request
-      // keeps device and ALAS changes atomic; the legacy per-row code below
-      // remains as a compatibility fallback for older callers.
+      // 只提交一次完整授权矩阵，不把空编辑当作撤销全部权限。
       if (Array.isArray(body.devicePermissions) || body.deviceIds !== undefined || body.configIds !== undefined) {
         var requestedDevices = Array.isArray(body.devicePermissions)
           ? body.devicePermissions.map(function (permission) {
@@ -246,12 +217,11 @@ window.ScrcpyGateUsersApi = function createUsersApi({
         var configBaseline = Array.isArray(body.configIdsBaseline) ? body.configIdsBaseline.map(String) : null;
         return Promise.all([
           apiGet('/api/admin/alas/permissions'),
-          apiGet('/api/admin/alas/configs'),
           deviceBaseline ? apiGet('/api/admin/permissions') : Promise.resolve(null)
-        ]).then(function (results) {
-          var bindings = (results[0] && (results[0].assignments || results[0].bindings)) || [];
+        ]).then(function ([alas, devices]) {
+          var bindings = (alas && (alas.assignments || alas.bindings)) || [];
           var selected = body.configIds === null ? null : (Array.isArray(body.configIds) ? body.configIds.map(String) : null);
-          var names = {};
+          var names = Object.create(null);
           bindings.forEach(function (binding) {
             if (binding.username === username) names[String(binding.config_name)] = binding;
           });
@@ -270,13 +240,13 @@ window.ScrcpyGateUsersApi = function createUsersApi({
             };
           });
           var submittedDevices = requestedDevices;
-          if (deviceBaseline && results[2]) {
+          if (deviceBaseline && devices) {
             /* /api/admin/permissions 对「每个普通用户 × 每台设备」都返回一行，没有授权
                记录的行是 assigned=false / can_view=false。这里只想保留「编辑期间别人
                新加的授权」，所以必须同时看 assigned 与 can_view：只按 device_id 判断
                会把整库未授权设备都补成可观看（加一台设备保存后全部设备都被绑定）。 */
-            var permissionRows = results[2].permissions || [];
-            var publicByRef = {};
+            var permissionRows = devices.permissions || [];
+            var publicByRef = Object.create(null);
             permissionRows.forEach(function (row) {
               var publicId = String(row.public_device_id || '');
               if (!publicId) return;
@@ -287,7 +257,7 @@ window.ScrcpyGateUsersApi = function createUsersApi({
               var normalized = publicByRef[ref] || ref;
               return deviceBaseline.indexOf(ref) >= 0 || deviceBaseline.indexOf(normalized) >= 0;
             };
-            var known = {};
+            var known = Object.create(null);
             submittedDevices.forEach(function (row) {
               var ref = String(row.device_id || '');
               known[ref] = true;
@@ -308,85 +278,7 @@ window.ScrcpyGateUsersApi = function createUsersApi({
           }).then(function (payload) { return requireSuccessful(payload, '用户权限保存失败'); });
         });
       }
-      var hasDevicePermissions = Array.isArray(body.devicePermissions);
-      var hasDeviceIds = body.deviceIds !== undefined;
-      var hasConfigIds = body.configIds !== undefined;
-      var deviceIds = hasDeviceIds ? body.deviceIds : null;
-      var configIds = hasConfigIds ? body.configIds : null;
-      var requestedPermissions = {};
-      if (hasDevicePermissions) {
-        body.devicePermissions.forEach(function (permission) {
-          var deviceId = String(permission.deviceId || permission.device_id || '');
-          if (!deviceId) return;
-          requestedPermissions[deviceId] = {
-            canView: permission.canView !== false && permission.can_view !== false,
-            canControl: permission.canControl === true || permission.can_control === true
-          };
-        });
-      }
-      var deviceTask = (!hasDevicePermissions && !hasDeviceIds) ? Promise.resolve() : apiGet('/api/admin/permissions').then(function (payload) {
-        var perms = payload.permissions || [];
-        var tasks = [];
-        perms.forEach(function (p) {
-          if (p.username !== username) return;
-          var publicId = p.public_device_id || (state.deviceRefMap[p.device_id] && state.deviceRefMap[p.device_id].publicId) || p.device_id;
-          var requested = requestedPermissions[publicId] || requestedPermissions[p.device_id] || null;
-          var allow = hasDevicePermissions ? !!(requested && requested.canView) : (deviceIds === null || deviceIds.indexOf(publicId) >= 0);
-          var canControl = hasDevicePermissions ? !!(allow && requested.canControl) : !!(allow && p.can_control);
-          tasks.push(apiPut('/api/admin/permissions', {
-            username: username,
-            device_id: publicId,
-            enabled: allow,
-            can_view: allow,
-            can_control: canControl
-          }));
-        });
-        return Promise.all(tasks);
-      });
-      return deviceTask.then(function () {
-        if (!hasConfigIds) return null;
-        return Promise.all([apiGet('/api/admin/alas/permissions'), apiGet('/api/admin/alas/configs')]);
-      }).then(function (results) {
-        if (!hasConfigIds || !results) return null;
-        var bindings = (results[0].assignments || []).filter(function (b) { return b.username === username; });
-        var names = {};
-        bindings.forEach(function (b) { names[b.config_name] = true; });
-        if (configIds !== null) configIds.forEach(function (name) { names[String(name)] = true; });
-        var catalog = results[1].configs || [];
-        catalog.forEach(function (entry) {
-          var name = typeof entry === 'string' ? entry : (entry && (entry.config_name || entry.name || entry.id));
-          if (configIds === null && name) names[String(name)] = true;
-        });
-        var defaultName = '';
-        bindings.forEach(function (b) { if (b.is_default) defaultName = b.config_name; });
-        if (!defaultName && configIds && configIds.length) defaultName = String(configIds[0]);
-        var more = [];
-        Object.keys(names).forEach(function (configName) {
-          var existing = null;
-          for (var i = 0; i < bindings.length; i++) {
-            if (bindings[i].config_name === configName) { existing = bindings[i]; break; }
-          }
-          var allow = configIds === null || configIds.indexOf(configName) >= 0;
-          if (!allow) {
-            more.push(apiPut('/api/admin/alas/permissions', {
-              username: username, config_name: configName, enabled: false, is_default: false
-            }));
-            return;
-          }
-          more.push(apiPut('/api/admin/alas/permissions', {
-            username: username,
-            config_name: configName,
-            enabled: true,
-            can_run: !!existing && existing.can_run === true,
-            can_edit: existing ? existing.can_edit === true : false,
-            is_default: configName === defaultName,
-            device_id: existing && existing.device_id ? existing.device_id : undefined
-          }));
-        });
-        return Promise.all(more);
-      }).then(function () {
-        return { ok: true };
-      });
+      return Promise.resolve({ ok: true });
     }
     return apiGet('/api/admin/permissions').then(function (payload) {
       var perms = payload.permissions || [];
