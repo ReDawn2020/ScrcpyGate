@@ -29,8 +29,8 @@ func (s *Server) adminReports(r chi.Router) {
 	}
 }
 
-// overviewAlas keeps the initial dashboard independent of remote availability.
-func (s *Server) overviewAlas(ctx context.Context, probe bool) (M, error) {
+// Only automatic dashboard polls may reuse a recent native status snapshot.
+func (s *Server) overviewAlas(ctx context.Context, probe, auto bool) (M, error) {
 	v, err := s.runtimeSettings()
 	if err != nil {
 		v.keyFailed = true
@@ -67,10 +67,27 @@ func (s *Server) overviewAlas(ctx context.Context, probe bool) (M, error) {
 		state = "error"
 		message = "ALAS unavailable"
 	}
-	if probe && configured {
+	var checkedAt int64
+	if (probe || auto) && configured {
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		catalog := v.catalog(ctx, false)
+		var catalog runtimeCatalog
+		if auto {
+			rows, checked := v.client.DashboardStatuses()
+			if checked != 0 {
+				checkedAt = checked
+				catalog = runtimeCatalog{ok: true, names: []string{}, instances: make(map[string]M, len(rows))}
+				for _, row := range rows {
+					name := row["name"].(string)
+					catalog.names = append(catalog.names, name)
+					catalog.instances[name] = row
+				}
+			}
+		}
+		if !catalog.ok {
+			catalog = v.catalog(ctx, probe)
+			checkedAt = time.Now().Unix()
+		}
 		remote = catalog.names
 		if !catalog.ok {
 			message = "ALAS unavailable"
@@ -91,6 +108,7 @@ func (s *Server) overviewAlas(ctx context.Context, probe bool) (M, error) {
 	running, failed := 0, 0
 	task := ""
 	for _, st := range statuses {
+		st["checked_at"] = checkedAt
 		n, _ := st["config"].(string)
 		owner := owners[n]
 		st["username"], st["device_id"] = owner.User, owner.Device
@@ -114,7 +132,7 @@ func (s *Server) overviewAlas(ctx context.Context, probe bool) (M, error) {
 			state = "unreachable"
 		}
 	}
-	return M{"ok": !v.enabled || configured && failed == 0 && message == "", "mode": v.mode, "settings": v.public(), "enabled": v.enabled, "token_set": v.tokenSet(), "configured": configured, "status": state, "task": task, "config": selected, "configs": names, "bound_configs": bound, "runtime_configs": remote, "config_statuses": statuses, "config_count": len(names), "running_count": running, "error": message, "catalog_error": message, "bindings": bindings}, nil
+	return M{"ok": !v.enabled || configured && failed == 0 && message == "", "mode": v.mode, "settings": v.public(), "enabled": v.enabled, "token_set": v.tokenSet(), "configured": configured, "status": state, "task": task, "config": selected, "configs": names, "bound_configs": bound, "runtime_configs": remote, "config_statuses": statuses, "config_count": len(names), "running_count": running, "checked_at": checkedAt, "error": message, "catalog_error": message, "bindings": bindings}, nil
 }
 
 // auditRows decodes metadata without exposing any raw serialized field.
@@ -167,8 +185,9 @@ func attention(users, devices []M, alas M) []M {
 func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	only := strings.HasSuffix(r.URL.Path, "/alas")
-	probe, _ := strconv.ParseBool(r.URL.Query().Get("runtime"))
-	alas, e := s.overviewAlas(r.Context(), probe || only)
+	mode := r.URL.Query().Get("runtime")
+	probe, _ := strconv.ParseBool(mode)
+	alas, e := s.overviewAlas(r.Context(), probe || only, mode == "auto" && !only)
 	if e != nil {
 		fail(w, 503, "overview unavailable")
 		return

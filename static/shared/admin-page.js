@@ -893,7 +893,7 @@
       if (document.visibilityState && document.visibilityState !== 'visible') return;
       dashDashboardTimer = window.setTimeout(function () {
         dashDashboardTimer = null;
-        loadDashboard({ force: true, runtime: true });
+        loadDashboard({ force: true, runtime: 'auto' });
       }, DASHBOARD_REFRESH_MS);
     }
     function loadDashboard(options) {
@@ -903,9 +903,7 @@
         return Promise.resolve(false);
       }
       if (dashDashboardRequest) return dashDashboardRequest;
-      // Runtime probing is bounded server-side; keep per-config ALAS state
-      // current unless a caller explicitly requests a lightweight snapshot.
-      var query = { runtime: options.runtime === false ? '0' : '1' };
+      var query = { runtime: options.runtime === 'auto' ? 'auto' : options.runtime === false ? '0' : '1' };
       setDashRefreshState('loading', dashRefreshMessage('loading'));
       setDashboardBusy(true);
       var overviewRequest = window.ScrcpyGateApi.configured('dashboard.overview', {
@@ -1135,7 +1133,7 @@
       }
       if (dashDashboardRefreshPending) {
         dashDashboardRefreshPending = false;
-        loadDashboard({ force: true, runtime: true });
+        loadDashboard({ force: true, runtime: 'auto' });
       } else {
         scheduleDashboardRefresh();
       }

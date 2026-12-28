@@ -383,7 +383,7 @@ func (c Client) RPC(ctx context.Context, method string, params Payload) (any, er
 type instanceBatch struct {
 	key     [32]byte
 	ready   chan struct{}
-	expires time.Time
+	checked time.Time
 	rows    []Payload
 	err     error
 }
@@ -426,11 +426,30 @@ func redawnInstances(result any) ([]Payload, bool) {
 	return rows, true
 }
 
+// DashboardStatuses returns display fields only. Never use this longer window for control or grants.
+func (c Client) DashboardStatuses() ([]Payload, int64) {
+	instanceCache.Lock()
+	b := instanceCache.batch
+	if b == nil || b.key != c.instanceKey() || b.checked.IsZero() || time.Since(b.checked) >= 90*time.Second {
+		instanceCache.Unlock()
+		return nil, 0
+	}
+	instanceCache.Unlock()
+	rows := make([]Payload, 0, len(b.rows))
+	for _, row := range b.rows {
+		if row["status"] == "starting" || row["status"] == "stopping" {
+			return nil, 0
+		}
+		rows = append(rows, Payload{"name": row["name"], "status": row["status"], "currentTask": textField(row, "currentTask")})
+	}
+	return rows, b.checked.Unix()
+}
+
 func (c Client) instances(ctx context.Context, fresh bool) ([]Payload, error) {
 	key := c.instanceKey()
 	instanceCache.Lock()
 	b := instanceCache.batch
-	if !fresh && b != nil && b.key == key && (b.expires.IsZero() || time.Now().Before(b.expires)) {
+	if !fresh && b != nil && b.key == key && (b.checked.IsZero() || time.Since(b.checked) < time.Second) {
 		instanceCache.Unlock()
 		select {
 		case <-b.ready:
@@ -450,7 +469,7 @@ func (c Client) instances(ctx context.Context, fresh bool) ([]Payload, error) {
 	}
 	instanceCache.Lock()
 	b.rows, b.err = rows, err
-	b.expires = time.Now().Add(time.Second)
+	b.checked = time.Now()
 	if err != nil && instanceCache.batch == b {
 		instanceCache.batch = nil
 	}

@@ -38,7 +38,7 @@ func (s *Server) configStatuses(ctx context.Context, v runtimeSettings, catalog 
 			}
 			seen[name] = true
 			if name == selected["config"] {
-				out = append(out, M{"config": name, "status": selected["status"], "task": selected["task"], "ok": selected["ok"]})
+				out = append(out, M{"config": name, "status": selected["status"], "task": selected["task"], "ok": selected["ok"], "checked_at": selected["checked_at"]})
 			} else {
 				out = append(out, v.overviewStatus(ctx, name, catalog))
 			}

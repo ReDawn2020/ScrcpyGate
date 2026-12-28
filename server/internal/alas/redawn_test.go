@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
@@ -136,6 +137,33 @@ func TestRedawnAuthAndRedirect(t *testing.T) {
 	c, _ = NewRedawnClient(srv.URL, secret)
 	if c.Probe(t.Context())["ok"] == true || redirected.Load() {
 		t.Fatal("followed a redirect")
+	}
+}
+
+func TestDashboardSnapshotScope(t *testing.T) {
+	c := nativeFixture(t, "", func(string, Payload) any {
+		return []Payload{{"name": "甲", "status": "running", "serial": "private"}}
+	})
+	if _, ok := c.Catalog(t.Context()); !ok {
+		t.Fatal("catalog unavailable")
+	}
+	ago := func(age time.Duration) {
+		instanceCache.Lock()
+		defer instanceCache.Unlock()
+		instanceCache.batch.checked = time.Now().Add(-age)
+	}
+	ago(60 * time.Second)
+	if rows, at := c.DashboardStatuses(); len(rows) != 1 || rows[0]["serial"] != nil || at > time.Now().Unix()-60 {
+		t.Fatal("invalid dashboard snapshot")
+	}
+	other := c
+	other.token = "changed"
+	if _, at := other.DashboardStatuses(); at != 0 {
+		t.Fatal("snapshot crossed credentials")
+	}
+	ago(90 * time.Second)
+	if _, at := c.DashboardStatuses(); at != 0 {
+		t.Fatal("expired snapshot returned")
 	}
 }
 

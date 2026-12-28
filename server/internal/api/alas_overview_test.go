@@ -7,6 +7,35 @@ import (
 	"testing"
 )
 
+func TestDashboardNativePolling(t *testing.T) {
+	s, _ := fixture(t)
+	admin, key := adminSession(t, s)
+	var calls atomic.Int32
+	setupRedawn(t, s, func(method string, _ M) any {
+		if method != "instances.list" {
+			t.Error(method)
+		}
+		calls.Add(1)
+		return []M{{"name": "甲", "status": "running", "serial": "private-serial"}}
+	})
+	for _, step := range []struct {
+		mode string
+		want int32
+	}{{"0", 0}, {"1", 1}, {"auto", 1}, {"1", 2}} {
+		w := call(s, "GET", "/api/admin/dashboard/snapshot?runtime="+step.mode, "", admin, key)
+		var out struct{ Alas M }
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &out) != nil || calls.Load() != step.want || strings.Contains(w.Body.String(), "private-serial") {
+			t.Fatal(step, w.Code, calls.Load())
+		}
+		if step.want > 0 {
+			row := out.Alas["config_statuses"].([]any)[0].(M)
+			if row["status"] != "running" || row["checked_at"] != out.Alas["checked_at"] || row["checked_at"].(float64) <= 0 {
+				t.Fatal(row)
+			}
+		}
+	}
+}
+
 func TestAlasEditorOverview(t *testing.T) {
 	s, db := fixture(t)
 	admin, key := adminSession(t, s)
