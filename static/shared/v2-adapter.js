@@ -38,7 +38,6 @@
     workbenchAlasVisible: true,
     workbenchFeatures: null,   // 投屏管理下发的功能开关；null = 未知（全部启用）
     workbenchLayout: null,     // 投屏管理下发的底部菜单编排；null = 未知（默认排布）
-    alasRelationsMap: {},   // relationId -> { username, configName }
     viewerStopSettings: {
       viewer_hidden_stop_enabled: true,
       viewer_hidden_stop_minutes: 5,
@@ -1145,22 +1144,31 @@
     });
   }
 
-  function handlerDeviceAlasBinding(opts) {
-    var body = (opts && opts.body) || {};
-    var req = {
-      username: body.username,
-      config_name: body.configName || body.config_name,
-      device_id: body.deviceId || body.device_id,
-      enabled: body.enabled !== false,
-      can_run: body.canRun === true,
-      can_edit: body.canEdit !== undefined ? !!body.canEdit : false,
-      grant_view: body.grantView === true,
-      confirm_move: body.confirmMove === true
-    };
-    /* 只有调用方显式指定时才动「默认配置」：设备页从不显示默认，
-       以前这里默认 true 会在绑定配置时悄悄改掉用户的默认配置。 */
-    if (body.isDefault !== undefined) req.is_default = !!body.isDefault;
-    return apiPut('/api/admin/alas/permissions', req);
+  // 设备页不载入原生面板。三处编辑器共用写入协议，不从旧目录回填设备和默认项。
+  async function saveAlasPermission({body}) {
+    const {userId, configId, relations} = body;
+    if (relations) {
+      for (const row of relations) await saveAlasPermission({body:{...row, userId}});
+      return {ok:true};
+    }
+    if (!userId || !configId) throw unsupportedError('请选择用户和配置');
+    const req = {username:userId, config_name:configId, enabled:body.enabled !== false};
+    if (req.enabled) Object.assign(req, {
+      device_id:body.deviceId, is_default:body.isDefault,
+      can_run:body.canRun === true, can_edit:body.canEdit === true,
+      grant_view:body.grantView === true, confirm_move:body.confirmMove === true
+    });
+    const write = data => apiPut('/api/admin/alas/permissions', data)
+      .then(result => requireSuccessful(result, 'ALAS 权限保存失败'));
+    try {
+      return await write(req);
+    } catch (error) {
+      const detail = error.detail?.payload?.detail;
+      if (httpStatus(error) === 409 && detail?.code === 'alas_binding_move_confirm' && !req.confirm_move) {
+        error.move = {message:detail.message, retry:() => write({...req, confirm_move:true})};
+      }
+      throw error;
+    }
   }
 
   function internalIdFor(publicId) {
@@ -1317,7 +1325,7 @@
     'devices.create': handlerDevicesCreate,
     'devices.update': handlerDevicesUpdate,
     'devices.delete': handlerDevicesDelete,
-    'devices.alas.bind': handlerDeviceAlasBinding,
+    'alas.permissions.save': saveAlasPermission,
   });
 
   /* ---------------- 公开工具(供调试/测试) ---------------- */

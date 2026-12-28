@@ -322,7 +322,7 @@ test('only users loads account maintenance; device grants work without either la
   await api.configured('alas.permissions.catalog');
   await api.configured('alas.catalog');
   await api.put('devices.permissions.update', {body:{username:'viewer',device_id:'A',enabled:true,can_view:true,can_control:false}});
-  await api.put('devices.alas.bind', {body:{username:'viewer',deviceId:'A',configName:'三 号',confirmMove:true}});
+  await api.put('alas.permissions.save', {body:{userId:'viewer',deviceId:'A',configId:'三 号',confirmMove:true}});
   assert.deepEqual(requests.map(r => [r.method,r.path]), [
     ['GET','/api/admin/alas/permissions'], ['GET','/api/admin/alas/configs'],
     ['PUT','/api/admin/permissions'], ['PUT','/api/admin/alas/permissions']
@@ -330,6 +330,27 @@ test('only users loads account maintenance; device grants work without either la
   assert.deepEqual(requests[2].body, {username:'viewer', device_id:'A', enabled:true, can_view:true, can_control:false});
   assert.deepEqual(requests[3].body, {username:'viewer', config_name:'三 号', device_id:'A', enabled:true,
     can_run:false, can_edit:false, grant_view:false, confirm_move:true});
+});
+
+test('ALAS grants retry only the confirmed target, bulk edits omit devices and unlink names one instance', async () => {
+  const {api, requests} = client('alas', ({body}) => {
+    if (body.device_id && !body.confirm_move) return Response.json({detail:{code:'alas_binding_move_confirm'}}, {status:409});
+    return {ok:true, push_setup:{reason:'manual_config_preserved'}};
+  });
+  const save = body => api.configured('alas.permissions.save', {body});
+  const binding = {userId:'viewer',configId:'三 号',deviceId:'A',canEdit:false,canRun:true};
+  let move;
+  await assert.rejects(save(binding), e => !!(move = e.move));
+  assert.equal(requests.length, 1);
+  binding.deviceId = 'B';
+  assert.equal((await move.retry()).push_setup.reason, 'manual_config_preserved');
+  assert.deepEqual(requests[1].body, {...requests[0].body,confirm_move:true});
+  await save({userId:'viewer',relations:[{configId:'三 号',canRun:true,isDefault:true}]});
+  assert.equal('device_id' in requests[2].body, false);
+  await save({userId:'viewer',configId:'三 号',enabled:false});
+  assert.deepEqual(requests[3].body, {username:'viewer',config_name:'三 号',enabled:false});
+  await assert.rejects(save({userId:'viewer',enabled:false}));
+  assert.equal(requests.length, 4);
 });
 
 test('ReDawn and permission updates still use the transforming handlers', async () => {

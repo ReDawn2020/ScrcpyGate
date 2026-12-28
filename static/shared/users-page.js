@@ -657,7 +657,7 @@
             report.failed++;
             return report;
           }
-          return window.ScrcpyGateApi.configured('alas.relations.create', { method: 'POST', body: {
+          return window.ScrcpyGateApi.configured('alas.permissions.save', { body: {
             userId: username, configId: alasRelation.configId, deviceId: alasRelation.deviceId,
             canRun: true, canEdit: true, isDefault: true, grantView: false
           }}).then(function (result) {
@@ -776,30 +776,17 @@
           deviceId: alasSelectValue('edit', 'device')
         };
       }
-      // 编辑用户时同步 ALAS 关联：没有就建、已有就按当前设备/权限更新（权限固定为全部）。
+      // 移动已有绑定时只换设备，不提升读写权限，也不改默认实例。
       function saveEditedAlasRelation(user, relation) {
         if (!relation.configId || !relation.deviceId) return Promise.resolve({ skipped: true });
-        if (user.configs.some(function (config) { return config.id === relation.configId && config.deviceId === relation.deviceId; })) return Promise.resolve({ skipped: true });
-        var owned = (user.configIds || []).indexOf(relation.configId) >= 0;
-        var isDefault = !(user.configIds || []).length;
-        return ensureEditDeviceGranted(user, relation.deviceId).then(function () {
-          var options = {
-            method: owned ? 'PATCH' : 'POST',
-            body: {
-              userId: user.username,
-              configId: relation.configId,
-              deviceId: relation.deviceId,
-              canRun: true,
-              canEdit: true,
-              isDefault: isDefault,
-              grantView: false,
-              // 设备换了一台就是「移动」：这里是管理员在弹窗里的显式选择，直接带上确认。
-              confirmMove: true
-            }
-          };
-          if (owned) options.params = { id: user.username + ':' + relation.configId };
-          return window.ScrcpyGateApi.configured(owned ? 'alas.relations.update' : 'alas.relations.create', options);
-        });
+        const existing = user.configs.find(config => config.id === relation.configId);
+        if (existing?.deviceId === relation.deviceId) return Promise.resolve({ skipped: true });
+        return ensureEditDeviceGranted(user, relation.deviceId).then(() =>
+          window.ScrcpyGateApi.configured('alas.permissions.save', {body:{
+            userId:user.username, configId:relation.configId, deviceId:relation.deviceId,
+            canRun:existing ? existing.canRun : true, canEdit:existing ? existing.canEdit : true,
+            isDefault:existing ? undefined : !user.configIds?.length, confirmMove:!!existing
+          }}));
       }
       function openEditModal(u) {
         editTarget = u;
