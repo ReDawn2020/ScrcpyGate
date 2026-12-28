@@ -301,7 +301,9 @@ window.ScrcpyGateAlasApi = function createAlasApi({
     var query = (opts && opts.query) || {};
     var serverQuery = {};
     if (query.device_id) serverQuery.device_id = query.device_id;
-    return apiGet('/api/alas/configs', serverQuery).then(function (payload) {
+    // Workbench reads are already coalesced by device and session generation.
+    // URL-only coalescing could join a read from a different principal.
+    return apiRequest('/api/alas/configs', { query: serverQuery, coalesce: false }).then(function (payload) {
       var configs = (payload.configs || []).map(function (c) {
         return {
           id: c.config_name,
@@ -330,7 +332,7 @@ window.ScrcpyGateAlasApi = function createAlasApi({
     var serverQuery = {};
     if (query.config) serverQuery.config = query.config;
     if (query.device_id) serverQuery.device_id = query.device_id;
-    return apiGet('/api/alas/status', serverQuery).then(function (payload) {
+    return apiRequest('/api/alas/status', { query: serverQuery, coalesce: false }).then(function (payload) {
       var status = payload.status || 'unknown';
       var labels = { running: '运行中', error: '异常', unbound: '未绑定', stopped: '已停止', disabled: '已禁用', disconnected: '已断开' };
       return {
@@ -400,7 +402,7 @@ window.ScrcpyGateAlasApi = function createAlasApi({
     'alas.connection.check': handlerAlasConnectionCheck,
     'alas.config.status': handlerAlasConfigStatus,
     'alas.grid.status': function () {
-      return apiRequest('/api/admin/overview/alas', { force: true, cache: false });
+      return apiRequest('/api/admin/overview/alas', { force: true, cache: false, coalesce: false });
     },
     // 仅在管理员明确操作时，按模拟器 ADB 地址补齐缺失的管理员关联。
     'alas.autoBind': function () {

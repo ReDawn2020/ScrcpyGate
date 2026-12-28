@@ -42,6 +42,24 @@ function client(page, reply = () => ({ok:true})) {
   return {api:window.ScrcpyGateApi, session:window.ScrcpyGateSession, window, document, requests, meta, storage, load};
 }
 
+test('only a current workbench snapshot can change the cached principal', async () => {
+  let user = {username:'owner', role:'admin'};
+  const {api, session, window} = client('mirror', () => ({user, devices:[]}));
+  const changes = [];
+  window.addEventListener('scrcpygate:principal-changed', () => changes.push(session.current().username));
+  const initial = await session.start();
+  const snapshot = () => api.configured('devices.list', {query:{permission:'watch'}, cache:false});
+  await snapshot();
+  user = {username:'owner', role:'user'};
+  await snapshot();
+  assert.equal((await session.start()).isAdmin, false);
+  session.syncPrincipal({username:'owner', role:'admin'}, initial);
+  assert.equal(session.current().isAdmin, false);
+  user = {username:'next', role:'user'};
+  await session.start({force:true});
+  assert.deepEqual(changes, ['owner', 'next']);
+});
+
 test('a direct route cannot shadow a local operation, even through a legacy shortcut', async () => {
   const {api, requests} = client('site');
   assert.throws(() => api.register({first() {}, 'auth.logout'() {}}), {code:'API_ROUTE_CONFLICT'});

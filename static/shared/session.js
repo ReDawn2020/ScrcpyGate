@@ -134,6 +134,30 @@
     });
   }
 
+  function samePrincipal(a, b) {
+    return a?.username === b?.username && a?.roleKey === b?.roleKey;
+  }
+
+  function publishUser(user) {
+    var previous = state.user;
+    state.user = user;
+    render(user);
+    applyRoleUI(user);
+    if (previous && !samePrincipal(previous, user)) {
+      window.dispatchEvent(new CustomEvent('scrcpygate:principal-changed'));
+    }
+  }
+
+  // A workbench snapshot also carries the authenticated public user. Do not
+  // let a response requested under an earlier session restore its privileges.
+  function syncPrincipal(raw, requestedAs) {
+    if (!state.user || state.user !== requestedAs || !raw?.username || (!raw.role && raw.is_admin == null)) return;
+    var next = sessionUser(raw);
+    if (samePrincipal(state.user, next)) return;
+    state.promise = Promise.resolve(next);
+    publishUser(next);
+  }
+
   function load(options) {
     options = options || {};
     if (state.promise && !options.force) return state.promise;
@@ -148,19 +172,15 @@
       });
     }
     state.promise = readSession(2).then(function (payload) {
-      state.user = sessionUser(payload);
       state.loaded = true;
       state.error = null;
-      render(state.user);
-      applyRoleUI(state.user);
+      publishUser(sessionUser(payload));
       return state.user;
     }).catch(function (error) {
       state.loaded = false;
       state.error = error;
       state.promise = null;
-      state.user = null;
-      render(null);
-      applyRoleUI(null);
+      publishUser(null);
       throw error;
     });
     return state.promise;
@@ -192,6 +212,7 @@
     state: state,
     load: load,
     start: start,
+    syncPrincipal: syncPrincipal,
     render: render,
     current: function () { return state.user; }
   };

@@ -3649,7 +3649,7 @@ document.addEventListener('DOMContentLoaded',function(){
         }));
       }
       function syncSidebarAlas(){
-        var mode=workbenchAlasVisible&&workbenchAlasEnabled?(mirrorIsAdmin()?'admin':'bound'):'';
+        var mode=workbenchAlasVisible&&workbenchAlasEnabled&&window.ScrcpyGateSession?.current()?(mirrorIsAdmin()?'admin':'bound'):'';
         if(sidebarAlasMode!==mode){
           sidebarAlasMode=mode;
           sidebarAlasVersion++;
@@ -3666,6 +3666,18 @@ document.addEventListener('DOMContentLoaded',function(){
           sidebarAlasTimer=window.setInterval(refreshSidebarAlas,30000);
         }
       }
+      window.addEventListener('scrcpygate:principal-changed',function(){
+        // A device ID alone is not an authorization scope. Clear both the
+        // per-device catalog and the independent administrator overview.
+        apCache=Object.create(null);
+        sidebarAlasMode='';
+        sidebarAlasVersion++;
+        window.clearInterval(sidebarAlasTimer);
+        sidebarAlasTimer=null;
+        renderSidebarAlas([]);
+        apOnDeviceChange();
+        syncViewSwitch();
+      });
       sidebarAlasList.addEventListener('click',function(e){
         var link=e.target.closest('a[href]');
         if(!link||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey) return;
@@ -3676,6 +3688,7 @@ document.addEventListener('DOMContentLoaded',function(){
         alasFloatOpen(url,link,new URL(url).searchParams.get('config'));
       });
       function syncWorkbenchAlasVisibility(visible, enabled){
+        var previouslyVisible=workbenchAlasVisible&&workbenchAlasEnabled;
         workbenchAlasVisible=visible!==false;
         if(enabled!==undefined) workbenchAlasEnabled=enabled!==false;
         var showAlas=workbenchAlasVisible&&workbenchAlasEnabled;
@@ -3699,6 +3712,10 @@ document.addEventListener('DOMContentLoaded',function(){
         if(!showAlas){
           apClose();
           alasFloatClose();
+          if(previouslyVisible){
+            apCache=Object.create(null);
+            apOnDeviceChange();
+          }
         }
         normalizeDockSeparators();
         scheduleDockDensity();
@@ -5074,7 +5091,7 @@ document.addEventListener('DOMContentLoaded',function(){
       }
       function apLoadConfigs(force){
         var deviceId=apDevice();
-        if(!deviceId||!workbenchAlasVisible||!workbenchAlasEnabled) return Promise.resolve(null);
+        if(!deviceId||!workbenchAlasVisible||!workbenchAlasEnabled||!window.ScrcpyGateSession?.current()) return Promise.resolve(null);
         var cached=apCache[deviceId];
         if(!force&&cached&&cached.promise&&cached.seq===apSyncSeq) return cached.promise;
         if(!force&&cached&&!cached.promise&&Date.now()-cached.at<AP_CACHE_TTL){
@@ -5114,7 +5131,7 @@ document.addEventListener('DOMContentLoaded',function(){
             configs.find(function(item){ return item.is_default; })||configs[0]||null;
           // Native administrators can delete the entry instance and keep
           // working in another one without losing the open native page.
-          if(alasFloatWindow.open&&cached?.config&&cached.config.id!==apConfig?.id&&!mirrorIsAdmin()) alasFloatClose();
+          if(!mirrorIsAdmin()&&alasFloatWindow.open&&!apFrameAllowed(alasFloatFrame,configs)) alasFloatClose();
           apCache[deviceId]={ at:Date.now(), config:apConfig, configs:configs, selected:chosen&&chosen.id };
           apRenderConfig();
           apRenderState();
@@ -5135,6 +5152,12 @@ document.addEventListener('DOMContentLoaded',function(){
         });
         apCache[deviceId]={ at:0, config:null, promise:request, seq:seq };
         return request;
+      }
+      function apFrameAllowed(frame,configs){
+        var url=alasFloatSafeUrl(frame?.getAttribute('src'));
+        if(!url) return false;
+        var query=new URL(url).searchParams;
+        return query.get('device_id')===String(apDevice())&&configs.some(function(cfg){ return cfg.name===query.get('config'); });
       }
       function apLoadStatus(options){
         options=options||{};
@@ -5413,6 +5436,8 @@ document.addEventListener('DOMContentLoaded',function(){
         alasFloatWindow.setAttribute('aria-hidden','true');
         alasFloatWindow.setAttribute('inert','');
         if(alasFloatFrame) alasFloatFrame.removeAttribute('src');
+        var subtitle=document.getElementById('alas-float-subtitle');
+        if(subtitle){ subtitle.textContent=''; subtitle.removeAttribute('title'); }
         if(alasFloatPopout) alasFloatPopout.removeAttribute('href');
         alasFloatDrag=null;
         apRefreshStatus(mirrorIsAdmin());

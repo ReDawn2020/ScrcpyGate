@@ -841,6 +841,9 @@
       // first render and then force a second refresh to recover it.
       var snapshotUser = payload && payload.user || {};
       var snapshotRole = snapshotUser.role === 'admin' || snapshotUser.is_admin === true ? 'admin' : 'user';
+      if (window.ScrcpyGateSession?.syncPrincipal) {
+        window.ScrcpyGateSession.syncPrincipal(snapshotUser, current);
+      }
       state.userRole = snapshotRole;
       var adminResults = snapshotRole === 'admin' ? [
         { devices: payload.admin_devices || [] },
