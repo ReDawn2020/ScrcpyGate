@@ -570,6 +570,19 @@ def main():
               arrow(1);
             }
 
+            // A CSS-only resize does not fire window.resize or a video metadata event.
+            const layoutFrame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            await layoutFrame();
+            touch('touchstart', [finger(22,40,160)]);
+            expectTouch(0,22,160,640);
+            other.style.width = '144px';
+            await layoutFrame();
+            expectTouch(1,22,160,640);
+            touch('touchend', [finger(22,40,160)], []);
+            other.style.width = '160px';
+            await layoutFrame();
+            check([A,B].every(ws=>!ws.closed && ws.frames.length===frame) && pressed(syncControl),
+                  'CSS-only resize must end a touch once and retain synchronized control');
             touch('touchstart', [finger(23,40,160)]);
             expectTouch(0,23,160,640);
             other.videoWidth=1280; other.videoHeight=640;

@@ -66,12 +66,23 @@
     // 浏览器转屏或工作区滚动时，视频流尺寸可能没变，但旧触点不能继续沿用新坐标。
     // 立即按最后的设备坐标抬起，不关闭输入法、切换同步源或释放控制权。
     function releasePointers(event) {
-      var scroller = event.type === 'scroll' && event.target instanceof Element ? event.target : null;
+      var scroller = event && event.type === 'scroll' && event.target instanceof Element ? event.target : null;
       sessions.forEach(function (session) {
         if (!session.input || (scroller && !scroller.contains(session.tile.video))) return;
         session.input.releasePointer();
       });
     }
+    // 侧栏、分屏和缩放只改变 CSS 布局；即使视频尺寸不变，画面也可能整体平移。
+    // 忽略 observe 的首次通知，避免刚获得控制权就中断第一下触摸。
+    var measured = new WeakSet();
+    var layout = global.ResizeObserver && new global.ResizeObserver(function (entries) {
+      var changed = false;
+      entries.forEach(function (entry) {
+        if (measured.has(entry.target)) changed = true;
+        else measured.add(entry.target);
+      });
+      if (changed) releasePointers();
+    });
     function watchViewport(enabled) {
       var listen = enabled ? 'addEventListener' : 'removeEventListener';
       global[listen]('resize', releasePointers);
@@ -102,12 +113,20 @@
       if (!session) return;
       if (session.input) {
         endInput(sync ? source : session);
+        if (layout) {
+          layout.unobserve(tile.video);
+          measured.delete(tile.video);
+        }
         session.input.destroy();
         if (session.tabIndex === null) tile.video.removeAttribute('tabindex');
         else tile.video.setAttribute('tabindex', session.tabIndex);
         tile.video.style.touchAction = session.touchAction;
       }
       sessions.delete(tile);
+      if (!sessions.size && layout) {
+        layout.disconnect();
+        measured = new WeakSet();
+      }
       global.clearTimeout(session.timeout);
       global.clearTimeout(session.retry);
       global.clearInterval(session.heartbeat);
@@ -227,6 +246,10 @@
         return;
       }
       if (!current(session)) return;
+      if (layout) {
+        layout.observe(video);
+        if (tile.element.parentElement) layout.observe(tile.element.parentElement);
+      }
       session.heartbeat = global.setInterval(function () { keepalive(session); }, 30000);
       onChange();
     }
