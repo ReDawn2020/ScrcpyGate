@@ -28,6 +28,13 @@ CLAUDE.md
 .env.*
 !.env.example
 data/
+*.pre-restore-*/
+scrcpygate-pre-update-*.tar.gz*
+scrcpygate-pre-restore-*.tar.gz*
+scrcpygate-backup-*.tar.gz*
+.alas-token-encryption-key
+mirror-history.sqlite3
+mirror-history.sqlite3-*
 browser-data/
 backups/
 .codex-mobile-data/
@@ -63,7 +70,7 @@ log/
 .run-data/
 /.ui-adapter-test-data/
 
-# Private GeoIP updater configuration (also excluded outside the default data directory).
+# Private legacy configuration (also excluded outside the default data directory).
 **/.geo-credentials.json
 **/.geo-credentials-*.tmp
 **/.geo-downloads.json

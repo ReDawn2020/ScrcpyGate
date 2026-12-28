@@ -53,6 +53,7 @@ class BackupSnapshotTests(unittest.TestCase):
         self.old.write_bytes(b"previous archive marker")
         self.target = self.backups / "scrcpygate-backup-20300101-000000.tar.gz"
         with sqlite3.connect(self.dir / "data/webscrcpy.db") as conn:
+            conn.execute("PRAGMA user_version=4")
             conn.execute("create table snapshot(value text)")
             conn.execute("insert into snapshot values ('usable')")
         fake = self.dir / "bin/docker"
@@ -79,18 +80,26 @@ class BackupSnapshotTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 with tarfile.open(self.target) as archive:
                     self.assertIn(f"sqlite_mode={mode}\n".encode(), archive.extractfile("./MANIFEST").read())
+                    self.assertNotIn("./data/mirror-history.sqlite3", archive.getnames())
                     output = self.dir / f"{state}.sqlite"
                     output.write_bytes(archive.extractfile("./data/webscrcpy.db").read())
                 with sqlite3.connect(output) as conn:
+                    self.assertEqual(conn.execute("PRAGMA user_version").fetchone(), (4,))
                     self.assertEqual(conn.execute("select value from snapshot").fetchone()[0], "usable")
+                self.assertFalse((self.dir / "data/geoip").exists())
                 self.target.unlink()
 
     def test_history_and_adb_identity_are_an_all_or_nothing_snapshot(self):
-        """Keep both databases and only the two ADB identity files in each archive."""
+        """A v3 snapshot must still carry legacy history and private rollback files."""
         data = self.dir / "data"
+        with sqlite3.connect(data / "webscrcpy.db") as conn:
+            conn.execute("PRAGMA user_version=3")
         history = "mirror-history.sqlite3"
         (data / history).write_bytes((data / "webscrcpy.db").read_bytes())
         (data / "config.yaml").write_text("service: {}")
+        private = (".geo-credentials.json", ".geo-downloads.json", ".alas-token-encryption-key")
+        for name in private:
+            (data / name).write_text("synthetic-only")
         (data / ".android").mkdir()
         for name in ("adbkey", "adbkey.pub", "other"):
             (data / ".android" / name).write_text(name)
@@ -102,11 +111,12 @@ class BackupSnapshotTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             with tarfile.open(self.target) as archive:
                 manifest = archive.extractfile("./MANIFEST").read().decode()
-                for name in (history, "config.yaml", ".android/adbkey", ".android/adbkey.pub"):
+                for name in ("webscrcpy.db", history, "config.yaml", ".android/adbkey", ".android/adbkey.pub", *private):
                     self.assertIn(f"file={name} bytes=", manifest)
                     self.assertEqual(archive.extractfile("./data/" + name).read(), (data / name).read_bytes())
                 self.assertNotIn("./data/.android/other", archive.getnames())
-                self.assertEqual(archive.getmember("./data/.android/adbkey").mode & 0o077, 0)
+                for name in (".android/adbkey", *private):
+                    self.assertEqual(archive.getmember("./data/" + name).mode & 0o077, 0)
             self.target.unlink()
         (data / ".android/adbkey").unlink()
         (data / ".android/adbkey").symlink_to(data / ".android/other")

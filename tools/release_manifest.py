@@ -49,6 +49,7 @@ SKIPPED_NAMES = {"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"}
 FORBIDDEN_NAMES = {
     ".geo-credentials.json",
     ".geo-downloads.json",
+    ".alas-token-encryption-key",
     ".env",
     "backups",
     "browser-data",
@@ -97,7 +98,10 @@ def _git_metadata(root: Path) -> dict[str, object]:
 def _relative_path(root: Path, path: Path) -> str:
     relative = path.relative_to(root).as_posix()
     parts = set(Path(relative).parts)
-    if parts & FORBIDDEN_NAMES or relative.endswith((".db", ".db-shm", ".db-wal", ".log")):
+    if (parts & FORBIDDEN_NAMES or relative.endswith((".db", ".db-shm", ".db-wal", ".log"))
+            or any(".pre-restore-" in part or part.startswith("mirror-history.sqlite3") for part in parts)
+            or (path.name.startswith(("scrcpygate-pre-update-", "scrcpygate-pre-restore-", "scrcpygate-backup-"))
+                and ".tar.gz" in path.name)):
         raise ManifestError(f"forbidden release input: {relative}")
     if any(part.startswith(".env") and part != ".env.example" for part in Path(relative).parts):
         raise ManifestError(f"forbidden release input: {relative}")

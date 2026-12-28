@@ -41,8 +41,9 @@ else: sys.exit(1)
 """
 
 
-def write_db(path, value):
+def write_db(path, value, version=3):
     with sqlite3.connect(path) as conn:
+        conn.execute(f"PRAGMA user_version={version}")
         conn.execute("create table state(value text)")
         conn.execute("insert into state values (?)", (value,))
 
@@ -58,7 +59,7 @@ class RestoreOperationsChecks(unittest.TestCase):
         dotenv.chmod(0o600)
         self.current = self.root / "data" / "webscrcpy.db"
         self.current.parent.mkdir()
-        write_db(self.current, "old")
+        write_db(self.current, "old", version=4)
         candidate = self.root / "backup.sqlite"
         write_db(candidate, "restored")
         self.backup = self.root / "restore.tar.gz"
@@ -85,7 +86,8 @@ exec /bin/cp "$@"
             command.write_text(body)
             command.chmod(0o700)
         self.env = {"PATH": str(bindir) + os.pathsep + os.defpath, "FIXTURE": str(self.root),
-                    "HOME": str(self.root / "home")}
+                    "HOME": str(self.root / "home"), "TMPDIR": str(self.root / "tmp")}
+        (self.root / "tmp").mkdir()
 
     def restore(self, state, *flags, **extra):
         (self.root / "state").write_text(state)
@@ -118,12 +120,23 @@ exec /bin/cp "$@"
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.value(), "old")
         self.assertEqual(self.service_mutations(), [])
+        failed, = self.root.glob("data.pre-restore-*.failed")
+        self.assertEqual(failed.stat().st_mode & 0o777, 0o700)
+        self.assertFalse(list((self.root / "tmp").iterdir()))
 
     def test_data_only_restores_stopped_service_data(self):
+        (self.current.parent / "operator.txt").write_text("not part of the archive")
         result = self.restore("exited", "--data-only")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.value(), "restored")
         self.assertEqual(self.service_mutations(), [])
+        previous, = self.root.glob("data.pre-restore-*")
+        self.assertEqual(previous.stat().st_mode & 0o777, 0o700)
+        self.assertEqual((previous / "operator.txt").read_text(), "not part of the archive")
+        with sqlite3.connect(previous / "webscrcpy.db") as old, sqlite3.connect(self.current) as restored:
+            self.assertEqual(old.execute("PRAGMA user_version").fetchone(), (4,))
+            self.assertEqual(restored.execute("PRAGMA user_version").fetchone(), (3,))
+        self.assertFalse(list((self.root / "tmp").iterdir()))
 
     def test_no_restart_keeps_owned_service_stopped_and_preserves_previous_archive(self):
         data = self.current.parent
@@ -134,6 +147,10 @@ exec /bin/cp "$@"
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.value(), "restored")
         self.assertEqual(self.service_mutations(), [["compose", "stop"]])
+        previous_dir, = self.root.glob("data.pre-restore-*")
+        self.assertEqual((previous_dir / ".android/adbkey").read_bytes(), b"identity")
+        self.assertEqual(previous_dir.stat().st_mode & 0o777, 0o700)
+        self.assertFalse(list((self.root / "tmp").iterdir()))
         previous, = (self.root / "backups").glob("scrcpygate-pre-restore-*.tar.gz")
         with tarfile.open(previous) as archive:
             self.assertEqual(archive.extractfile("./data/.android/adbkey").read(), b"identity")

@@ -3,7 +3,9 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sqlite3
 import subprocess
+import tarfile
 import tempfile
 import unittest
 
@@ -27,11 +29,13 @@ prepare_readonly_deployment() {
   WEB_SCRCPY_PORT=6100
   DATA_DIR=./data
   UPDATE_SKIP_BACKUP=true
+  case "$CASE" in protect_v3|rotate_v4) UPDATE_SKIP_BACKUP=false; BACKUP_KEEP=1 ;; esac
   if [ "$CASE" != local ]; then UPDATE_IMAGE=local/test:next; fi
 }
 compose_command_available() { :; }
 detect_scrcpygate_instance() {
   EXISTING_SCRCPYGATE_STATE=running
+  if [ -f stopped ]; then EXISTING_SCRCPYGATE_STATE=exited; fi
   EXISTING_SCRCPYGATE_IMAGE=local/test:old
   if [ "$CASE" = local ]; then EXISTING_SCRCPYGATE_IMAGE=scrcpygate:local; fi
   EXISTING_SCRCPYGATE_CONFIG_FILES="$SCRIPT_DIR/compose.yaml"
@@ -39,10 +43,23 @@ detect_scrcpygate_instance() {
   EXISTING_SCRCPYGATE_DATA_SOURCE=./data
 }
 existing_instance_can_be_managed() { :; }
-prepare_data_directory() { :; }
+prepare_data_directory() { mkdir -p data; touch data/webscrcpy.db; }
 run_docker_pull() { echo "$1" >pulled; [ "$CASE" != pull_error ]; }
 docker() {
   case "$1 $2" in
+    'run --rm')
+      case "$*" in *'--pull never --network none --read-only'*'--entrypoint python old -I -c'*'PRAGMA user_version'*) ;; *) return 1 ;; esac
+      case "$CASE" in
+        unknown_before) echo 2 ;;
+        protect_v3) echo 3 ;;
+        migrated) if [ -f stopped ]; then echo 4; else echo 3; fi ;;
+        unknown_after) if [ -f stopped ]; then return 1; else echo 3; fi ;;
+        *) echo 4 ;;
+      esac ;;
+    'container ls')
+      if [ "$CASE" = still_running ] || [ ! -f stopped ]; then echo running; else echo exited; fi ;;
+    'exec scrcpygate') : ;;
+    'cp scrcpygate:'*) cp "data/${3##*/}" "$3" ;;
     'image tag') echo tag >>actions ;;
     'image inspect')
       case "$4" in
@@ -66,6 +83,7 @@ compose() {
     return
   fi
   echo "$*" >>actions
+  if [ "$1" = stop ]; then touch stopped; return; fi
   if grep -q '^SCRCPYGATE_IMAGE=scrcpygate:rollback-' .env; then
     echo old >current
   else
@@ -74,8 +92,20 @@ compose() {
     echo "$TARGET" >current
   fi
 }
-wait_for_health() { if [ "$CASE" = unhealthy ] && [ "$(cat current)" != old ]; then exit 1; fi; }
+wait_for_health() {
+  case "$CASE" in
+    unhealthy|migrated|unknown_after|still_running) if [ "$(cat current)" != old ]; then exit 1; fi ;;
+  esac
+}
 update_service
+if [ "$CASE" = protect_v3 ]; then
+  latest_backup_summary
+  list_backups_service
+  # A subsequent regular backup is allowed to prune older regular backups.
+  newest="$SCRIPT_DIR/backups/scrcpygate-backup-20990101-000000.tar.gz"
+  touch "$newest"
+  prune_backups "$SCRIPT_DIR/backups" "$newest"
+fi
 '''
 
 
@@ -188,6 +218,13 @@ echo "selected=$UPDATE_IMAGE"
             template = template.replace(b"${SG_RTC_UDP_BIND:-0.0.0.0}", b"127.0.0.1")
         (root / "compose.yaml").write_bytes(template)
         (root / "current").write_text("old")
+        if case in ("protect_v3", "rotate_v4"):
+            (root / "backups").mkdir()
+            (root / "backups/scrcpygate-backup-20000101-000000.tar.gz").touch()
+            (root / "data").mkdir()
+            with sqlite3.connect(root / "data/webscrcpy.db") as conn:
+                conn.execute("PRAGMA user_version=3" if case == "protect_v3" else "PRAGMA user_version=4")
+            conn.close()
         (root / ".env").write_bytes(b"SG_RTC_UDP_BIND=192.0.2.10\nSG_RTC_UDP_PORT=5101\nWEB_SCRCPY_PORT=6100\n")
         binary = os.getenv("SCRCPYGATE_TEST_COMPOSE", "")
         env.update(CASE=case, MODE=mode, TARGET=target, RENDER=Path(binary).as_posix() if binary else "")
@@ -195,7 +232,9 @@ echo "selected=$UPDATE_IMAGE"
         self.assertEqual(r.returncode, code, r.stdout + r.stderr)
         if code or case == "custom" or mode != "bridge":
             self.assertEqual(template, (root / "compose.yaml").read_bytes())
-        if code:
+        if code == 3:
+            self.assertEqual((root / "current").read_text().strip(), target)
+        elif code:
             self.assertEqual((root / "current").read_text().strip(), "old")
         return root, r.stdout
 
@@ -203,6 +242,41 @@ echo "selected=$UPDATE_IMAGE"
         root, out = self.run_case("ready", target="old")
         self.assertFalse((root / "actions").exists())
         self.assertIn("无需重建", out)
+
+    def test_pre_migration_archive_and_env_survive_regular_backup_rotation(self):
+        root, out = self.run_case("protect_v3")
+        archive, = (root / "backups").glob("scrcpygate-pre-update-*.tar.gz")
+        self.assertGreaterEqual(out.count(archive.name), 4)  # data, .env, latest summary and list
+        with tarfile.open(archive) as snapshot:
+            self.assertIn(b"kind=pre-update\n", snapshot.extractfile("./MANIFEST").read())
+            self.assertEqual((root / "data/webscrcpy.db").read_bytes(), snapshot.extractfile("./data/webscrcpy.db").read())
+        env = Path(f"{archive}.env").read_text()
+        self.assertIn("WEB_SCRCPY_PORT=6100", env)
+        self.assertNotIn("SCRCPYGATE_IMAGE=", env)
+        regular, = (root / "backups").glob("scrcpygate-backup-*.tar.gz")
+        self.assertEqual(regular.name, "scrcpygate-backup-20990101-000000.tar.gz")
+
+        root, _ = self.run_case("rotate_v4")
+        self.assertFalse(list((root / "backups").glob("scrcpygate-pre-update-*")))
+        regular, = (root / "backups").glob("scrcpygate-backup-*.tar.gz")
+        self.assertTrue(Path(f"{regular}.env").is_file())
+
+    def test_schema_guard_blocks_unsafe_image_rollback_even_if_backup_skipped(self):
+        root, _ = self.run_case("unknown_before", 1)
+        self.assertFalse((root / "actions").exists())
+        for case in ("migrated", "unknown_after", "still_running"):
+            with self.subTest(case=case):
+                root, _ = self.run_case(case, 3)
+                actions = (root / "actions").read_text().splitlines()
+                self.assertEqual(actions[-1], "stop scrcpygate")
+                self.assertEqual(sum(line.startswith("up ") for line in actions), 1)
+                self.assertNotIn("scrcpygate:rollback-", (root / ".env").read_text())
+                original, = root.glob(".env.update-*.bak")
+                self.assertNotIn("SCRCPYGATE_IMAGE=", original.read_text())
+
+    def test_same_schema_failure_can_still_roll_back(self):
+        root, _ = self.run_case("unhealthy", 2)
+        self.assertIn("SCRCPYGATE_IMAGE=scrcpygate:rollback-", (root / ".env").read_text())
 
     def test_local_update_needs_explicit_target_before_pull(self):
         root, _ = self.run_case("local", code=1)

@@ -15,6 +15,19 @@ from tools import release_manifest
 LAN_INPUTS = {"compose.rtc.lan.yaml", "rtc/build.sh", "rtc/check_lab.py", "rtc/env.lan.example"}
 
 
+class SnapshotInputChecks(unittest.TestCase):
+    def test_private_restore_inputs_are_never_release_material(self):
+        root = Path(__file__).resolve().parents[1]
+        for name in ("webscrcpy.db", "mirror-history.sqlite3", "mirror-history.sqlite3-wal",
+                     ".alas-token-encryption-key", ".geo-credentials.json", ".geo-downloads.json",
+                     "scrcpygate-pre-update-20260101-010101-123.tar.gz.env",
+                     "scrcpygate-pre-restore-20260101-010101-123.tar.gz", "scrcpygate-backup-20260101-010101.tar.gz",
+                     "custom.pre-restore-20260101-010101-123/.android/adbkey",
+                     "custom.pre-restore-20260101-010101-123.failed/config.yaml"):
+            with self.subTest(name=name), self.assertRaises(release_manifest.ManifestError):
+                release_manifest._relative_path(root, root / "server" / name)
+
+
 @unittest.skipUnless(os.name == "posix" and shutil.which("git"), "requires local Git and POSIX")
 class ReleaseManifestChecks(unittest.TestCase):
     def setUp(self):

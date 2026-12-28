@@ -21,6 +21,7 @@ PULL_PID=""
 BACKUP_OUTPUT=""
 BACKUP_STAGING_DIR=""
 RESTORE_ARCHIVE=""
+RESTORE_STAGING_DIR=""
 RESTORE_SAFETY_DIR=""
 PRE_RESTORE_ARCHIVE=""
 ASSUME_YES=false
@@ -55,6 +56,10 @@ cleanup_deploy_state() {
   if [ -n "${BACKUP_STAGING_DIR:-}" ]; then
     rm -rf "$BACKUP_STAGING_DIR" 2>/dev/null || true
     BACKUP_STAGING_DIR=""
+  fi
+  if [ -n "${RESTORE_STAGING_DIR:-}" ]; then
+    rm -rf "$RESTORE_STAGING_DIR" 2>/dev/null || true
+    RESTORE_STAGING_DIR=""
   fi
 
   if [ "${DEPLOY_LOCK_HELD:-false}" = true ]; then
@@ -318,14 +323,15 @@ ReDawnGate 默认从当前源码构建 Go 镜像 scrcpygate:local，不猜测发
       从 GHCR 拉取已发布镜像并原地更新（**不重新构建源码**）：
       先备份数据目录与 .env，写入 SCRCPYGATE_IMAGE/SCRCPYGATE_VERSION，
       再 docker compose up -d --no-build 并过健康检查；
-      拉取失败或健康检查不通过时保留配置与数据，自动回滚到更新前的镜像，
-      不会退回源码构建。--image 支持 tag（ghcr.io/owner/scrcpygate:v1.2.3）
+      拉取失败不切换；启动失败仅在确认库版本未变时回滚镜像，不自动回退数据库。
+      --image 支持 tag（ghcr.io/owner/scrcpygate:v1.2.3）
       或 digest（ghcr.io/owner/scrcpygate@sha256:...）；默认取 .env 的
       SCRCPYGATE_UPDATE_IMAGE，未设置时沿用当前非 digest 的发布镜像。
       成功后记住所选目标；以后直接 --update 即可继续跟随该 tag（dev / edge / latest）。
       菜单输入 s 可切换 GHCR 官方、南京大学国内镜像或自定义镜像源；保存完整目标地址。
       管理菜单可自动查询 GHCR 版本并按编号选择，也可手动输入；确认后才更新。
       更新前备份默认开启，--skip-update-backup 可跳过。
+      v3 更新前归档（scrcpygate-pre-update-*.tar.gz）及配套 .env 不参与常规备份轮换。
 
 服务管理:
   ./deploy.sh --start | --stop | --restart
@@ -352,8 +358,6 @@ ReDawnGate 默认从当前源码构建 Go 镜像 scrcpygate:local，不猜测发
   ./deploy.sh --ban <ip> [--preset 15m|1h|24h|7d|permanent] [--seconds N] [--reason 文本]
       直接改数据库；运行中的进程按内存快照判定，跨进程改动最多 5 秒后生效。
       环回/本机/可信代理地址会被拒绝（避免把健康探针或反向代理一起封掉）。
-  ./deploy.sh --geo-status        输出现行地域策略与库状态（不含 License Key）
-  ./deploy.sh --geo-off           强制把地域策略改回关闭（误锁时唯一的自救出口）
 
 凭据与候选制品:
   ./deploy.sh --token-status       输出脱敏的 ReDawnUI 和 OnePush 凭据加密状态
@@ -362,14 +366,16 @@ ReDawnGate 默认从当前源码构建 Go 镜像 scrcpygate:local，不猜测发
 
 备份与恢复:
   ./deploy.sh --backup [路径|目录] [--keep N]
-      备份主库和投屏历史、config.yaml、密钥与 ADB 身份，附清单和校验和。
-      --keep N 只保留最近 N 份（默认值可用 SCRCPYGATE_BACKUP_KEEP 设置）
-  ./deploy.sh --list-backups        列出备份与恢复前归档（含类别与创建时间）
+      备份主库、config.yaml、密钥与 ADB 身份；保留已有的旧版历史库和私有配置。
+      首次用新版本打开前务必备份 v3；自动升级到 v4 后，回退需配套的旧数据库和密钥。
+      --keep N 只保留最近 N 份常规备份（默认值可用 SCRCPYGATE_BACKUP_KEEP 设置）
+  ./deploy.sh --list-backups        列出常规备份、更新前和恢复前归档（含类别与创建时间）
   ./deploy.sh --restore <归档> [--yes] [--no-restart] [--data-only]
       恢复备份：默认先停容器，把当前数据另存为恢复前归档
       （backups/scrcpygate-pre-restore-*.tar.gz），恢复后启动并过健康门；
-      失败自动回滚到临时副本。--yes 跳过确认（非交互），--no-restart 恢复后
+      失败尝试回滚到原目录。--yes 跳过确认（非交互），--no-restart 恢复后
       不启动服务，--data-only 要求服务已停止，不启停服务容器。
+      恢复成功后保留原目录的私有副本（含 --data-only），核验后请自行妥善保管。
   备份目录默认 $PWD/backups，可用 SCRCPYGATE_BACKUP_DIR 覆盖
 
 其他:
@@ -486,8 +492,6 @@ while [ "$#" -gt 0 ]; do
       ;;
     --reset-admin) ACTION=reset_admin ;;
     --ban-list) ACTION=ban_list ;;
-    --geo-status) ACTION=geo_status ;;
-    --geo-off) ACTION=geo_off ;;
     --unban)
       ACTION=unban
       if [ "$#" -gt 1 ]; then
@@ -2408,11 +2412,6 @@ prepare_data_directory() {
   case "$SCRIPT_DIR/" in "$DATA_DIR/"*) die "拒绝使用项目父目录作为数据目录" ;; esac
   # 幂等收紧：数据目录含数据库（会话/令牌/审计），无论是否新建都不应组/其他可读。
   chmod 700 "$DATA_DIR" 2>/dev/null || warn_msg "无法限制数据目录权限"
-  # 地域库目录：容器内的自动更新要在这里做原子替换，因此必须可写（默认 700，随数据目录一起收紧）。
-  # 若操作员改用外部只读挂载，这一步不影响（目录已存在时不会被动过）。
-  if [ ! -d "$DATA_DIR/geoip" ]; then
-    mkdir -p "$DATA_DIR/geoip" 2>/dev/null || warn_msg "无法创建地域库目录（GEO 自动更新将不可用）"
-  fi
 }
 
 generate_persisted_alas_token_key() {
@@ -2781,27 +2780,11 @@ ensure_data_permissions() {
   if ! docker run --rm -v "$DATA_DIR:/app/data" --entrypoint sh "$runtime_image" -c 'test -w /app/data' >/dev/null 2>&1; then
     data_permissions_need_fix=true
   fi
-  # 地域库目录单独检查：容器内的自动更新要在这里做原子替换，父目录可写不代表它可写
-  # （常见于先建了 data 再手工建 geoip 的场景）。发现不可写时走同一套递归 chown 修复。
-  if [ -d "$DATA_DIR/geoip" ] && ! docker run --rm -v "$DATA_DIR:/app/data" --entrypoint sh "$runtime_image" -c 'test -w /app/data/geoip' >/dev/null 2>&1; then
-    data_permissions_need_fix=true
-  fi
-  if [ -L "$DATA_DIR/.geo-downloads.json" ]; then
-    die "地域下载配置不能是符号链接"
-  fi
-  if [ -f "$DATA_DIR/.geo-downloads.json" ]; then
-    chmod 600 "$DATA_DIR/.geo-downloads.json" || die "无法限制地域下载配置权限"
-    if ! docker run --rm -v "$DATA_DIR:/app/data" --entrypoint sh "$runtime_image" -c 'test -r /app/data/.geo-downloads.json' >/dev/null 2>&1; then
-      data_permissions_need_fix=true
-    fi
-  fi
-  if [ -f "$DATA_DIR/.geo-credentials.json" ]; then
-    [ ! -L "$DATA_DIR/.geo-credentials.json" ] || die "地域下载凭据不能是符号链接"
-    chmod 600 "$DATA_DIR/.geo-credentials.json" || die "无法限制地域下载凭据权限"
-    if ! docker run --rm -v "$DATA_DIR:/app/data" --entrypoint sh "$runtime_image" -c 'test -r /app/data/.geo-credentials.json' >/dev/null 2>&1; then
-      data_permissions_need_fix=true
-    fi
-  fi
+  # Protect legacy secrets left in place for rollback; the new runtime never reads them.
+  for legacy_file in .geo-downloads.json .geo-credentials.json; do
+    [ ! -L "$DATA_DIR/$legacy_file" ] || die "旧版私有配置不能是符号链接: $legacy_file"
+    [ ! -f "$DATA_DIR/$legacy_file" ] || chmod 600 "$DATA_DIR/$legacy_file" || die "无法限制旧版私有配置权限"
+  done
   key_file="$DATA_DIR/.alas-token-encryption-key"
   key_permissions_need_fix=false
   if [ -f "$key_file" ] && ! docker run --rm -v "$DATA_DIR:/app/data" --entrypoint sh "$runtime_image" -c 'test -r /app/data/.alas-token-encryption-key' >/dev/null 2>&1; then
@@ -3572,6 +3555,30 @@ install_udp_mapping() {
   return 1
 }
 
+update_database_schema() {
+  # Query the verified mount with the original local image, never the gateway
+  # CLI (opening storage can migrate it). SQLite WAL readers may need sidecars.
+  [ -f "$DATA_DIR/webscrcpy.db" ] && [ ! -L "$DATA_DIR/webscrcpy.db" ] || return 1
+  schema_version=$(docker run --rm --pull never --network none --read-only \
+    -v "$DATA_DIR:/app/data" --entrypoint python "$1" -I -c '
+import sqlite3
+db = sqlite3.connect("file:/app/data/webscrcpy.db?mode=ro", uri=True)
+print(db.execute("PRAGMA user_version").fetchone()[0])
+db.close()
+' 2>/dev/null) || return 1
+  case "$schema_version" in 3|4) printf '%s\n' "$schema_version" ;; *) return 1 ;; esac
+}
+
+update_rollback_safe() {
+  # Never race a candidate still migrating, even when Compose up itself failed.
+  compose stop scrcpygate >/dev/null 2>&1 || return 1
+  detect_scrcpygate_instance
+  stopped_state=$(confirmed_container_state) || return 1
+  case "$stopped_state" in absent|created|exited|dead) ;; *) return 1 ;; esac
+  after_schema=$(update_database_schema "$up_current_id") || return 1
+  [ "$after_schema" = "$up_before_schema" ]
+}
+
 # 更新到已发布的 GHCR 镜像，按需迁移旧版共享媒体端口。
 update_service() {
   case "${LOGIN_POW_PROVIDER:-$(dotenv_value LOGIN_POW_PROVIDER 2>/dev/null || true)}" in
@@ -3631,6 +3638,7 @@ update_service() {
     return 0
   fi
   update_step 3 "保留回滚镜像与配置"
+  up_before_schema=$(update_database_schema "$up_current_id") || die "无法确认主库为 v3 或 v4，未切换服务"
   docker image tag "$up_current_id" "$up_rollback_ref" || die "无法保留回滚镜像"
   # Persist a registry digest where available; otherwise retain the local ID.
   up_pinned_ref=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$up_target_id" | head -n 1)
@@ -3642,10 +3650,15 @@ update_service() {
     warn_msg "已跳过数据备份；仍保留部署配置与回滚镜像"
     up_env_backup=".env.update-$up_stamp.bak"
   else
-    up_archive=$(backup_archive_path "")
-    [ ! -e "$up_archive" ] || die "备份文件已存在，未覆盖"
+    # The first v4 backup must not prune the last usable v3 snapshot or its
+    # matching .env, even with SCRCPYGATE_BACKUP_KEEP=1.
+    if [ "$up_before_schema" = 3 ]; then
+      up_archive=$(backup_archive_path "$(backup_dir_default)/scrcpygate-pre-update-$up_stamp.tar.gz")
+    else
+      up_archive=$(backup_archive_path "")
+    fi
     create_backup_archive "$DATA_DIR" "$up_archive" pre-update running
-    prune_backups "$(dirname -- "$up_archive")" "$up_archive"
+    if [ "$up_before_schema" != 3 ]; then prune_backups "$(dirname -- "$up_archive")" "$up_archive"; fi
     up_env_backup="$up_archive.env"
     success_msg "更新前数据备份: $(safe_display "$up_archive")"
   fi
@@ -3688,6 +3701,13 @@ update_service() {
     panel_line "回滚镜像" "$up_rollback_ref"
     panel_line "下次更新" "sh ./deploy.sh --update"
     return 0
+  fi
+  if ! update_rollback_safe; then
+    error_msg "更新失败，无法确认服务已停止且主库仍为 v$up_before_schema；未自动启动旧镜像。请先停服并另存当前数据，再用匹配的旧版快照、密钥与配置恢复。"
+    panel_line "原镜像" "$up_rollback_ref"
+    panel_line "配置备份" "$up_env_backup"
+    if [ "$UPDATE_SKIP_BACKUP" != true ]; then panel_line "更新前归档" "$up_archive"; fi
+    return 3
   fi
   panel_top "ScrcpyGate  /  正在回滚"
   warn_msg "更新失败，正在恢复原配置与回滚镜像，数据库不会自动回退"
@@ -3800,20 +3820,6 @@ ban() {
   ban_output=$(ban_cli "$@") || die "封禁失败（地址无效、时长非法，或属于保护地址）"
   panel_top "已写入封禁"
   printf '%s\n' "$ban_output"
-  print_rule
-}
-
-geo_status() {
-  geo_output=$(ban_cli geo-status) || die "读取地域策略状态失败"
-  panel_top "地域限制（GEO）状态"
-  printf '%s\n' "$geo_output"
-  print_rule
-}
-
-geo_off() {
-  geo_output=$(ban_cli geo-off) || die "关闭地域策略失败"
-  panel_top "地域策略已关闭"
-  printf '%s\n' "$geo_output"
   print_rule
 }
 
@@ -3933,12 +3939,14 @@ read_backup_manifest_field() {
 }
 
 create_backup_archive() {
-  # $1 源数据目录  $2 目标归档  $3 类别（backup|pre-restore）  $4 容器状态标签
+  # $1 源数据目录  $2 目标归档  $3 类别（backup|pre-update|pre-restore）  $4 容器状态标签
   # 变量一律加 bk_ 前缀：本脚本没有 local，函数间共享全局命名空间。
   bk_source_dir=$1
   bk_destination=$2
   bk_kind=$3
   bk_state=$4
+  [ ! -e "$bk_destination" ] && [ ! -L "$bk_destination" ] && [ ! -L "$bk_destination.sha256" ] \
+    || die "拒绝覆盖已有归档或符号链接: $bk_destination"
 
   BACKUP_STAGING_DIR=$(mktemp -d) || die "无法创建备份临时目录"
   bk_staging="$BACKUP_STAGING_DIR"
@@ -3957,6 +3965,8 @@ create_backup_archive() {
       *) die "容器状态不稳定，拒绝直接复制数据库；请确认服务已停止再备份" ;;
     esac
   fi
+  # v4 needs only webscrcpy.db. Keep an optional legacy history database
+  # with the snapshot for operators restoring an old release.
   for bk_db in webscrcpy.db mirror-history.sqlite3; do
     [ ! -L "$bk_source_dir/$bk_db" ] || die "数据库不能是符号链接: $bk_db"
     if [ "$bk_db" = mirror-history.sqlite3 ] && [ ! -e "$bk_source_dir/$bk_db" ]; then
@@ -4119,7 +4129,8 @@ list_backups_service() {
     return 0
   fi
   bk_list_found=false
-  for bk_list_file in "$bk_list_dir"/scrcpygate-backup-*.tar.gz "$bk_list_dir"/scrcpygate-pre-restore-*.tar.gz; do
+  for bk_list_file in "$bk_list_dir"/scrcpygate-backup-*.tar.gz "$bk_list_dir"/scrcpygate-pre-update-*.tar.gz \
+    "$bk_list_dir"/scrcpygate-pre-restore-*.tar.gz; do
     [ -f "$bk_list_file" ] || continue
     bk_list_found=true
     bk_list_bytes=$(wc -c < "$bk_list_file" | tr -d ' ')
@@ -4141,7 +4152,8 @@ latest_backup_summary() {
     return 0
   fi
   bk_latest_file=""
-  for bk_latest_candidate in "$bk_latest_dir"/scrcpygate-backup-*.tar.gz "$bk_latest_dir"/scrcpygate-pre-restore-*.tar.gz; do
+  for bk_latest_candidate in "$bk_latest_dir"/scrcpygate-backup-*.tar.gz "$bk_latest_dir"/scrcpygate-pre-update-*.tar.gz \
+    "$bk_latest_dir"/scrcpygate-pre-restore-*.tar.gz; do
     [ -f "$bk_latest_candidate" ] || continue
     if [ -z "$bk_latest_file" ] || [ "$bk_latest_candidate" -nt "$bk_latest_file" ]; then
       bk_latest_file=$bk_latest_candidate
@@ -4198,7 +4210,18 @@ restore_rollback() {
     warn_msg "无法找到恢复前的数据目录"
     return 1
   fi
-  if ! rm -rf "$DATA_DIR" || ! mv "$RESTORE_SAFETY_DIR" "$DATA_DIR"; then
+  if [ -e "$DATA_DIR" ]; then
+    # Startup can have committed a migration before the health gate fails.
+    # Keep that copy too, rather than deleting data written after the restore.
+    failed_restore_dir="$RESTORE_SAFETY_DIR.failed"
+    if [ -e "$failed_restore_dir" ] || [ -L "$failed_restore_dir" ] || [ -L "$DATA_DIR" ] ||
+       ! chmod 700 "$DATA_DIR" || ! mv "$DATA_DIR" "$failed_restore_dir"; then
+      warn_msg "无法保留恢复失败的数据，请手工恢复: $RESTORE_SAFETY_DIR"
+      return 1
+    fi
+    warn_msg "已保留恢复失败的数据: $failed_restore_dir"
+  fi
+  if ! mv "$RESTORE_SAFETY_DIR" "$DATA_DIR"; then
     warn_msg "无法移回恢复前的数据目录，请手工恢复: $RESTORE_SAFETY_DIR"
     return 1
   fi
@@ -4257,12 +4280,15 @@ restore_service() {
     fi
   fi
 
-  BACKUP_STAGING_DIR=$(mktemp -d) || die "无法创建恢复临时目录"
-  extract_dir="$BACKUP_STAGING_DIR/extract"
+  # create_backup_archive has its own cleanup state; never lose the extraction
+  # directory when taking a pre-restore snapshot or aborting on a later error.
+  RESTORE_STAGING_DIR=$(mktemp -d) || die "无法创建恢复临时目录"
+  extract_dir="$RESTORE_STAGING_DIR/extract"
   mkdir -p "$extract_dir" || die "无法创建恢复临时目录"
   tar -xzf "$RESTORE_ARCHIVE" -C "$extract_dir" || die "解压备份归档失败"
-  [ -d "$extract_dir/data" ] || die "备份归档缺少 data/ 目录"
-  [ -f "$extract_dir/data/webscrcpy.db" ] || die "备份归档缺少数据库文件"
+  [ -d "$extract_dir/data" ] && [ ! -L "$extract_dir/data" ] || die "备份归档缺少 data/ 目录"
+  restore_db="$extract_dir/data/webscrcpy.db"
+  [ -f "$restore_db" ] && [ ! -L "$restore_db" ] && [ -s "$restore_db" ] || die "备份归档缺少有效的主库文件"
 
   # The confirmation prompt and extraction may take time. Recheck just
   # before touching data; data-only mode must never stop a live writer itself.
@@ -4278,7 +4304,7 @@ restore_service() {
   # 容器已停，此时的数据目录是静态的：先把它整体打成归档，作为可长期保存的恢复前快照。
   PRE_RESTORE_ARCHIVE=""
   if [ "$DATA_ONLY" != true ] && [ -f "$DATA_DIR/webscrcpy.db" ]; then
-    PRE_RESTORE_ARCHIVE="$(backup_dir_default)/scrcpygate-pre-restore-$(date -u +%Y%m%d-%H%M%S).tar.gz"
+    PRE_RESTORE_ARCHIVE="$(backup_dir_default)/scrcpygate-pre-restore-$(date -u +%Y%m%d-%H%M%S)-$$.tar.gz"
     pre_restore_parent=$(dirname -- "$PRE_RESTORE_ARCHIVE")
     mkdir -p "$pre_restore_parent" || die "无法创建备份目录: $pre_restore_parent"
     log "正在为当前数据留存恢复前归档..."
@@ -4289,6 +4315,7 @@ restore_service() {
   if [ -d "$DATA_DIR" ]; then
     RESTORE_SAFETY_DIR="${DATA_DIR%/}.pre-restore-$(date -u +%Y%m%d-%H%M%S)-$$"
     [ ! -e "$RESTORE_SAFETY_DIR" ] && [ ! -L "$RESTORE_SAFETY_DIR" ] || die "恢复前安全副本路径已存在"
+    chmod 700 "$DATA_DIR" || die "无法保护恢复前数据，未替换原目录"
     mv "$DATA_DIR" "$RESTORE_SAFETY_DIR" || die "无法为当前数据目录创建安全副本"
   fi
   if ! mkdir -p "$DATA_DIR" || ! cp -a "$extract_dir/data/." "$DATA_DIR/"; then
@@ -4320,9 +4347,8 @@ restore_service() {
     fi
   fi
 
-  rm -rf "$extract_dir" 2>/dev/null || true
-  rm -rf "$BACKUP_STAGING_DIR" 2>/dev/null || true
-  BACKUP_STAGING_DIR=""
+  rm -rf "$RESTORE_STAGING_DIR" || die "无法清理恢复临时目录: $RESTORE_STAGING_DIR"
+  RESTORE_STAGING_DIR=""
 
   panel_top "恢复完成"
   panel_line "归档" "$RESTORE_ARCHIVE"
@@ -4330,13 +4356,9 @@ restore_service() {
   if [ -n "${PRE_RESTORE_ARCHIVE:-}" ]; then
     panel_line "恢复前归档" "$PRE_RESTORE_ARCHIVE"
   fi
-  # 恢复成功后，目录形式的临时副本已无必要（归档副本仍然保留），自动清掉避免堆积。
+  # The archive is an allowlist, not a complete backup. --data-only makes no archive at all.
   if [ -n "${RESTORE_SAFETY_DIR:-}" ]; then
-    if rm -rf "$RESTORE_SAFETY_DIR"; then
-      log "  已清理临时副本: $RESTORE_SAFETY_DIR"
-    else
-      warn_msg "临时副本未能删除，请手工处理: $RESTORE_SAFETY_DIR"
-    fi
+    panel_line "恢复前完整目录（请妥善保管）" "$RESTORE_SAFETY_DIR"
     RESTORE_SAFETY_DIR=""
   fi
   print_rule
@@ -4371,33 +4393,12 @@ check_service() {
   else
     warn_msg "数据目录不存在: $(safe_display "$WEB_SCRCPY_DATA_HOST")"
   fi
-  # 访问安全（VIS/BAN/GEO）自检：只报告「有没有配置/有没有库」，**绝不打印 License Key**。
-  if [ -f .env ]; then
-    geo_mode=$(dotenv_value_from_file .env GEO_MODE)
-    geo_key=$(dotenv_value_from_file .env GEO_LICENSE_KEY)
-    geo_account=$(dotenv_value_from_file .env GEO_ACCOUNT_ID)
-    if [ -n "$geo_account" ]; then
-      panel_line "GeoIP Account ID" "已配置（不显示内容）"
-    else
-      warn_msg "GeoIP Account ID 未配置；内置地域库更新不会联网"
-    fi
-    case "$geo_mode" in
-      observe|enforce) panel_line "地域限制模式" "$geo_mode" ;;
-      *) panel_line "地域限制模式" "off（默认关闭）" ;;
+  for legacy_mode in "${GEO_MODE:-}" "$(dotenv_value GEO_MODE)"; do
+    case "$legacy_mode" in
+      ''|off|observe) ;;
+      *) warn_msg "旧版 GEO_MODE 将阻止启动；请先在反向代理配置等效规则，再在旧版停用地域策略"; break ;;
     esac
-    if [ -n "$geo_key" ]; then
-      panel_line "GeoIP License Key" "已配置（不显示内容）"
-    else
-      panel_line "GeoIP License Key" "未配置（不联网、不自动更新）"
-    fi
-    if [ -n "$data_dir" ] && [ -d "$data_dir/geoip" ]; then
-      geo_db_count=$(find "$data_dir/geoip" -maxdepth 1 -name '*.mmdb' 2>/dev/null | wc -l | tr -d ' ')
-      panel_line "地域库文件" "${geo_db_count} 个"
-    fi
-    if [ -n "$data_dir" ] && [ -d "$data_dir/geoip" ] && [ ! -w "$data_dir/geoip" ]; then
-      warn_msg "地域库目录不可写: $data_dir/geoip（容器内的自动更新会失败；可设 GEO_UPDATE_ENABLED=false 或修复权限）"
-    fi
-  fi
+  done
   if command -v docker >/dev/null 2>&1; then
     panel_line "Docker" "$(docker --version 2>/dev/null | head -1)"
     if docker info >/dev/null 2>&1; then
@@ -5124,8 +5125,6 @@ case "$ACTION" in
   logs) show_logs ;;
   reset_admin) reset_admin ;;
   ban_list) ban_list ;;
-  geo_status) geo_status ;;
-  geo_off) geo_off ;;
   unban) unban ;;
   ban) ban ;;
   backup) backup_service ;;
