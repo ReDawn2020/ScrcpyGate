@@ -3544,20 +3544,23 @@ document.addEventListener('DOMContentLoaded',function(){
           (event.shiftKey?last:first).focus();
         }
       },true);
-      function vpOpen(){
-        rememberPanelOpener(vpPanel);
-        if(!vpLoaded) vpLoad();
-        apClose();
-        upClose();
-        tlClose();
-        vpPanel.classList.add('open');
-        vpBackdrop.classList.add('open');
-        vpPanel.setAttribute('aria-hidden','false');
-        vpPanel.removeAttribute('inert');
-        vpBackdrop.setAttribute('aria-hidden','false');
+      // Share drawer visibility and focus without changing the nested archive or grid dialogs.
+      function openWorkbenchDrawer(panel, backdrop){
+        if(forcedPasswordChange && panel!==upPanel) return false;
+        if(panel.classList.contains('open')) return false;
+        if(vpPanel?.classList.contains('open')) vpClose();
+        if(apPanel?.classList.contains('open')) apClose();
+        if(upPanel?.classList.contains('open')) upClose();
+        if(tlPanel?.classList.contains('open')) tlClose();
         document.body.classList.remove('sg-mobile-nav');
         var scrim=document.getElementById('mobile-scrim');
         if(scrim){ scrim.classList.remove('open'); scrim.setAttribute('aria-hidden','true'); }
+        dialogOpen(panel,backdrop);
+        return true;
+      }
+      function vpOpen(){
+        if(!openWorkbenchDrawer(vpPanel,vpBackdrop)) return;
+        if(!vpLoaded) vpLoad();
         vpPanel.classList.add('segment-initializing');
         vpSyncSegs();
         void vpPanel.offsetWidth;
@@ -3565,14 +3568,7 @@ document.addEventListener('DOMContentLoaded',function(){
         var closeBtn=document.getElementById('vp-close');
         if(closeBtn) closeBtn.focus();
       }
-      function vpClose(){
-        vpPanel.classList.remove('open');
-        vpBackdrop.classList.remove('open');
-        releasePanelFocus(vpPanel);
-        vpPanel.setAttribute('aria-hidden','true');
-        vpPanel.setAttribute('inert','');
-        vpBackdrop.setAttribute('aria-hidden','true');
-      }
+      function vpClose(){ dialogClose(vpPanel,vpBackdrop); }
       document.getElementById('visual-item').addEventListener('click',function(e){
         e.preventDefault();
         vpOpen();
@@ -4544,7 +4540,6 @@ document.addEventListener('DOMContentLoaded',function(){
         }
         return lines.join('\n');
       }
-      // 诊断面板与本机归档查看器共享打开/关闭逻辑。
       function dialogOpen(dialog,backdrop){
         if(!dialog) return;
         rememberPanelOpener(dialog);
@@ -4705,15 +4700,11 @@ document.addEventListener('DOMContentLoaded',function(){
       }
       // tlOpen 打开本机诊断面板并订阅新事件。
       function tlOpen(){
-        if(!mirrorIsAdmin()||!tlPanel) return;
-        vpClose();
-        apClose();
-        upClose();
+        if(!mirrorIsAdmin()||!tlPanel||!openWorkbenchDrawer(tlPanel,tlBackdrop)) return;
         tlRenderAll();
         tlRenderSession();
         tlRenderRaw();
         tlSubscribeRaw();
-        dialogOpen(tlPanel,tlBackdrop);
         var api=timelineApi();
         if(api&&typeof api.subscribe==='function'&&!tlUnsubscribe) tlUnsubscribe=api.subscribe(function(entry){ tlAppend(entry); });
         var closeBtn=document.getElementById('tl-close');
@@ -4722,6 +4713,7 @@ document.addEventListener('DOMContentLoaded',function(){
       // tlClose 释放面板焦点并取消实时事件订阅。
       function tlClose(){
         if(!tlPanel) return;
+        if(tlPanel.classList.contains('open')&&tlArchiveDialog?.classList.contains('open')) tlArchiveClose();
         if(typeof tlUnsubscribe==='function'){ tlUnsubscribe(); tlUnsubscribe=null; }
         tlUnsubscribeRaw();
         dialogClose(tlPanel,tlBackdrop);
@@ -5460,32 +5452,16 @@ document.addEventListener('DOMContentLoaded',function(){
       }
       function apOpen(){
         if(!workbenchAlasVisible||!workbenchAlasEnabled) return;
-        rememberPanelOpener(apPanel);
+        if(!openWorkbenchDrawer(apPanel,apBackdrop)) return;
         apRefreshStatus();
         apLoadExitGuard();
-        vpClose();
-        upClose();
-        tlClose();
-        apPanel.classList.add('open');
-        apBackdrop.classList.add('open');
-        apPanel.setAttribute('aria-hidden','false');
-        apPanel.removeAttribute('inert');
-        apBackdrop.setAttribute('aria-hidden','false');
-        document.body.classList.remove('sg-mobile-nav');
-        var scrim=document.getElementById('mobile-scrim');
-        if(scrim){ scrim.classList.remove('open'); scrim.setAttribute('aria-hidden','true'); }
         apRenderDevice();
         var closeBtn=document.getElementById('ap-close');
         if(closeBtn) closeBtn.focus();
       }
       function apClose(){
         var wasOpen=apPanel.classList.contains('open');
-        apPanel.classList.remove('open');
-        apBackdrop.classList.remove('open');
-        releasePanelFocus(apPanel);
-        apPanel.setAttribute('aria-hidden','true');
-        apPanel.setAttribute('inert','');
-        apBackdrop.setAttribute('aria-hidden','true');
+        dialogClose(apPanel,apBackdrop);
         if(wasOpen) apRefreshStatus();
       }
       function alasIsMobileViewport(){
@@ -5833,18 +5809,7 @@ document.addEventListener('DOMContentLoaded',function(){
         }
       }
       function upOpen(){
-        rememberPanelOpener(upPanel);
-        vpClose();
-        apClose();
-        tlClose();
-        upPanel.classList.add('open');
-        upBackdrop.classList.add('open');
-        upPanel.setAttribute('aria-hidden','false');
-        upPanel.removeAttribute('inert');
-        upBackdrop.setAttribute('aria-hidden','false');
-        document.body.classList.remove('sg-mobile-nav');
-        var scrim=document.getElementById('mobile-scrim');
-        if(scrim){ scrim.classList.remove('open'); scrim.setAttribute('aria-hidden','true'); }
+        if(!openWorkbenchDrawer(upPanel,upBackdrop)){ if(forcedPasswordChange) upCur.focus(); return; }
         upRenderIdentity();
         upRenderExpiry();
         var closeBtn=document.getElementById('up-close');
@@ -5854,12 +5819,7 @@ document.addEventListener('DOMContentLoaded',function(){
       function upClose(){
         if(forcedPasswordChange) return;
         if(upPasswordForm) upPasswordForm.reset();
-        upPanel.classList.remove('open');
-        upBackdrop.classList.remove('open');
-        releasePanelFocus(upPanel);
-        upPanel.setAttribute('aria-hidden','true');
-        upPanel.setAttribute('inert','');
-        upBackdrop.setAttribute('aria-hidden','true');
+        dialogClose(upPanel,upBackdrop);
       }
       function showForcedPasswordChange(){
         forcedPasswordChange=true;
@@ -5871,16 +5831,6 @@ document.addEventListener('DOMContentLoaded',function(){
         upReminder.hidden=true;
         upOpen();
       }
-      upPanel.addEventListener('keydown',function(e){
-        if(!forcedPasswordChange||e.key!=='Tab') return;
-        var controls=Array.prototype.filter.call(upPanel.querySelectorAll('input,button'),function(el){
-          return !el.disabled && !el.hidden && el.getClientRects().length>0;
-        });
-        if(!controls.length) return;
-        var first=controls[0],last=controls[controls.length-1];
-        if(e.shiftKey && document.activeElement===first){ e.preventDefault(); last.focus(); }
-        else if(!e.shiftKey && document.activeElement===last){ e.preventDefault(); first.focus(); }
-      });
       document.getElementById('up-reminder-change').addEventListener('click',function(){
         upReminder.hidden=true;
         upCur.focus();

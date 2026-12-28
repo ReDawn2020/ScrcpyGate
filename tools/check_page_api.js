@@ -26,6 +26,36 @@ function fixture() {
   return {requests, api: window.ScrcpyGateApi, state: window.ScrcpyGateV2.state};
 }
 
+test('workbench drawers release both diagnostic subscriptions and respect required password changes', () => {
+  const page = source('mirror-page');
+  const node = () => {
+    const classes = new Set();
+    return {classList:{add:k=>classes.add(k),remove:k=>classes.delete(k),contains:k=>classes.has(k)},
+      setAttribute(){}, removeAttribute(){}, focus(){}};
+  };
+  let subscriptions = 0, admin = false;
+  const record = () => ({subscribe(){ subscriptions++; return () => subscriptions--; }});
+  const noop = () => {};
+  const ctx = vm.createContext({document:{body:node(),getElementById:node}, mirrorIsAdmin:()=>admin,
+    rememberPanelOpener:noop, releasePanelFocus:noop, tlRenderAll:noop, tlRenderSession:noop, tlRenderRaw:noop,
+    timelineApi:record, rawApi:record, tlUnsubscribe:null, tlRawUnsubscribe:null, tlArchiveDialog:node(),
+    forcedPasswordChange:false, upPasswordForm:null, upCur:node(), upRenderIdentity:noop, upRenderExpiry:noop});
+  for (const id of ['vp','tl','up','ap']) { ctx[id+'Panel']=node(); ctx[id+'Backdrop']=node(); }
+  for (const name of ['dialogOpen','dialogClose','openWorkbenchDrawer','tlOpen','tlClose','tlSubscribeRaw','tlUnsubscribeRaw','upOpen','upClose']) {
+    const start = page.indexOf('      function '+name+'(');
+    assert.notEqual(start,-1,name);
+    vm.runInContext(page.slice(start,page.indexOf('\n      }',start)+8),ctx);
+  }
+  ctx.tlOpen(); assert.equal(subscriptions,0);
+  admin=true;
+  ctx.tlOpen(); ctx.tlOpen(); assert.equal(subscriptions,2);
+  ctx.forcedPasswordChange=true;
+  ctx.upOpen(); ctx.upClose(); ctx.tlOpen();
+  assert.equal(subscriptions,0);
+  assert.ok(ctx.upPanel.classList.contains('open'));
+  assert.ok(!ctx.tlBackdrop.classList.contains('open'));
+});
+
 test('admin stop and release POST to the selected device without touching this viewer', async () => {
   const {requests, api, state} = fixture();
   const socket = {readyState: 1, send: assert.fail};
