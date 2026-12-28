@@ -7,8 +7,8 @@
 首次启动全新 Gate 且未预设管理员时，在 `/login` 自行设置管理员用户名并输入两次密码。直接从本机回环地址访问时无需初始化码；跨主机、反向代理或容器桥接时，按页面提示从 Gate 数据目录的 `admin_setup_code.txt` 读取一次性码。建号后自动登录，初始化入口关闭。已有用户和预设管理员继续正常登录，升级不会要求重新建号。
 
 1. 确认浏览器能打开 ReDawnUI。记下 **WebUI 地址和访问密码**，不要使用 Gate 管理员密码或启动器的内部登录信息。
-2. 管理员在 Gate 打开 **ALAS 管理**（`/alas`）。在初始化向导填入下表对应的地址和密码，点击 **验证并连接**。验证成功后才会保存并启用。若未显示向导，进入 **连接设置 → 初始化向导**；也可直接填入地址和密码，打开「启用 ALAS 服务」，按需选中「在工作台显示 ALAS」，检查后保存。
-3. 在 **配置目录** 核对实例名、状态和当前任务。已连接但目录为空时，用 **新建实例**；从已有配置派生时，选中源实例再点 **复制实例**。复制后在原生面板核对模拟器、游戏包及推送目标，再决定是否启动。连接和刷新不会自动创建实例。
+2. 管理员在 Gate 打开 **ALAS 管理**（`/alas`）。在初始化向导填入下表对应的地址和密码，点击 **连接并启用**。验证成功后才会保存并启用。若未显示向导，进入 **连接设置** 填入地址和密码，打开「启用 ALAS 服务」，按需选中「在工作台显示 ALAS」，检查后保存。
+3. 在 **配置目录** 核对实例名、状态和当前任务。已连接但目录为空时，用 **创建实例**；从已有配置派生时，选择源实例。复制后在原生面板核对模拟器、游戏包及推送目标，再决定是否启动。连接和刷新不会自动创建实例。
 4. 在 **用户与归属 → 新增关联** 选用户、设备和实例，确认观看权限，按需分配运行、编辑及默认配置。登录普通账号，在工作台选择设备，打开 ALAS 浮窗，确认仅能访问所选实例。
 5. 同一设备关联多个实例时，在工作台 **ALAS → 选择配置** 切换，核对当前任务再启停。切换只改变本页的操作目标，不会启停实例或改写默认绑定；已打开的旧浮窗会关闭。
 
@@ -63,6 +63,13 @@ Gate 只连接填写的地址，不再尝试其他协议或端口。未写端口
 **回退**：先停新 Gate，另存升级后的数据，再一起恢复**旧版程序及静态资源、升级前的原始快照、配置和匹配密钥**。只切换镜像不能撤销数据库迁移，不要让旧版打开 v4 库。恢复 Gate 不会撤销已向 ALAS 提交的配置变更或启停动作。
 
 ### 分支同步记录
+
+**Vue 前端迁移（#9、#10）。** 本地基线 `e8b4037`。上游 `master` 的 `5735e7042c15f45abc2fb27cfa24e3f8da053ecd` 和 `codex/vue-frontend` 的 `54f62b4682f1a8e6726fd7aeb7ba620eef83d300` 文件树相同，只移植一次。保留 ReDawnGate 后端和部署边界，不换成上游的 ALAS 接入。后续同步同时检查两个分支及其文件树。
+
+- 登录、工作台、十个后台页面都由 `frontend/` 构建。移除了旧 `static/` 与页面清单；Go 内嵌 Vue 产物、原生面板脚本及权限规则。普通用户更新同一发行包即可，不需要安装 Node、重新建号或转换数据库。使用反向代理时让 `/static/assets/` 回源新网关，不要再从旧目录提供资源；更新后重载旧标签页。退回 `e8b4037` 时必须使用其配套的旧静态目录。
+- 首次自定义管理员、代理初始化码和站点授权的 HTTP 验证仍由本地服务决定。设备与 ALAS 通过原生实例目录、设备授权、任务规则和 `/alas/embed/` 面板联动。保留独立窗口、退出后按需启动、联动与同步操控，以及安全页的来源白名单和网络访问范围。
+- 新版不用旧全局播放器及其本机诊断归档界面；旧浏览器内的录制记录没有导入新界面。若要保留旧归档，请在升级前用旧版导出。历史记录中的旧页面路径和静态资源发布步骤仅适用于对应旧版。
+- 源码构建用 Node.js 24，先 `npm --prefix frontend ci`、`npm --prefix frontend run build`，再编译或测试 Go。不要把 `node_modules` 和 `server/internal/web/dist` 提交到仓库。修改面板外壳后运行 `python -m tools.export_panel` 同步资源指纹。
 
 **PR #7、#8：`master` 和 `codex/frontend-cleanup`。** 本地起点 `09ca7f0`。`264fe83` 与上次已审的 `13f43e7` 文件树一致，不再移植 #7。`75c6ccd284d6d76702b329b5623ac4590e4f28b8` 与 `e4ef19a095671b5de4472e5060aae52bb264da64` 文件树也一致，只适配一次，合并时同时记录两条上游历史。下次分别比较 `HEAD..origin/master` 和 `HEAD..origin/codex/frontend-cleanup`；遇到压缩合并先比对文件树。
 
@@ -158,12 +165,13 @@ Gate 只连接填写的地址，不再尝试其他协议或端口。未写端口
 
 - **上游连接**：[Go 客户端](../../server/internal/alas/redawn.go) 先识别健康端点，再建立 v1 WebSocket；需要认证时由服务端调用 `auth.login`。目录与状态共用短期 `instances.list` 快照，直接使用 `currentTask`。写入后使快照失效。
 - **管理接口**：[Go 路由](../../server/internal/api/alas.go) 验证连接时显式提交 `mode=redawn`、WebUI 地址及所需的 `webui_password`，不要传旧版令牌字段。`POST /api/admin/alas/instances` 接收 `{name, source?}`，只允许管理员显式新建或复制。原生 `PUT /api/admin/alas/config` 仅接受同名配置和读取时的 `revision`，目标须停止或异常；检查返回体 `ok`，版本冲突时 `status_code` 为 `409`。
-- **浮窗**：[共享权限表](../../static/shared/redawn-policy.json) 和 [页面适配脚本](../../static/shared/redawn-embed.js) 必须随包发布。权限由 [Go 面板](../../server/internal/api/redawn_panel_rpc.go) 执行，不能只隐藏按钮。增加 RPC 时同时核对请求实例、响应结构、事件过滤及读写权限；`schema.get` 须保留原任务顺序。
+- **浮窗**：[共享权限表](../../server/internal/api/native/redawn-policy.json) 和 [页面适配脚本](../../server/internal/api/native/redawn-embed.js) 随 Go 编译嵌入。权限由 [Go 面板](../../server/internal/api/redawn_panel_rpc.go) 执行，不能只隐藏按钮。增加 RPC 时同时核对请求实例、响应结构、事件过滤及读写权限；`schema.get` 须保留原任务顺序。
 - **可见性**：`GET/PUT /api/admin/alas/redawn-visibility` 使用全局和用户两层版本；数据库 `settings` 的 `redawn_task_rules:` 前缀键保存显式覆盖。维护 [Go 规则](../../server/internal/api/redawn_visibility.go) 时，不要把继承值写成用户覆盖。
 - **验证**：以下检查使用隔离环境和模拟上游，不要求运行实际 ALAS。Python 脚本是测试客户端，`--go` 后填写本地构建的 Gate 可执行文件路径。
 
 ```sh
-node --test tools/check_redawn_embed.js tools/check_alas_overview.js tools/check_dispatch.js
+npm --prefix frontend run check && npm --prefix frontend test && npm --prefix frontend run build
+node --test tools/check_redawn_embed.js
 python tools/check_initial_setup.py --go /path/to/scrcpygate
 go -C server test -mod=readonly ./cmd/scrcpygate ./internal/alas ./internal/api -run 'Redawn|Native|Network|AlasEditorOverview|InitialAdminPreset'
 python tools/check_redawn_integration.py --go /path/to/scrcpygate

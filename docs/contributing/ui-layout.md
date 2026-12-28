@@ -1,6 +1,6 @@
 # ScrcpyGate UI layout rules
 
-These rules cover all pages in `static/pages/`. They apply the hierarchy and interaction principles in Apple's [Layout](https://developer.apple.com/design/human-interface-guidelines/layout), [Labels](https://developer.apple.com/design/human-interface-guidelines/labels), [Toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars), and [Segmented controls](https://developer.apple.com/design/human-interface-guidelines/segmented-controls) guidance while retaining ScrcpyGate's existing palette, themes, icons, and native HTML/CSS/JS stack. They are not a pixel-for-pixel iOS imitation.
+These rules cover the Vue pages under `frontend/src/`. They apply the hierarchy and interaction principles in Apple's [Layout](https://developer.apple.com/design/human-interface-guidelines/layout), [Labels](https://developer.apple.com/design/human-interface-guidelines/labels), [Toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars), and [Segmented controls](https://developer.apple.com/design/human-interface-guidelines/segmented-controls) guidance while retaining ScrcpyGate's palette, themes, icons, and Vue 3, TypeScript, and Tailwind CSS stack. They are not a pixel-for-pixel iOS imitation.
 
 ## Hierarchy
 
@@ -73,14 +73,9 @@ Validation uses isolated synthetic APIs and frames with the real page/grid contr
 - The admin language selector uses one outer capsule surface. The native select is transparent and borderless with a custom chevron, preserving keyboard and screen-reader behavior without a second square frame.
 - At medium device-detail widths, the device title and action group occupy separate rows.
 
-## Workbench video capsule regression
+## Workbench video regression
 
-On a POSIX host with `python3` on `PATH`, [build the Go gateway](../../CONTRIBUTING.md#checks-before-a-pull-request)
-and install the dependencies in `requirements-dev.txt`, Python Playwright 1.48
-or later, Chromium with H.264/MediaSource support, and ffmpeg with libx264.
-From the repository root,
-run `python -m tools.check_video_capsule --go "$PWD/build/scrcpygate"`.
-Set `SG_QA_CHROMIUM` for a non-default Chromium executable.
-The test starts a temporary Go service on loopback and exercises the actual login,
-workbench, video WebSocket, H.264 decode and MSE fallback. The Android source
-and WebRTC signaling/statistics are simulated; it is not an ICE or UDP test.
+Run `npm --prefix frontend run check`, `npm --prefix frontend test`, and
+`npm --prefix frontend run build` from the checkout. The offline browser lifecycle
+check is `python -m tools.check_watch_lifecycle --binary <Go binary>` and requires
+Chrome, ffmpeg, and the packages in `requirements-dev.txt`.

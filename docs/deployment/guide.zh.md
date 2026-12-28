@@ -56,7 +56,7 @@ ssh -N -L 5000:127.0.0.1:5000 user@server
 
 升级不会导入、改写或删除旧的 `codec-cache.db`、`mirror-history.sqlite3` 或 MMDB 文件。请连同原始备份保留，以备回退。
 
-**升级和回退都要配套更换程序与静态资源。** 旧程序可能依赖新版已删除的脚本。回退时先停新网关并另存当前数据，再同时恢复**旧程序及静态资源、升级前完整快照、配置和匹配的密钥**。不要让旧版直接打开 v4 库。
+**Vue 前端已内嵌到网关，升级时不需要单独覆盖静态目录。** 旧程序可能依赖新版已删除的脚本。回退时先停新网关并另存当前数据，再同时恢复**旧程序及静态资源、升级前完整快照、配置和匹配的密钥**。不要让旧版直接打开 v4 库。
 
 ## 连接设备
 
@@ -250,10 +250,11 @@ docker compose -f compose.host.yaml up -d --pull never --wait
 
 ## 本地开发
 
-在 Linux 或 macOS 上，安装 Go 1.27 后，在仓库根目录用新建的临时目录运行。请保留当前工作目录，网关需要读取其中的 `static/` 和 `VERSION`。
+在 Linux 或 macOS 上安装 Go 1.27 和 Node.js 24，在仓库根目录先构建 Vue，再用临时目录运行。网关需要读取 `VERSION`。修改前端后需重新构建前端和 Go 程序。
 
 ```sh
 devdir=$(mktemp -d) || exit 1
+npm --prefix frontend ci && npm --prefix frontend run build &&
 go -C server build -mod=readonly -o "$devdir/scrcpygate" ./cmd/scrcpygate &&
 env -i PATH="$PATH" HOME="$devdir" WEB_SCRCPY_DATA_DIR="$devdir/data" \
   WEB_SCRCPY_INTERNAL_BIND=127.0.0.1 WEB_SCRCPY_INTERNAL_PORT=15000 \

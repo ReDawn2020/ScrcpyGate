@@ -14,7 +14,7 @@ For installation and a local development server, follow the
   `docker exec scrcpygate /app/bin/scrcpygate version`.
   `server/cmd/scrcpygate/cli.py` forwards legacy calls such as
   `docker exec scrcpygate python -m app.cli <command>` to the same executable.
-- Node.js 24 for JavaScript syntax checks; the shipped frontend needs no bundler.
+- Node.js 24 and npm for the Vue build. Build `frontend/` before testing or compiling the Go server. Go embeds the output; the deployed gateway does not need Node.js.
 - A POSIX shell for deployment scripts. On Windows, use Git Bash or WSL for
   the shell commands below.
 - Docker Engine and Docker Compose for image and deployment validation.
@@ -41,7 +41,7 @@ and device examples when preparing a reproduction.
 Keep private configurations, runtime databases, device addresses, browser
 profiles, internal audit material, and generated verification output out of
 commits. Do not submit private test fixtures. The public repository keeps its
-verification helpers in `tools/`; no internal `tests/` directory is published.
+verification helpers in `tools/` and Vue unit tests in `frontend/tests/`.
 Use `.editorconfig` for new edits and avoid unrelated formatting changes.
 
 ## Checks before a pull request
@@ -53,17 +53,21 @@ python tools/ci.py check-files
 python -m ruff check --no-cache tools workers rtc/check_lab.py server/cmd/scrcpygate/cli.py
 python -m tools.export_panel --check
 python -m unittest discover -s tools -p 'check_*.py'
-node --test tools/check_*.js
+npm --prefix frontend ci
+npm --prefix frontend run check
+npm --prefix frontend test
+npm --prefix frontend run build
+node --test tools/check_redawn_embed.js
 SG_PYTHON_INTEROP=1 SG_RTC_INTEROP=1 go -C server test ./...
 go -C rtc test ./...
 mkdir -p build
 go -C server build -o "$PWD/build/scrcpygate" ./cmd/scrcpygate
 python tools/check_initial_setup.py --go "$PWD/build/scrcpygate"
 python tools/check_redawn_integration.py --go "$PWD/build/scrcpygate"
+# Chrome with H.264 playback and ffmpeg with libx264:
+python -m tools.check_watch_lifecycle --binary "$PWD/build/scrcpygate" --channel chrome
 git diff --check
 
-git ls-files -z 'static/*.js' 'static/**/*.js' |
-  while IFS= read -r -d '' file; do node --check "$file" || exit; done
 for file in deploy.sh tools/*.sh rtc/*.sh; do
   sh -n "$file" || exit
 done

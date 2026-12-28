@@ -61,7 +61,7 @@ The schema change runs in one SQLite transaction. A migration error rolls back t
 
 The gateway does not import, rewrite or delete legacy `codec-cache.db`, `mirror-history.sqlite3` or MMDB files. Keep them with the original backup for rollback.
 
-**Always deploy the binary and static assets from the same revision.** An older gateway may require scripts removed in this release. To roll back, stop the new gateway, save its data separately, then restore the **old binary and assets, complete pre-upgrade snapshot, configuration and matching keys** together. Never point an older release at a v4 database.
+**The gateway binary embeds the Vue frontend.** An older gateway may require scripts removed in this release. To roll back, stop the new gateway, save its data separately, then restore the **old binary and assets, complete pre-upgrade snapshot, configuration and matching keys** together. Never point an older release at a v4 database.
 
 ## Connect a device
 
@@ -299,11 +299,12 @@ when upgrading across releases.
 
 ## Local development
 
-On Linux or macOS with Go 1.27, run from the repository root so the gateway can
-read `static/` and `VERSION`. Use a fresh temporary directory for test data:
+On Linux or macOS with Go 1.27 and Node.js 24, run from the repository root so the gateway can
+read `VERSION`. Rebuild both Vue and Go after frontend changes. Use a fresh temporary directory for test data:
 
 ```sh
 devdir=$(mktemp -d) || exit 1
+npm --prefix frontend ci && npm --prefix frontend run build &&
 go -C server build -mod=readonly -o "$devdir/scrcpygate" ./cmd/scrcpygate &&
 env -i PATH="$PATH" HOME="$devdir" WEB_SCRCPY_DATA_DIR="$devdir/data" \
   WEB_SCRCPY_INTERNAL_BIND=127.0.0.1 WEB_SCRCPY_INTERNAL_PORT=15000 \

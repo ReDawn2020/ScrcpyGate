@@ -69,8 +69,9 @@ sh rtc/build.sh         # 按本机架构构建 Linux 网关 + 两种 Android he
 sh rtc/build.sh arm64   # 从其他电脑给 Linux ARM64（如 AM60）交叉编译
 go -C rtc test -mod=readonly ./...
 go -C rtc vet -mod=readonly ./...
+npm --prefix frontend ci && npm --prefix frontend run build
 go -C server test -mod=readonly ./...
-node --test tools/check_rtc_viewer.js tools/check_video_startup.js
+npm --prefix frontend test -- tests/media
 ~~~
 
 网关 `build/rtc/sg-bridge` 按服务器架构构建。每种镜像都包含 ARM64 的 `sg-android` 和 x86_64 的 `sg-android-amd64`。网关在建立设备上行时通过 ADB 读取 `ro.product.cpu.abi`，根据 `arm64-v8a` 或 `x86_64` 选择程序。同一上行的多个观看端共用一次检测。未识别的 ABI 或缺少对应文件时回退到普通投屏。

@@ -18,7 +18,7 @@ Windows 启动器使用本机 TCP 15000 和 UDP 15001。解压包包含 Pion 网
 
 ## 从源码构建
 
-Windows 使用 Go 1.27 和 Git，在仓库根目录运行 `powershell -NoProfile -ExecutionPolicy RemoteSigned -File tools/build-preview.ps1`。只打包程序、受版本控制的前端与推送文件、投屏资源和许可证。重新构建会替换 `build/ScrcpyGate-Go-Windows-amd64.zip`。
+Windows 使用 Go 1.27、Node.js 24（含 npm）和 Git，在仓库根目录运行 `powershell -NoProfile -ExecutionPolicy RemoteSigned -File tools/build-preview.ps1`。脚本先构建 Vue，再打包内嵌前端的程序、推送文件、投屏资源和许可证；使用预览包不需要 Node.js。重新构建会替换 `build/ScrcpyGate-Go-Windows-amd64.zip`。
 
 Linux 预览使用独立的 Compose 项目。运行 `docker compose --env-file /dev/null -f compose.go.yaml up --build -d bridge`，打开[本机登录页](http://127.0.0.1:15000/login)创建管理员。如提示需要一次性设置码，请从容器内 `/app/data/admin_setup_code.txt`（权限 `0600`）读取。它不是登录密码，请勿外传；创建成功后服务会删除该文件。试用结束后执行 `docker compose --env-file /dev/null -f compose.go.yaml --profile bridge stop`，保留试用数据。
 

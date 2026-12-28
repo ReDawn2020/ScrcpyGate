@@ -1,6 +1,6 @@
 # ScrcpyGate 界面布局规范
 
-本规范适用于 `static/pages/` 的全部页面。以 [Apple HIG Layout](https://developer.apple.com/design/human-interface-guidelines/layout)、[Labels](https://developer.apple.com/design/human-interface-guidelines/labels)、[Toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars) 和 [Segmented controls](https://developer.apple.com/design/human-interface-guidelines/segmented-controls) 的信息层级与交互原则为参考，沿用项目现有配色、字体、图标、原生 HTML/CSS/JS 以及深浅色主题。它不是 iOS 外观的逐像素复刻。
+本规范适用于 `frontend/src/` 下的 Vue 页面。以 [Apple HIG Layout](https://developer.apple.com/design/human-interface-guidelines/layout)、[Labels](https://developer.apple.com/design/human-interface-guidelines/labels)、[Toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars) 和 [Segmented controls](https://developer.apple.com/design/human-interface-guidelines/segmented-controls) 的信息层级与交互原则为参考，沿用项目配色、字体、图标、Vue 3、TypeScript、Tailwind CSS 及深浅色主题。它不是 iOS 外观的逐像素复刻。
 
 ## 层级与位置
 
@@ -75,12 +75,9 @@
 - 管理后台语言选择器由外层胶囊统一绘制边框，内部原生选择框透明无边框并使用自定义箭头，同时保留键盘和读屏语义。
 - 中等宽度的设备详情将名称与操作按钮分成两行。
 
-## 投屏画质胶囊回归
+## 投屏画面回归
 
-在 POSIX 环境中确认 `PATH` 可找到 `python3`，再[构建 Go 网关](../../CONTRIBUTING.md#checks-before-a-pull-request)，
-安装 `requirements-dev.txt` 中的依赖、Python Playwright 1.48 或更高版本、
-支持 H.264/MediaSource 的 Chromium 与提供 libx264 的 ffmpeg。在仓库根目录执行
-`python -m tools.check_video_capsule --go "$PWD/build/scrcpygate"`。
-可用 `SG_QA_CHROMIUM` 指定 Chromium 路径。测试在回环地址启动临时 Go 服务，验证真实登录、
-投屏工作台、视频 WebSocket、H.264 解码与 MSE 回退；Android 数据源及 WebRTC
-信令／统计使用模拟数据，不验证 ICE 或 UDP。
+在源码目录运行 `npm --prefix frontend run check`、`npm --prefix frontend test` 和
+`npm --prefix frontend run build`。离线浏览器生命周期检查使用
+`python -m tools.check_watch_lifecycle --binary <Go 二进制路径>`，需要 Chrome、ffmpeg
+以及 `requirements-dev.txt` 中的依赖。
