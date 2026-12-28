@@ -61,3 +61,16 @@ test('leaving a viewer uses only its own binding, never a device-wide fallback',
     ['POST', '/api/devices/A/mirror/stop-self', {client_id: 'mine', viewer_token: 'reservation'}],
   ]);
 });
+
+// Keep shared defaults ahead of the page-specific overrides on every admin route.
+test('admin pages share one stylesheet for navigation and theme tokens', () => {
+  for (const [page,assets] of Object.entries(manifest.scripts)) {
+    const css = assets.filter(a => a.includes('.css'));
+    const shell = css.filter(a => a.includes('/admin-shell.css'));
+    const admin = page !== 'login.html' && page !== 'mirror.html';
+    assert.equal(shell.length, Number(admin), page);
+    if (!admin) continue;
+    const local = css.find(a => a.includes('/'+page.replace('.html','-page.css')));
+    if (local) assert.ok(css.indexOf(shell[0]) < css.indexOf(local), page);
+  }
+});
