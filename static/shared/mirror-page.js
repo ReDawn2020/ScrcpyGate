@@ -1398,7 +1398,7 @@ document.addEventListener('DOMContentLoaded',function(){
         if(gridView) gridView.setThumbnailFps(next);
         return next;
       }
-      /* 宫格画面方向：统一竖屏（默认，所有格子 9:16）/ 跟随设备（横屏设备=横格）。 */
+      /* 统一竖屏仅旋转横画面；跟随设备保留原方向。两者都使用实际比例。 */
       var GRID_ORIENTATION_KEY='scrcpygate-grid-orientation';
       var GRID_ORIENTATION_VALUES=['portrait','device'];
       var pendingGridOrientation='portrait';

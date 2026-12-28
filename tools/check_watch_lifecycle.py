@@ -71,9 +71,9 @@ def check_grid_layout(browser):
     }""")
     # The same phone landscape must not inherit a previous portrait or desktop row count.
     for width, height, columns, minimum in [
-        (320, 568, 1, 248), (390, 844, 2, 248), (844, 390, 3, 184),
+        (320, 568, 1, 248), (390, 844, 2, 248), (844, 390, 3, 140),
         # The taller desktop workspace now fits two rows of three larger portrait frames.
-        (390, 844, 2, 248), (1440, 960, 3, 108), (844, 390, 3, 184),
+        (390, 844, 2, 248), (1440, 960, 3, 108), (844, 390, 3, 140),
     ]:
         page.set_viewport_size({"width": width, "height": height})
         page.evaluate("""async ([cols, minimum]) => {
@@ -96,6 +96,11 @@ def check_grid_layout(browser):
           check(boxes.every(b => Math.abs(b.width-boxes[0].width)<1 && Math.abs(b.height-boxes[0].height)<1), 'unequal tiles');
           check(work.scrollWidth<=work.clientWidth && host.scrollWidth<=host.clientWidth, 'horizontal overflow');
           check(tiles.every(t=>t.querySelector('.mg-stage').clientHeight>=minimum), 'preview too short');
+          for (const tile of tiles) {
+            const stage = tile.querySelector('.mg-stage').getBoundingClientRect(), video = tile.querySelector('video');
+            check(Math.abs(stage.width - stage.height * video.videoWidth / video.videoHeight) < 1, 'incorrect stage aspect');
+            check(getComputedStyle(video).objectFit === 'contain', 'cropped stream');
+          }
           if (minimum > 108) {
             check(host.scrollHeight<=host.clientHeight+1 && work.scrollHeight>work.clientHeight, 'nested vertical scroll');
             for (const btn of host.querySelectorAll('.mg-btn:not([hidden])')) {

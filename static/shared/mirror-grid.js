@@ -3,7 +3,7 @@
  * 设计要点：
  * - 每个格子独立一条 `/ws/devices/{id}/video` 连接 + 独立 JMuxer/MSE 播放器，
  *   与单画面适配器（v2-adapter.js）互不干扰；进入宫格前页面会先结束单画面观看。
- * - 每台已登记的可见设备一个窗口。按可用尺寸等分，手动缩放仍可用。
+ * - 每台已登记的可见设备一个窗口。按实际画面比例排布，手动缩放仍可用。
  * - 点击「开始截图」才真正起流，并受 maxLive 限制。仅明确选中的窗口申请独立控制权。
  */
 (function (global) {
@@ -13,11 +13,7 @@
   var DEFAULT_MAX_LIVE = 12;
   var RECONNECT_DELAYS = [1500, 3000, 6000];
   var RECONNECT_STABLE_MS = 5000;
-  /* 统一竖屏的格子比例（9:16）。300px 宽格子 → 屏幕区 290×515。 */
-  var UNIFORM_PORTRAIT_ASPECT = 9 / 16;
-  /* 画面旋转后与格子比例相差不超过这个相对值时按等比缩放显示（正好铺满，无边）；
-     差得更多（例如 18:9 设备放进 9:16 格子）则改为铺满裁切，同样不出现黑边。 */
-  var STAGE_CONTAIN_TOLERANCE = 0.02;
+  var MIN_TILE_WIDTH = 158; // 留出三枚操作键及间距。
 
   function create(options) {
     options = options || {};
@@ -34,8 +30,7 @@
     var onTileWidth = options.onTileWidth || null;
     var maxLive = Number(options.maxLive) > 0 ? Math.floor(Number(options.maxLive)) : DEFAULT_MAX_LIVE;
     var thumbnailFps = 1;
-    /* 画面方向：'portrait' 所有格子统一 9:16 竖框（默认，监控墙一行一个形状、便于扫一眼），
-       'device' 跟随每台设备（竖屏设备=竖格，横屏设备=横格）。 */
+    // 统一竖屏只旋转横画面，不改变设备比例。
     var orientation = options.orientation === 'device' ? 'device' : 'portrait';
 
     var host = null;
@@ -316,8 +311,7 @@
       if (!width || !height || !tile.element) return;
       var ratio = width / height;
       if (!isFinite(ratio) || ratio <= 0) return;
-      // 记住画面本身的宽高比，「统一横屏」切换回来时不必等下一帧元数据。
-      tile.sourceAspect = Math.max(0.5, Math.min(2.2, ratio));
+      tile.sourceAspect = ratio;
       applyStageAspect(tile);
       if (tile.transitionFrame) {
         var landscape = width >= height;
@@ -326,46 +320,17 @@
       }
     }
 
-    /* 按当前方向模式写入格子比例：统一竖屏固定 9:16，跟随设备时用画面比例。
-       同时写入倒数（1/比例）供旋转后的画面算宽度 —— CSS 里只用乘法，
-       不用 `calc(100% / var(...))`（实测该写法在 Chrome 里不生效）。 */
     function applyStageAspect(tile) {
-      if (!tile || !tile.element) return;
-      var aspect = stageAspectFor(tile);
-      tile.element.style.setProperty('--mg-stage-aspect', String(Math.round(aspect * 1000) / 1000));
-      tile.element.style.setProperty('--mg-stage-aspect-inverse', String(Math.round((1 / aspect) * 1000) / 1000));
-      applyStageRotation(tile, aspect);
-      control.syncGeometry(tile);
-      if (orientation === 'device') scheduleWidthSync();
-    }
-
-    /* 画面方向与格子方向不一致时（横屏设备放进统一竖屏的格子）把画面旋转 90°，
-       旋转后与格子比例仍然不合的改为铺满裁切 —— 两种情况都不留黑边。 */
-    function applyStageRotation(tile, frameAspect) {
-      if (!tile || !tile.element || !isFinite(frameAspect) || frameAspect <= 0) return;
-      var source = Number(tile.sourceAspect) || 0;
-      if (!isFinite(source) || source <= 0) {
-        tile.element.classList.remove('is-rotated');
-        tile.element.setAttribute('data-fit', 'contain');
-        return;
-      }
-      var rotated = (source > 1) !== (frameAspect > 1);
-      var effective = rotated ? 1 / source : source;
-      var mismatch = Math.abs(effective - frameAspect) / frameAspect;
+      var source = tile.sourceAspect;
+      var rotated = orientation === 'portrait' && source > 1;
+      var aspect = source ? (rotated ? 1 / source : source) : (orientation === 'portrait' ? 9 / 16 : 16 / 9);
       tile.element.classList.toggle('is-rotated', rotated);
-      tile.element.setAttribute('data-fit', mismatch <= STAGE_CONTAIN_TOLERANCE ? 'contain' : 'cover');
-    }
-
-    function stageAspectFor(tile) {
-      if (orientation === 'device') {
-        var ratio = Number(tile && tile.sourceAspect) || 0;
-        return isFinite(ratio) && ratio > 0 ? ratio : UNIFORM_PORTRAIT_ASPECT;
-      }
-      return UNIFORM_PORTRAIT_ASPECT;
-    }
-
-    function applyStageAspects() {
-      tileList().forEach(applyStageAspect);
+      // 同比例换分辨率仍需更新输入坐标，但无需重排窗口。
+      control.syncGeometry(tile);
+      if (tile.stageAspect === aspect) return;
+      tile.stageAspect = aspect;
+      tile.element.style.setProperty('--mg-stage-aspect', String(aspect));
+      scheduleWidthSync();
     }
 
     function tileWidthInfo() {
@@ -383,41 +348,58 @@
       });
     }
 
+    // 同一行的画面等高，每列取本列最宽画面的比例。总画面面积 = 高² × 所有比例之和，
+    // 因此逐个比较可行列数的最大画面高度即可。窄列优先给操作键留足宽度。
+    function fitGrid(list, width, height, gap, maxColumns) {
+      var first = list[0];
+      var chrome = first.element.getBoundingClientRect().height - first.stage.getBoundingClientRect().height;
+      var inset = 10; // 每侧 4px 内边距 + 1px 边框。
+      var minWidth = Math.min(MIN_TILE_WIDTH, width) - inset;
+      var minHeight = list.reduce(function (h, tile) { return Math.max(h, 44 / tile.stageAspect); }, 44);
+      var best = null;
+      for (var n = 1; n <= maxColumns; n++) {
+        var rows = Math.ceil(list.length / n);
+        var h = (height - gap * (rows - 1)) / rows - chrome;
+        if (h < minHeight || (best && h <= best.height)) continue;
+        var ratios = new Array(n).fill(0);
+        list.forEach(function (tile, i) { ratios[i % n] = Math.max(ratios[i % n], tile.stageAspect); });
+        var remaining = width - gap * (n - 1) - inset * n;
+        var sum = ratios.reduce(function (a, b) { return a + b; }, 0);
+        var sorted = ratios.slice().sort(function (a, b) { return a - b; });
+        for (var k = 0; k < n - 1 && sorted[k] * remaining / sum < minWidth; k++) {
+          remaining -= minWidth;
+          sum -= sorted[k];
+        }
+        h = Math.min(h, remaining / sum);
+        if (h < minHeight || (best && h <= best.height)) continue;
+        best = { height: h, widths: ratios.map(function (r) { return Math.max(minWidth, h * r) + inset; }) };
+      }
+      return best;
+    }
+
     function syncTileWidths() {
       if (!host || !host.clientWidth) return;
       var width = host.clientWidth;
       lastTileRequestedWidth = parseFloat(host.style.getPropertyValue('--mg-tile-min')) || 300;
       lastTileWidth = Math.min(lastTileRequestedWidth, width);
-      if (host.classList.contains('is-auto') && order.length) {
-        var list = tileList();
+      var list = tileList();
+      var fit = null;
+      if (host.classList.contains('is-auto') && list.length) {
         var style = global.getComputedStyle(host);
         var gap = parseFloat(style.columnGap) || 0;
-        // 保留三枚操作键。手机取最少行数，再均分各行，避免六个窗口排成五加一。
-        var maxColumns = Math.min(list.length, Math.max(1, Math.floor((width + gap) / (158 + gap))));
-        var rows = Math.ceil(list.length / maxColumns);
-        var columns = Math.ceil(list.length / rows);
+        var maxColumns = Math.min(list.length, Math.max(1, Math.floor((width + gap) / (MIN_TILE_WIDTH + gap))));
         if (style.overflowY !== 'visible') {
-          var height = host.clientHeight;
-          var chrome = list[0].element.offsetHeight - list[0].stage.offsetHeight;
-          var best = -1;
-          for (var n = 1; n <= maxColumns; n++) {
-            var lines = Math.ceil(list.length / n);
-            var w = (width - gap * (n - 1)) / n - 10;
-            var h = (height - gap * (lines - 1)) / lines - chrome;
-            if (h < 108 && n < maxColumns) continue;
-            var score = 0;
-            list.forEach(function (tile) {
-              var aspect = stageAspectFor(tile);
-              var videoHeight = Math.min(w / aspect, Math.max(108, h));
-              score += videoHeight * videoHeight * aspect;
-            });
-            if (score > best) { best = score; columns = n; rows = lines; }
-          }
+          fit = fitGrid(list, width, host.clientHeight, gap, maxColumns);
         }
+        // 手机（或桌面高度不足）按宽度均分，行数向上取整，避免六个窗口排成五加一。
+        var columns = fit ? fit.widths.length : Math.ceil(list.length / Math.ceil(list.length / maxColumns));
         host.style.setProperty('--mg-columns', String(columns));
-        host.style.setProperty('--mg-rows', String(rows));
-        lastTileWidth = Math.round((width - gap * (columns - 1)) / columns);
+        lastTileWidth = Math.round(fit ? fit.widths[0] : (width - gap * (columns - 1)) / columns);
+      } else {
+        host.style.removeProperty('--mg-columns');
       }
+      host.style.setProperty('--mg-auto-tracks', fit ? fit.widths.join('px ') + 'px' : '');
+      host.style.setProperty('--mg-auto-height', fit ? fit.height + 'px' : '');
       if (onTileWidth) onTileWidth(tileWidthInfo());
     }
 
@@ -1000,8 +982,7 @@
 
     function setOrientation(value) {
       orientation = value === 'device' ? 'device' : 'portrait';
-      applyStageAspects();
-      scheduleWidthSync();
+      tileList().forEach(applyStageAspect);
       return orientation;
     }
 

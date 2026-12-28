@@ -1253,11 +1253,12 @@
     .mg-grid { display:flex; flex:none; width:100%; flex-wrap:wrap; align-items:flex-start; gap:8px; min-height:0; }
     .mg-grid:empty { display:none; }
     .mg-tile { flex:0 0 var(--mg-tile-min,300px); min-width:0; max-width:100%; display:flex; flex-direction:column; gap:5px; padding:4px; border:1px solid var(--c-border); border-radius:12px; background:var(--c-surface); transition:border-color var(--motion-fast) var(--ease-fade),box-shadow var(--motion-fast) var(--ease-fade),transform var(--motion-fast) var(--ease-standard); }
-    /* 空间不足时只滚动窗口，不挤掉控制键。 */
-    .mg-grid.is-auto:not(:empty) { display:grid; flex:1 1 0; grid-template-columns:repeat(var(--mg-columns,1),minmax(0,1fr)); grid-template-rows:repeat(var(--mg-rows,1),minmax(min-content,1fr)); align-items:stretch; min-height:200px; overflow-y:auto; }
-    .mg-grid.is-auto .mg-stage { flex:1 1 0; min-height:108px; aspect-ratio:auto; container-type:size; }
-    .mg-grid.is-auto .mg-tile .mg-video { object-fit:contain; }
-    .mg-grid.is-auto .mg-tile.is-rotated .mg-video { width:100cqh; height:100cqw; }
+    /* 桌面按每列所需宽度紧凑排布，空间不足时退回等宽列并允许滚动。 */
+    .mg-grid.is-auto:not(:empty) {
+      display:grid; flex:1 1 0; min-height:200px; overflow-y:auto;
+      grid-template-columns:var(--mg-auto-tracks,repeat(var(--mg-columns,1),minmax(0,1fr)));
+      grid-auto-rows:max-content; align-items:start; align-content:safe center; justify-content:center;
+    }
     .mg-tile:hover { border-color:var(--c-text-faint-hover); box-shadow:0 10px 28px -14px var(--c-shadow); }
     .mg-tile.is-playing { border-color:#007aff; box-shadow:0 10px 28px -14px rgba(0,122,255,.45); }
     .mg-head { display:flex; align-items:center; gap:7px; min-width:0; padding:1px 4px 0; }
@@ -1268,16 +1269,15 @@
     @keyframes mg-pulse { 0%,100% { box-shadow:0 0 0 3px rgba(52,199,89,.16); } 50% { box-shadow:0 0 0 6px rgba(52,199,89,.05); } }
     .mg-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; font-weight:600; color:var(--c-text-strong); letter-spacing:-.01em; }
     .mg-meta { margin-left:auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; color:var(--c-text-sub); }
-    /* 屏幕保持设备比例；超出可视高度时由宫格容器滚动。 */
-    .mg-stage { position:relative; aspect-ratio:var(--mg-stage-aspect,16 / 9); overflow:hidden; border-radius:9px; background:#0b0b0e; box-shadow:inset 0 0 0 1px rgba(255,255,255,.05); transition:aspect-ratio var(--motion-layout) var(--ease-standard); }
+    /* 只限制宽度，由真实宽高比决定高度；不设高度上限时占满卡片的内容宽度。 */
+    .mg-stage {
+      position:relative; flex:none; align-self:center; width:100%; container-type:size;
+      aspect-ratio:var(--mg-stage-aspect,16 / 9); max-width:calc(var(--mg-auto-height) * var(--mg-stage-aspect));
+      overflow:hidden; border-radius:9px; background:#0b0b0e; box-shadow:inset 0 0 0 1px rgba(255,255,255,.05);
+    }
     .mg-video { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:transparent; opacity:0; transition:opacity 160ms var(--ease-fade); }
-    /* 横屏画面放进竖格子时旋转 90°：元素取「格子高 × 格子宽」再转 90°，
-       正好铺满格子；旋转后比例仍不合的（例如 18:9）用 cover 铺满裁切，避免黑边。
-       宽度用「格子比例倒数」相乘（--mg-stage-aspect-inverse，播放器写入）；
-       必须显式 max-width:none —— 否则浏览器给 <video> 的 max-width:100% 会把
-       旋转后需要比格子更宽的元素夹回格子宽度（实测 515px 被夹成 290px）。 */
-    .mg-tile.is-rotated .mg-video { top:50%; left:50%; right:auto; bottom:auto; max-width:none; max-height:none; width:calc(100% * var(--mg-stage-aspect-inverse,1.7778)); height:calc(100% * var(--mg-stage-aspect)); transform:translate(-50%,-50%) rotate(90deg); }
-    .mg-tile[data-fit="cover"] .mg-video { object-fit:cover; }
+    /* 先交换视频容器的宽高再旋转，保持完整画面和输入坐标一致。 */
+    .mg-tile.is-rotated .mg-video { top:50%; left:50%; right:auto; bottom:auto; max-width:none; max-height:none; width:100cqh; height:100cqw; transform:translate(-50%,-50%) rotate(90deg); }
     .mg-tile.is-playing .mg-video { opacity:1; }
     .mg-placeholder { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:7px; color:rgba(255,255,255,.62); font-size:12px; }
     .mg-placeholder [data-lucide] { width:20px; height:20px; }
@@ -2044,20 +2044,14 @@
       .app.is-grid .mirror-grid { --grid-control-height:44px; gap:8px; }
       .app.is-grid .mirror-grid:has(.mg-grid.is-auto), .app.is-grid .mg-grid.is-auto:not(:empty) { flex:1 0 auto; }
       .app.is-grid .mg-grid { gap:8px; }
-      .app.is-grid .mg-grid.is-auto:not(:empty) { overflow:visible; }
-      .app.is-grid .mg-grid.is-auto .mg-stage { min-height:184px; }
+      .app.is-grid .mg-grid.is-auto:not(:empty) { overflow:visible; align-content:start; }
       .app.is-grid .mg-actions { display:flex; flex-wrap:wrap; gap:4px; }
       .app.is-grid .mg-actions .mg-btn { flex:1 0 44px; }
       /* 控制中的视频会接管手势，保留可起滑的标题区，手动放大时也不让视频占满视口。 */
       .app.is-grid .mg-head { min-height:36px; }
       .app.is-grid .mg-grid:not(.is-auto) .mg-stage {
-        container-type:size; max-height:calc(var(--mirror-viewport-height,100dvh) - 100px - env(safe-area-inset-top));
+        --mg-auto-height:calc(var(--mirror-viewport-height,100dvh) - 100px - env(safe-area-inset-top));
       }
-      .app.is-grid .mg-tile .mg-video { object-fit:contain; }
-      .app.is-grid .mg-tile.is-rotated .mg-video { width:100cqh; height:100cqw; }
-    }
-    @media (max-width:767px) and (min-height:501px) {
-      .app.is-grid .mg-grid.is-auto .mg-stage { min-height:248px; }
     }
     .app:not(.is-fullscreen) .fullscreen-dock-toggle[data-float-side="left"]:not(.floating) {
       top:clamp(52px, var(--float-y), 100% - 44px - env(safe-area-inset-bottom));
