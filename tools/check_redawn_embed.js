@@ -69,7 +69,7 @@ test('only native panel closures are intercepted; disconnects retry and 4403 rel
 });
 
 // Use the exported markup, not a second dictionary of the shell's data attributes.
-function shell(lang) {
+function shell(lang, frameId) {
   const html = fs.readFileSync(require.resolve(`../server/internal/alas/panel/shell-${lang}.html`), 'utf8');
   assert.equal(html.match(/<script\b/g)?.length, 1);
   assert.match(html, /<script src="\/static\/js\/alas-shell\.js\?v=[a-f0-9]+"><\/script>/);
@@ -86,9 +86,10 @@ function shell(lang) {
   p.localeSelect.parentElement = element();
   p.alasFrame.getAttribute = () => 'https://panel.test/alas/gateway?ticket=one';
   p.alasFrame.contentWindow = {postMessage(msg, origin) { p.posts.push([msg.type, origin]); }};
-  p.document = Object.assign(new EventTarget(), {documentElement: Object.assign(element(), {lang}),
+  p.document = Object.assign(new EventTarget(), {body: {classList: new Set()}, documentElement: Object.assign(element(), {lang}),
     querySelector: () => p.meta, getElementById: id => p[id]});
   p.window = Object.assign(new EventTarget(), {
+    frameElement: frameId ? {id: frameId} : null,
     location: {origin: 'https://gate.test', href: 'https://gate.test/alas/embed/', reload() { p.reloads++; }},
     localStorage: {getItem: key => p.storage.get(key), setItem: (key, value) => p.storage.set(key, value)},
     matchMedia: () => ({matches: true}), setTimeout(fn) { p.timeout = fn; return 1; },
@@ -100,6 +101,19 @@ function shell(lang) {
   p.document.dispatchEvent(new Event('DOMContentLoaded'));
   return p;
 }
+
+test('only workbench frames suppress the shell navigation and keep retry available', () => {
+  for (const lang of ['en-US', 'zh-CN']) {
+    for (const id of [null, 'other-frame', 'alas-inline-frame', 'alas-float-frame']) {
+      const p = shell(lang, id);
+      assert.equal(p.document.body.classList.has('in-workbench'), id === 'alas-inline-frame' || id === 'alas-float-frame');
+      p.timeout();
+      assert.equal(p.stateActions.hidden, false);
+      p.retryFrame.dispatchEvent(new Event('click'));
+      assert.equal(p.reloads, 1);
+    }
+  }
+});
 
 test('shell follows Gate theme changes without overriding an explicit system preference', () => {
   const p = shell('en-US');

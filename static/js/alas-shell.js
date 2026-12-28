@@ -148,7 +148,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // The workbench already supplies the window controls. Direct visits to
   // the shell keep its toolbar; standalone links bypass this document.
-  if (window.frameElement?.id === "alas-float-frame") {
+  if (["alas-inline-frame", "alas-float-frame"].includes(window.frameElement?.id)) {
     document.body.classList.add("in-workbench");
   }
 
