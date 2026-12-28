@@ -48,87 +48,11 @@
     var control = global.ScrcpyGateGridControl.create({
       wsBase: wsBase, tr: tr, onNotice: onNotice, onChange: renderControls, canControl: canControl
     });
-    var alasTimer = null;
-    var alasBusy = false;
-    var alasPromise = null;
+    var refreshAlas = options.refreshAlas || function () { return true; };
     var refreshPromise = null;
-    var alasLastAttempt = 0;
-    var alasGeneration = 0;
-    var alasVisible = true;
-    var alasEnabled = false;
     var lastTileWidth = 0;          // 最近一次实际生效的卡片宽度
     var lastTileRequestedWidth = 0; // 滑块请求的宽度
     var batchToken = 0;             // 批量操作令牌（一键全部投屏/停止/刷新）
-
-    function refreshAlas(force) {
-      var list = document.getElementById('mg-alas-list');
-      var summary = document.getElementById('mg-alas-summary');
-      if (!list || !summary || !active || !alasVisible || !alasEnabled || document.hidden) return Promise.resolve(true);
-      if (alasBusy) return alasPromise || Promise.resolve(true);
-      if (force !== true && Date.now() - alasLastAttempt < 5000) return Promise.resolve(true);
-      alasLastAttempt = Date.now();
-      alasBusy = true;
-      var generation = alasGeneration;
-      summary.textContent = tr('检查中');
-      summary.classList.toggle('is-visually-hidden', !!list.children.length);
-      alasPromise = global.ScrcpyGateApi.configured('alas.grid.status', { cache: false }).then(function (payload) {
-        if (generation !== alasGeneration || !active) return;
-        var data = payload || {};
-        var items = Array.isArray(data.config_statuses) ? data.config_statuses : [];
-        var labels = { running: '运行中', stopped: '已停止', idle: '空闲', waiting: '等待中',
-          error: '异常', disconnected: '连接中断', disabled: '已禁用', unknown: '未检查', starting: '启动中', stopping: '停止中' };
-        list.innerHTML = items.map(function (item) {
-          var state = Object.prototype.hasOwnProperty.call(labels, item.status) ? item.status : 'unknown';
-          var checked = Number(item.checked_at);
-          var stale = state !== 'disabled' && state !== 'unknown' && (!(checked > 0) || Date.now() / 1000 - checked > 90);
-          var failed = state !== 'disabled' && (item.ok === false || !!item.error || state === 'error');
-          var tone = failed ? 'error' : stale ? 'pending' : state === 'running' ? 'running' : (state === 'unknown' || state === 'waiting' || state === 'starting' || state === 'stopping') ? 'pending' : 'muted';
-          var statusLabel = tr(failed ? state === 'error' ? labels.error : '检查失败' : stale || state === 'unknown' ? '未知' : labels[state]);
-          var name = String(item.config || '—');
-          var task = !failed && !stale && ['running', 'starting', 'stopping', 'waiting'].indexOf(state) !== -1 ? String(item.task || '') : '';
-          var description = name + ' · ' + statusLabel + (task ? ' · ' + task : '') + (item.error ? ' · ' + String(item.error) : '');
-          return '<div class="mg-alas-item" role="listitem" tabindex="0" data-tone="' + tone + '" title="' + escHtml(description) + '" aria-label="' + escHtml(description) + '">' +
-            '<strong><span class="mg-alas-name">' + escHtml(name) + '</span><span class="mg-alas-state"> · ' + escHtml(statusLabel) + '</span></strong>' +
-            '<span class="mg-alas-task">' + escHtml(task || tr('无任务')) + '</span></div>';
-        }).join('');
-        var running = items.filter(function (item) { return item.status === 'running' && item.ok !== false && !item.error && Number(item.checked_at) > Date.now() / 1000 - 90; }).length;
-        var hasError = data.error || items.some(function (item) { return item.ok === false || !!item.error; });
-        summary.textContent = data.status === 'disabled' ? tr('ALAS 已禁用') : hasError ? tr('部分状态不可用，请重试') : items.length ? noticeText('{0} 个配置 · {1} 个运行中', [items.length, running]) : tr('暂无 ALAS 配置');
-        summary.classList.toggle('is-visually-hidden', items.length > 0 && !hasError);
-        return !hasError;
-      }).catch(function () {
-        if (generation !== alasGeneration || !active) return;
-        list.textContent = '';
-        summary.classList.remove('is-visually-hidden');
-        summary.textContent = tr('状态获取失败，请重试');
-        return false;
-      }).finally(function () {
-        if (generation !== alasGeneration) return;
-        alasBusy = false;
-      });
-      return alasPromise;
-    }
-    function updateAlasPolling() {
-      if (alasTimer) global.clearInterval(alasTimer);
-      alasTimer = null;
-      var panel = document.getElementById('mg-alas');
-      if (panel) panel.hidden = !alasVisible || !alasEnabled;
-      if (!active || !alasVisible || !alasEnabled || document.hidden) return;
-      refreshAlas();
-      alasTimer = global.setInterval(refreshAlas, 30000);
-    }
-    function onAlasVisibility(event) {
-      alasVisible = !event.detail || event.detail.visible !== false;
-      alasGeneration += 1;
-      alasBusy = false;
-      updateAlasPolling();
-    }
-    function onAlasAvailability(event) {
-      alasEnabled = !!(event.detail && event.detail.enabled);
-      alasGeneration += 1;
-      alasBusy = false;
-      updateAlasPolling();
-    }
 
     /* ---------------- 基础工具 ---------------- */
 
@@ -950,9 +874,6 @@
       var next = value === true;
       if (active === next) return Promise.resolve();
       active = next;
-      alasGeneration += 1;
-      alasBusy = false;
-      updateAlasPolling();
       if (!active) return stopAll();
       syncToolbar();
       return Promise.resolve();
@@ -1043,13 +964,7 @@
     }
 
     function destroy() {
-      if (alasTimer) global.clearInterval(alasTimer);
-      alasGeneration += 1;
-      document.removeEventListener('visibilitychange', updateAlasPolling);
-      alasBusy = false;
       document.removeEventListener('scrcpygate:auth-invalid', destroy);
-      global.removeEventListener('scrcpygate:workbench-alas-visibility', onAlasVisibility);
-      global.removeEventListener('scrcpygate:workbench-alas-availability', onAlasAvailability);
       global.removeEventListener('pagehide', stopAll);
       if (hostObserver) hostObserver.disconnect();
       else global.removeEventListener('resize', scheduleWidthSync);
@@ -1108,17 +1023,8 @@
       isLive: function (deviceId) { return isLive(tiles[deviceId]); },
       maxLive: maxLive
     };
-    document.addEventListener('visibilitychange', updateAlasPolling);
     document.addEventListener('scrcpygate:auth-invalid', destroy);
     global.addEventListener('pagehide', stopAll);
-    global.addEventListener('scrcpygate:workbench-alas-visibility', onAlasVisibility);
-    global.addEventListener('scrcpygate:workbench-alas-availability', onAlasAvailability);
-    if (global.ScrcpyGateV2 && typeof global.ScrcpyGateV2.getWorkbenchAlasVisible === 'function') {
-      alasVisible = global.ScrcpyGateV2.getWorkbenchAlasVisible() !== false;
-    }
-    if (global.ScrcpyGateV2 && global.ScrcpyGateV2.state) {
-      alasEnabled = global.ScrcpyGateV2.state.alasEnabled === true;
-    }
     return api;
   }
 

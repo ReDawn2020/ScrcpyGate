@@ -47,6 +47,7 @@
     "设备与配置": "Devices and configurations",
     "设备权限": "Device access",
     "ALAS 配置": "ALAS configs",
+    "ALAS 实例": "ALAS instances",
     "未授权设备": "No authorized devices",
     "未关联配置": "No linked configurations",
     "建议修改初始密码": "Change your initial password",

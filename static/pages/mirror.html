@@ -70,6 +70,11 @@
           </div>
         </div>
         <div class="device-scrollbar" id="device-scrollbar" aria-hidden="true"></div>
+        <section class="mg-alas" id="mg-alas" aria-labelledby="mg-alas-title" hidden>
+          <div class="device-title"><b id="mg-alas-title">ALAS 实例</b><span id="mg-alas-count"></span></div>
+          <div class="mg-alas-list" id="mg-alas-list" role="list" aria-label="ALAS 运行状态" data-i18n-skip></div>
+          <span id="mg-alas-summary" role="status" hidden></span>
+        </section>
       </section>
       <nav class="workbench-shortcuts" aria-label="投屏设置">
         <a class="menu-item" href="#" id="visual-item" title="画面" aria-haspopup="dialog" aria-controls="vp-panel">
@@ -241,13 +246,6 @@
           <span id="mg-control-status" role="status" aria-live="polite"></span>
         </div>
         <p class="mg-refresh-status" id="mg-refresh-status" role="status" aria-live="polite" hidden></p>
-        <section class="mg-alas" id="mg-alas" aria-label="ALAS 运行状态">
-          <div class="mg-alas-head">
-            <strong>ALAS 运行状态</strong>
-          </div>
-          <div class="mg-alas-list" id="mg-alas-list" role="list" aria-label="ALAS 运行状态"></div>
-          <span id="mg-alas-summary" role="status">未检查</span>
-        </section>
         <div class="mg-grid is-auto" id="mg-grid"></div>
         <div class="mg-grid-foot">
           <span id="mg-empty" hidden>未添加设备</span>

@@ -80,7 +80,7 @@ document.addEventListener('DOMContentLoaded',function(){
       var drawerMode=window.matchMedia('(max-width: 767px), (max-height: 500px) and (pointer: coarse)');
       toggle.addEventListener('click',function(){
         if(!drawerMode.matches) setCollapsed(true);
-        requestAnimationFrame(function(){ expandSidebar.focus({preventScroll:true}); });
+        requestAnimationFrame(function(){ if(!alasFloatWindow?.open) expandSidebar.focus({preventScroll:true}); });
       });
       expandSidebar.addEventListener('click',function(){
         if(!drawerMode.matches) setCollapsed(false);
@@ -542,6 +542,7 @@ document.addEventListener('DOMContentLoaded',function(){
           refreshIcons:function(){ if(window.lucide) lucide.createIcons(); },
           maxLive:GRID_MAX_LIVE,
           onOpenDevice:openDeviceFromGrid,
+          refreshAlas:refreshSidebarAlas,
           onNotice:function(message){ showToast(message); },
           // 卡片实际宽度变化时刷新缩放标签。
           onTileWidth:function(){ refreshGridZoomLabel(); }
@@ -566,6 +567,7 @@ document.addEventListener('DOMContentLoaded',function(){
         if(!wrap) return;
         var admin=mirrorIsAdmin();
         wrap.hidden=!admin;
+        syncSidebarAlas();
         if(app) app.classList.toggle('has-view-switch',admin);
         if(!admin&&viewMode==='grid') setViewMode('single');
       }
@@ -1168,7 +1170,11 @@ document.addEventListener('DOMContentLoaded',function(){
       gridCompactQuery.addEventListener('change',syncGridSettings);
       syncGridSettings();
       if(window.ScrcpyGateI18n&&typeof window.ScrcpyGateI18n.on==='function'){
-        window.ScrcpyGateI18n.on(function(){ if(gridView) gridView.render(deviceItems); });
+        window.ScrcpyGateI18n.on(function(){
+          if(gridView) gridView.render(deviceItems);
+          renderBoundAlas();
+          refreshSidebarAlas(true);
+        });
       }
       /* 新旧站点默认按可用空间等分；切到手动时仍读取原来的缩放值。 */
       var GRID_LAYOUT_KEY='scrcpygate-grid-layout';
@@ -1479,6 +1485,7 @@ document.addEventListener('DOMContentLoaded',function(){
         showToast(tr('账户已到期：投屏与 ALAS 已停用，请联系管理员续期'));
       });
       document.addEventListener('scrcpygate:auth-invalid',function(){
+        syncWorkbenchAlasVisibility(false,false);
         watchRequestGeneration++;
         currentSession=null;
         controlState='free';
@@ -3565,10 +3572,119 @@ document.addEventListener('DOMContentLoaded',function(){
       var AP_CACHE_TTL=120000;
       var workbenchAlasVisible=true;
       var workbenchAlasEnabled=false;
+      var sidebarAlas=document.getElementById('mg-alas');
+      var sidebarAlasList=document.getElementById('mg-alas-list');
+      var sidebarAlasTimer=null, sidebarAlasPending=null, sidebarAlasLast=0;
+      var sidebarAlasMode='', sidebarAlasVersion=0;
+
+      function alasPanelLink(name,device){
+        var link=new URL('/alas/embed/',window.location.origin);
+        if(name) link.searchParams.set('config',name);
+        if(device) link.searchParams.set('device_id',device);
+        link.searchParams.set('standalone','1');
+        return link.href;
+      }
+      function renderSidebarAlas(items,message){
+        var summary=document.getElementById('mg-alas-summary');
+        sidebarAlas.hidden=!items.length&&!message;
+        summary.hidden=!message;
+        summary.textContent=message||'';
+        document.getElementById('mg-alas-count').textContent=items.length||'';
+        // Keep links and keyboard focus stable when a poll changes only the task or state.
+        items.forEach(function(item,index){
+          var row=sidebarAlasList.children[index];
+          if(!row){
+            row=document.createElement('div');
+            row.setAttribute('role','listitem');
+            row.innerHTML='<a class="mg-alas-item"><strong class="mg-alas-name"></strong><span class="mg-alas-state"></span><span class="mg-alas-task"></span></a>';
+            sidebarAlasList.appendChild(row);
+          }
+          var link=row.firstElementChild;
+          var state=item.status||'unknown';
+          var stale=item.stale, failed=state!=='disabled'&&(item.ok===false||!!item.error);
+          var tone=failed||state==='error'?'error':stale||state==='unknown'||state==='waiting'||alasStateIsTransient(state)?'pending':state==='running'?'running':'muted';
+          var label=tr(state==='error'?'异常':failed?'检查失败':stale?'未知':state==='waiting'?'等待中':apStateText(state));
+          var task=!failed&&!stale&&['running','starting','stopping','waiting'].includes(state)?item.task:'';
+          link.dataset.tone=tone;
+          link.querySelector('.mg-alas-name').textContent=item.config;
+          link.querySelector('.mg-alas-state').textContent=label;
+          link.querySelector('.mg-alas-task').textContent=task||tr('无任务');
+          if(item.missing) link.removeAttribute('href');
+          else link.href=alasPanelLink(item.config,item.device);
+          link.title=[item.missing?'':tr('打开 ALAS 面板'),item.config,label,task,item.error].filter(Boolean).join(' · ');
+        });
+        while(sidebarAlasList.children.length>items.length) sidebarAlasList.lastElementChild.remove();
+      }
+      function refreshSidebarAlas(force){
+        if(sidebarAlasMode!=='admin'||!mirrorIsAdmin()||apPageHidden||document.hidden) return true;
+        if(sidebarAlasPending) return sidebarAlasPending;
+        if(force!==true&&Date.now()-sidebarAlasLast<5000) return true;
+        sidebarAlasLast=Date.now();
+        var version=sidebarAlasVersion;
+        if(!sidebarAlasList.children.length) renderSidebarAlas([],tr('检查中'));
+        sidebarAlasPending=window.ScrcpyGateApi.configured('alas.grid.status',{cache:false}).then(function(data){
+          if(version!==sidebarAlasVersion||!mirrorIsAdmin()) return;
+          var catalog=Array.isArray(data.runtime_configs)?new Set(data.runtime_configs):null;
+          var items=(data.config_statuses||[]).filter(function(item){ return !!item.config; }).map(function(item){
+            var checked=Number(item.checked_at);
+            return Object.assign({},item,{
+              missing:catalog&&!catalog.has(item.config),
+              stale:!['disabled','unknown'].includes(item.status)&&(!(checked>0)||Date.now()/1000-checked>90)
+            });
+          });
+          var failed=data.error||items.some(function(item){ return item.ok===false||item.error; });
+          renderSidebarAlas(items,failed?tr('部分状态不可用，请重试'):items.length?'':tr('暂无 ALAS 配置'));
+          return !failed;
+        }).catch(function(){
+          if(version===sidebarAlasVersion) renderSidebarAlas([],tr('状态获取失败，请重试'));
+          return false;
+        }).finally(function(){
+          if(version===sidebarAlasVersion) sidebarAlasPending=null;
+        });
+        return sidebarAlasPending;
+      }
+      function renderBoundAlas(){
+        // Ordinary users reuse only this device's authorized choices and filtered status.
+        if(sidebarAlasMode!=='bound') return;
+        var device=apDevice(), cached=apCache[device];
+        var choices=apConfig&&cached&&cached.configs&&cached.configs.filter(function(cfg){ return !cfg.admin_fallback; })||[];
+        renderSidebarAlas(choices.map(function(cfg){
+          var selected=cfg===apConfig;
+          return {config:cfg.name,device:device,status:selected?apStateData.state:'unknown',task:selected?apStateData.task:''};
+        }));
+      }
+      function syncSidebarAlas(){
+        var mode=workbenchAlasVisible&&workbenchAlasEnabled?(mirrorIsAdmin()?'admin':'bound'):'';
+        if(sidebarAlasMode!==mode){
+          sidebarAlasMode=mode;
+          sidebarAlasVersion++;
+          sidebarAlasLast=0;
+          sidebarAlasPending=null;
+          renderSidebarAlas([]);
+          renderBoundAlas();
+        }
+        if(mode!=='admin'||apPageHidden||document.hidden){
+          window.clearInterval(sidebarAlasTimer);
+          sidebarAlasTimer=null;
+        }else if(!sidebarAlasTimer){
+          refreshSidebarAlas();
+          sidebarAlasTimer=window.setInterval(refreshSidebarAlas,30000);
+        }
+      }
+      sidebarAlasList.addEventListener('click',function(e){
+        var link=e.target.closest('a[href]');
+        if(!link||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey) return;
+        e.preventDefault();
+        var url=alasFloatSafeUrl(link.href);
+        if(!url) return;
+        if(document.body.classList.contains('sg-mobile-nav')) toggle.click();
+        alasFloatOpen(url,link,new URL(url).searchParams.get('config'));
+      });
       function syncWorkbenchAlasVisibility(visible, enabled){
         workbenchAlasVisible=visible!==false;
         if(enabled!==undefined) workbenchAlasEnabled=enabled!==false;
         var showAlas=workbenchAlasVisible&&workbenchAlasEnabled;
+        syncSidebarAlas();
         var targets=[
           document.getElementById('alas-item'),
           document.getElementById('sidebar-exit-guard'),
@@ -4889,6 +5005,7 @@ document.addEventListener('DOMContentLoaded',function(){
       function apRenderState(){
         var s=apStateData;
         var cfg=apSelectedConfig();
+        renderBoundAlas();
         apState.setAttribute('data-state',s.state);
         apStateLabel.textContent=tr(apStateText(s.state));
         var stateDetail=s.detail;
@@ -4920,11 +5037,7 @@ document.addEventListener('DOMContentLoaded',function(){
         if(canOpen) {
           // Native browser actions (Ctrl/Cmd, middle click, context menu)
           // should open a standalone page. Only a plain click uses the shell.
-          var link=new URL('/alas/embed/',window.location.origin);
-          if(cfg) link.searchParams.set('config',cfg.name);
-          link.searchParams.set('device_id',apDevice());
-          link.searchParams.set('standalone','1');
-          apOpenLink.href=link.href;
+          apOpenLink.href=alasPanelLink(cfg&&cfg.name,apDevice());
         } else {
           apOpenLink.removeAttribute('href');
         }
@@ -5116,6 +5229,7 @@ document.addEventListener('DOMContentLoaded',function(){
           if(!current()) return;
           apBusy=false;
           apRenderState();
+          refreshSidebarAlas(true);
           apSetStatus(result===expected?'操作已提交 · ALAS 状态已刷新':'操作已提交 · 运行时仍在同步',result===expected?'':'busy');
         }).catch(function(error){
           if(!current()) return;
@@ -5307,6 +5421,7 @@ document.addEventListener('DOMContentLoaded',function(){
         if(alasFloatPopout) alasFloatPopout.removeAttribute('href');
         alasFloatDrag=null;
         apRefreshStatus(mirrorIsAdmin());
+        refreshSidebarAlas(true);
         var target=alasFloatReturnFocus;
         alasFloatReturnFocus=null;
         if(target&&target.isConnected&&!target.closest('[inert]')&&target.getAttribute('aria-hidden')!=='true'){
@@ -5334,19 +5449,19 @@ document.addEventListener('DOMContentLoaded',function(){
         });
         alasFloatAnimation.finished.then(finish,function(){});
       }
-      function alasFloatOpen(url,trigger){
+      function alasFloatOpen(url,trigger,instanceName){
         if(!workbenchAlasVisible||!workbenchAlasEnabled) return false;
         if(!alasFloatWindow||!alasFloatFrame) return false;
         if(typeof alasFloatWindow.show!=='function'){
           window.location.href=url;
           return true;
         }
-        alasFloatReturnFocus=document.getElementById('alas-item')||trigger||null;
+        alasFloatReturnFocus=drawerMode.matches?expandSidebar:instanceName?trigger:document.getElementById('alas-item');
         vpClose();
         apClose();
         upClose();
         var subtitle=document.getElementById('alas-float-subtitle');
-        subtitle.textContent=[selectedDevice?.name,apConfig&&apConfigLabel(apConfig)].filter(Boolean).join(' · ');
+        subtitle.textContent=instanceName||[selectedDevice?.name,apConfig&&apConfigLabel(apConfig)].filter(Boolean).join(' · ');
         subtitle.title=subtitle.textContent;
         alasFloatPopout.href=alasFloatSafeUrl(url,true);
         if(alasFloatFrame.src!==url) alasFloatFrame.src=url;
@@ -5419,9 +5534,10 @@ document.addEventListener('DOMContentLoaded',function(){
         // Keep the periodic check and the final refresh on close.
         if(!alasFloatWindow || !alasFloatWindow.open) apRefreshStatus();
       });
-      window.addEventListener('pagehide',function(){ apPageHidden=true; apStopPolling(); });
-      window.addEventListener('pageshow',function(){ apPageHidden=false; apRefreshStatus(); });
+      window.addEventListener('pagehide',function(){ apPageHidden=true; apStopPolling(); syncSidebarAlas(); });
+      window.addEventListener('pageshow',function(){ apPageHidden=false; apRefreshStatus(); syncSidebarAlas(); });
       document.addEventListener('visibilitychange',function(){
+        syncSidebarAlas();
         if(document.hidden) apStopPolling(); else apRefreshStatus();
       });
       document.getElementById('alas-item').addEventListener('click',function(e){
