@@ -179,6 +179,7 @@
       "<script src=\"/static/shared/dashboard-state.js\"></script>",
       "<script src=\"/static/shared/viewer-policy.js\"></script>",
       "<script src=\"/static/shared/record-cadence.js\"></script>",
+      "<script src=\"/static/shared/mirror-transport.js\"></script>",
       "<script src=\"/static/shared/v2-adapter.js\"></script>",
       "<script src=\"/static/shared/mirror-grid-control.js\"></script>",
       "<script src=\"/static/shared/mirror-grid.js\"></script>",

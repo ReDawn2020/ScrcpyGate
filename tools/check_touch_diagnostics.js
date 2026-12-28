@@ -67,7 +67,7 @@ function fixture({admin = true, frameApi = true, request} = {}) {
   };
   class ClockDate extends Date { static now(){return origin+ms;} }
   const context = {window,document,performance:window.performance,CustomEvent,Date:ClockDate,ArrayBuffer,Uint8Array,console};
-  for (const name of ['api','session','record-cadence']) {
+  for (const name of ['api','session','record-cadence','mirror-transport']) {
     vm.runInNewContext(fs.readFileSync(require.resolve('../static/shared/'+name+'.js'),'utf8'),context);
   }
   window.ScrcpyGateSession.current = () => ({roleKey:admin?'admin':'user',username:'tester'});

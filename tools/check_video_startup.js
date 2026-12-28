@@ -74,12 +74,12 @@ test('idle, sequence gaps, clock reversal and stream resets restart timing per p
 });
 
 const vm = require('node:vm');
-const adapter = require('node:fs').readFileSync(require.resolve('../static/shared/v2-adapter.js'), 'utf8');
+const transport = require('node:fs').readFileSync(require.resolve('../static/shared/mirror-transport.js'), 'utf8');
 function section(start, end) {
-  const i = adapter.indexOf(start);
-  const j = adapter.indexOf(end, i);
+  const i = transport.indexOf(start);
+  const j = transport.indexOf(end, i);
   assert.ok(i >= 0 && j > i);
-  return adapter.slice(i, j);
+  return transport.slice(i, j);
 }
 
 test('latency catch-up keeps a continuous stream feeding without player_reset', () => {

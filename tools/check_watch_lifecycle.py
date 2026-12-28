@@ -114,7 +114,7 @@ def main():
             close() { this.closed = true; }
           };
         }""")
-        for script in ("api.js", "session.js", "raw-v2.js", "viewer-policy.js", "v2-adapter.js"):
+        for script in ("api.js", "session.js", "raw-v2.js", "viewer-policy.js", "mirror-transport.js", "v2-adapter.js"):
             page.add_script_tag(path=str(Path(__file__).resolve().parents[1] / "static/shared" / script))
         page.evaluate("""async () => {
           function check(value, name) { if (!value) throw Error(name); }

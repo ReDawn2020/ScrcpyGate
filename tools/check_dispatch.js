@@ -186,6 +186,23 @@ test('an ALAS heartbeat preserves the last overview while hidden or backing off'
   assert.equal(requests[2].path, '/api/admin/alas?overview=1&refresh=1');
 });
 
+test('only the workbench installs the player, local diagnostic buffers and control handlers', async () => {
+  for (const file of Object.keys(scripts)) {
+    const page = file.replace(/\.html$/, '');
+    const {api, window, requests} = client(page);
+    const mirror = page === 'mirror';
+    assert.equal(!!window.ScrcpyGateMirrorTransport, mirror, page);
+    assert.equal(!!window.ScrcpyGateV2?.videoRecordRaw, mirror, page);
+    assert.equal(!!window.ScrcpyGateV2?.state.videoRecord, mirror, page);
+    for (const name of ['sessions.create','sessions.stop','sessions.viewer.start','sessions.viewer.stop',
+      'sessions.control.acquire','sessions.control.release','sessions.action','mirror.fullscreen']) {
+      assert.equal(api.isConfigured(name), mirror, page + ': ' + name);
+      if (!mirror) await assert.rejects(api.configured(name), {code:'API_NOT_CONFIGURED'});
+    }
+    assert.equal(requests.length, 0);
+  }
+});
+
 test('mirror keyboard stays synchronous but checks control ownership, selected device and admin role', async () => {
   const {api, window, session, requests} = client('mirror', () => ({user:{username:'viewer', role:'user'}}));
   assert.equal((await session.load()).isAdmin, false);
