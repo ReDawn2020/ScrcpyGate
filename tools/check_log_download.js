@@ -73,7 +73,7 @@ test('downloads use only a local Blob URL and revoke it after removing the link'
 test('direct ban and access settings routes retain methods, CSRF and IP encoding', async () => {
   const { api, calls } = client();
   const params = { ip: '2001:db8::1' };
-  for (const name of ['access.settings.update', 'ban.list', 'ban.create', 'ban.lift', 'ban.events']) {
+  for (const name of ['settings.update', 'ban.list', 'ban.create', 'ban.lift', 'ban.events']) {
     await api.configured(name, { params });
   }
   assert.deepEqual(calls.map(c => [c.pathname, c.method]), [

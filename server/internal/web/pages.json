@@ -12,6 +12,26 @@
       "path": "/api/me",
       "method": "GET"
     },
+    "account.password": {
+      "path": "/api/account/password",
+      "method": "PUT"
+    },
+    "users.save": {
+      "path": "/api/admin/users",
+      "method": "PUT"
+    },
+    "users.delete": {
+      "path": "/api/admin/users/:id",
+      "method": "DELETE"
+    },
+    "users.password-reminder": {
+      "path": "/api/admin/users/:id/password-reminder",
+      "method": "POST"
+    },
+    "devices.permissions.update": {
+      "path": "/api/admin/permissions",
+      "method": "PUT"
+    },
     "account.password-reminder.dismiss": {
       "path": "/api/account/password-reminder/dismiss",
       "method": "POST"
@@ -44,11 +64,11 @@
       "path": "/api/admin/logs/cleanup",
       "method": "POST"
     },
-    "logs.retention": {
+    "settings.get": {
       "path": "/api/admin/settings",
       "method": "GET"
     },
-    "logs.retention.update": {
+    "settings.update": {
       "path": "/api/admin/settings",
       "method": "PUT"
     },
@@ -176,10 +196,6 @@
       "path": "/api/admin/push/alas-template",
       "method": "PUT"
     },
-    "push.alasConfigs": {
-      "path": "/api/admin/alas/configs",
-      "method": "GET"
-    },
     "push.deliveries": {
       "path": "/api/admin/push/deliveries",
       "method": "GET"
@@ -187,10 +203,6 @@
     "access.records": {
       "path": "/api/admin/access/records",
       "method": "GET"
-    },
-    "access.settings.update": {
-      "path": "/api/admin/settings",
-      "method": "PUT"
     },
     "ban.list": {
       "path": "/api/admin/ip-bans",

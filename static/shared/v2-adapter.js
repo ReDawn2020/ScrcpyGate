@@ -1145,17 +1145,6 @@
     });
   }
 
-  function handlerDevicePermissionUpdate(opts) {
-    var body = (opts && opts.body) || {};
-    return apiPut('/api/admin/permissions', {
-      username: body.username,
-      device_id: body.deviceId || body.device_id,
-      enabled: body.enabled !== false,
-      can_view: body.canView !== undefined ? !!body.canView : !!body.can_view,
-      can_control: body.canControl !== undefined ? !!body.canControl : !!body.can_control
-    });
-  }
-
   function handlerDeviceAlasBinding(opts) {
     var body = (opts && opts.body) || {};
     var req = {
@@ -1287,15 +1276,6 @@
     });
   }
 
-  function handlerAccountPassword(opts) {
-    var body = (opts && opts.body) || {};
-    return apiPut('/api/account/password', {
-      current_password: body.current,
-      new_password: body.password || body.new_password,
-      confirm_password: body.confirm
-    });
-  }
-
   function unsupportedError(detail) {
     var err = new Error(detail || '该功能暂未支持');
     err.code = 'HTTP_ERROR';
@@ -1320,7 +1300,6 @@
     ...media?.handlers,
     ...window.ScrcpyGateUsersApi?.(shared),
     ...window.ScrcpyGateAlasApi?.({ ...shared, dashboardAlasEntry, fmtTs, unsupportedError }),
-    'account.password': handlerAccountPassword,
     'dashboard.overview': handlerDashboardOverview,
     'devices.list': handlerDevicesList,
     'quality.config': handlerQualityConfig,
@@ -1338,7 +1317,6 @@
     'devices.create': handlerDevicesCreate,
     'devices.update': handlerDevicesUpdate,
     'devices.delete': handlerDevicesDelete,
-    'devices.permissions.update': handlerDevicePermissionUpdate,
     'devices.alas.bind': handlerDeviceAlasBinding,
   });
 

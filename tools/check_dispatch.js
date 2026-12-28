@@ -88,7 +88,7 @@ test('logs use direct routes without loading the workbench or dashboard adapter'
     ['list','runtime-logs','GET'], ['audit','logs','GET'], ['audit.facets','logs/facets','GET'],
     ['audit.detail','logs/event%2F42','GET'], ['export','logs/export','POST'],
     ['integrity','logs/integrity-check','POST'], ['storage','logs/storage','GET'],
-    ['cleanup','logs/cleanup','POST'], ['retention','settings','GET'], ['retention.update','settings','PUT']
+    ['cleanup','logs/cleanup','POST']
   ]) {
     await api.configured('logs.' + name, {params:{id:'event/42'}});
     assert.equal(requests.at(-1).path, '/api/admin/' + path);
@@ -321,7 +321,7 @@ test('only users loads account maintenance; device grants work without either la
   const {api, requests} = client('devices');
   await api.configured('alas.permissions.catalog');
   await api.configured('alas.catalog');
-  await api.put('devices.permissions.update', {body:{username:'viewer',deviceId:'A',canView:true}});
+  await api.put('devices.permissions.update', {body:{username:'viewer',device_id:'A',enabled:true,can_view:true,can_control:false}});
   await api.put('devices.alas.bind', {body:{username:'viewer',deviceId:'A',configName:'三 号',confirmMove:true}});
   assert.deepEqual(requests.map(r => [r.method,r.path]), [
     ['GET','/api/admin/alas/permissions'], ['GET','/api/admin/alas/configs'],
@@ -334,7 +334,7 @@ test('only users loads account maintenance; device grants work without either la
 
 test('ReDawn and permission updates still use the transforming handlers', async () => {
   const {api, requests} = client('users');
-  await api.put('users.permissions', {params:{id:'new user'}, body:{deviceIds:['A'], configIds:[]}});
+  await api.put('users.permissions', {params:{id:'new user'}, body:{devicePermissions:[{deviceId:'A'}], configIds:[], deviceIdsBaseline:[], configIdsBaseline:[]}});
   assert.equal(requests.at(-1).path, '/api/admin/users/new%20user/permissions');
   assert.deepEqual(requests.at(-1).body, {device_permissions:[{device_id:'A',can_view:true,can_control:false}], alas_assignments:[]});
   const alas = client('alas');
@@ -347,8 +347,8 @@ test('ReDawn and permission updates still use the transforming handlers', async 
 
 test('users list keeps the full admin catalog and joins duplicate display names only by ID', async () => {
   const payloads = {
-    '/api/admin/users': {users:[{username:'viewer', role:'user', alas_visible:0}]},
     '/api/admin/permissions': {
+      users:[{username:'viewer', role:'user', alas_visible:0}],
       devices:[{id:'internal-1',public_id:'A',name:'same'}, {id:'internal-2',public_id:'B',name:'same'}],
       permissions:[{username:'viewer',device_id:'internal-2',can_view:true,can_control:false}]
     },
@@ -367,10 +367,10 @@ test('users list keeps the full admin catalog and joins duplicate display names 
 
 test('account mutations preserve push reports and leave a single final refresh to the page', async () => {
   const warning = {reason:'manual_config_preserved'};
-  const {api,requests} = client('users', ({method}) => method === 'DELETE' ? {push_cleanup:warning} : {push_setup:warning});
+  const {api,requests,window} = client('users', ({method}) => method === 'DELETE' ? {push_cleanup:warning} : {push_setup:warning});
   const params = {id:'new user'};
-  await api.configured('users.create', {body:{username:params.id, expiry:'2031-01-31'}});
-  const updated = await api.put('users.update', {params,body:{enabled:false}});
+  await api.configured('users.save', {body:{username:params.id, expires_at:window.ScrcpyGateSession.expiryEpoch('2031-01-31')}});
+  const updated = await api.put('users.save', {body:{username:params.id,enabled:false}});
   const removed = await api.del('users.delete', {params,body:{}});
   assert.equal(updated.push_setup.reason, warning.reason);
   assert.equal(removed.push_cleanup.reason, warning.reason);
@@ -402,5 +402,6 @@ test('matrix write keeps concurrent grants, never adds unassigned rows and needs
     alas_assignments:[{config_name:'new',device_id:'C',can_run:false,can_edit:true,is_default:true}]
   });
   assert.equal((await api.put('users.permissions', {params,body:{}})).ok, true);
+  await assert.rejects(api.put('users.permissions', {params,body:{configIds:[]}}), /请重新打开/);
   assert.equal(requests.length, 3, 'empty edit cannot revoke grants');
 });
