@@ -8,6 +8,8 @@ const state = vi.hoisted(() => ({
   rows: [] as Record<string, unknown>[],
   enabled: true,
   native: ['Demo', 'Unbound'],
+  extraDevice: '',
+  demoDevice: 'a',
   toggles: {} as Record<string, boolean>,
   controls: () => [] as Viewer[],
   viewers: new Map<string, Viewer>(),
@@ -33,12 +35,12 @@ vi.mock('../../src/api', () => ({
             config_statuses: [
               {
                 config: 'Demo',
-                device_id: 'a',
+                device_id: state.demoDevice,
                 status: 'running',
                 checked_at: Date.now() / 1000,
                 task: 'Daily',
               },
-              { config: 'Unbound', device_id: '', status: 'stopped', checked_at: Date.now() / 1000 },
+              { config: 'Unbound', device_id: state.extraDevice, status: 'stopped', checked_at: Date.now() / 1000 },
             ],
           }
         : path === '/api/alas/exit-guard'
@@ -98,6 +100,8 @@ describe('mirror workbench', () => {
     session.alas_visible = session.is_admin = true;
     state.enabled = true;
     state.native = ['Demo', 'Unbound'];
+    state.extraDevice = '';
+    state.demoDevice = 'a';
     vi.clearAllMocks();
     state.toggles = {};
     state.rows = ['a', 'b', 'c'].map((id) => ({
@@ -136,6 +140,72 @@ describe('mirror workbench', () => {
     expect(request).toHaveBeenCalledWith('/api/alas/toggle', expect.objectContaining({
       method: 'POST', body: { device_id: 'a', config_name: 'Demo', action: 'stop' },
     }));
+    confirm.mockRestore();
+    page.unmount();
+  });
+
+  it('clears power for an unbound editor instead of operating the watched device', async () => {
+    const page = mountWorkbench();
+    await flushPromises();
+    await page.get('[data-config="Unbound"]').trigger('click');
+    expect(page.get<HTMLSelectElement>('[data-power-target]').element.value).toBe('');
+    expect(page.find('[data-alas-power]').exists()).toBe(false);
+    page.unmount();
+  });
+
+  it('restores the editor binding and follows repeated explicit clicks after manual overrides', async () => {
+    state.extraDevice = 'b';
+    localStorage.setItem('scrcpygate-workspace:desktop:operator', JSON.stringify({ mode: 'alas', selected: 'a', config: 'Unbound' }));
+    const page = mountWorkbench();
+    await flushPromises();
+    const select = page.get<HTMLSelectElement>('[data-power-target]');
+    const selected = () => select.element.selectedOptions[0].textContent;
+    expect(selected()).toContain('Android b');
+    await select.setValue(select.element.options[0].value);
+    expect(selected()).toContain('Android a');
+    await page.get('[data-config="Unbound"]').trigger('click');
+    expect(selected()).toContain('Android b');
+    await page.get('[data-device="a"]').trigger('click');
+    await select.setValue(select.element.options[1].value);
+    expect(selected()).toContain('Android b');
+    await page.get('[data-device="a"]').trigger('click');
+    expect(selected()).toContain('Android a');
+    page.unmount();
+  });
+
+  it('does not silently redirect a running switch to a different device after rebinding', async () => {
+    const page = mountWorkbench();
+    await flushPromises();
+    await page.get('[data-layout="grid"]').trigger('click');
+    state.demoDevice = 'b';
+    await page.get('button[aria-label="刷新设备"]').trigger('click');
+    await flushPromises();
+    expect(page.get<HTMLSelectElement>('[data-power-target]').element.value).toBe('');
+    expect(page.find('[data-device-power]').exists()).toBe(false);
+    page.unmount();
+  });
+
+  it('blocks a second ALAS action until the refreshed status arrives', async () => {
+    const page = mountWorkbench();
+    await flushPromises();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    let release!: (value: unknown) => void;
+    const gate = new Promise<unknown>(resolve => { release = resolve; });
+    vi.mocked(request)
+      .mockResolvedValueOnce({ ok: true, alas: { status: 'stopped' } })
+      .mockResolvedValueOnce({ devices: state.rows, workbench_alas_visible: true, alas_enabled: true })
+      .mockImplementationOnce(() => gate);
+    const action = page.get('[data-alas-power]');
+    await action.trigger('click');
+    await flushPromises();
+    expect(action.attributes('disabled')).toBeDefined();
+    await action.trigger('click');
+    expect(vi.mocked(request).mock.calls.filter(([path]) => path === '/api/alas/toggle')).toHaveLength(1);
+    release({ enabled: true, ok: true, configured: true, runtime_configs: ['Demo'],
+      config_statuses: [{ config: 'Demo', device_id: 'a', status: 'stopped', checked_at: Date.now() / 1000 }] });
+    await flushPromises();
+    expect(action.attributes('disabled')).toBeUndefined();
+    expect(action.attributes('aria-checked')).toBe('false');
     confirm.mockRestore();
     page.unmount();
   });

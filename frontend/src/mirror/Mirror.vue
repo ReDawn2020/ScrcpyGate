@@ -126,7 +126,8 @@ const visibleAlas = computed(
 const selectedConfig = computed(() => configs.value.find((c) => !c.missing && c.config_name === current.value));
 const scope = computed(() => (session.is_admin ? '' : selected.value));
 // The power target can include an offline device and is independent of the preview group.
-const powerFocus = ref('');
+// Each explicit click creates a new focus, even after a manual target override.
+const powerFocus = ref<{ device: string; config?: string }>();
 const activeId = computed(() => selectedConfig.value?.device_id || scope.value);
 const visibleTiles = computed(() => {
   if (isGrid.value) return devices.value;
@@ -330,9 +331,8 @@ const controller = computed(() => {
     ? t('空闲（可获取）', 'Available') : t('仅观看', 'View only');
 });
 
-function reload() {
-  void refresh();
-  void instances();
+async function reload() {
+  await Promise.all([refresh(), instances()]);
 }
 
 function closeSidebar() {
@@ -384,7 +384,6 @@ async function refresh() {
       initialDevice = null;
     }
     if (!ids.includes(runtimeDevice.value)) runtimeDevice.value = '';
-    if (!ids.includes(powerFocus.value)) powerFocus.value = '';
     // Restore once, after the first authorized snapshot. Explicit device links take precedence.
     if (restore) {
       restore = false;
@@ -451,6 +450,7 @@ async function catalogue(device: string, poll: boolean) {
 async function instances(reset = false, poll = false) {
   const stamp = ++catalogGeneration;
   if (reset) {
+    if (!session.is_admin) powerFocus.value = undefined;
     configs.value = [];
     setupAvailable.value = false;
     current.value = '';
@@ -469,6 +469,11 @@ async function instances(reset = false, poll = false) {
         configs.value.find((item) => item.config_name === data.default_config)?.config_name ||
         configs.value.find((c) => !c.missing)?.config_name ||
         '';
+    if (!powerFocus.value && configs.value.length) {
+      powerFocus.value = showEditor.value && selectedConfig.value
+        ? { device: selectedConfig.value.device_id, config: current.value }
+        : { device: selected.value };
+    }
     configError.value = '';
   } catch (e) {
     if (stamp !== catalogGeneration) return;
@@ -569,7 +574,7 @@ function toggleSplit() {
 // Opening an instance must not switch or restart the watched device.
 function openConfig(item: Instance) {
   if (!visibleAlas.value || item.missing) return;
-  powerFocus.value = item.device_id;
+  powerFocus.value = { device: item.device_id, config: item.config_name };
   current.value = item.config_name;
   sidebarOpen.value = false;
   if (folded.value) division.value = suggestedSplit.value;
@@ -598,7 +603,7 @@ async function start(ids: string[]) {
 async function choose(id: string, open = false) {
   const d = devices.value.find((item) => item.id === id);
   if (!d) return;
-  powerFocus.value = id;
+  powerFocus.value = { device: id };
   if (isSplit.value && session.is_admin && !open) {
     if (linked.value.includes(id)) {
       linked.value = linked.value.filter((x) => x !== id);
@@ -841,9 +846,9 @@ onBeforeUnmount(() => {
       @close="closeSidebar"
     >
       <template #power>
-        <PowerControls v-if="visibleAlas && !configError && !failure"
-          :devices="devices" :instances="configs" :focus="powerFocus || selected" :current="current"
-          @refresh="reload" />
+        <PowerControls v-if="visibleAlas && powerFocus && !configError && !failure"
+          :devices="devices" :instances="configs" :focus="powerFocus" :current="current"
+          :refresh="reload" />
       </template>
       <template #preferences>
         <template v-if="features.auto_control !== false">

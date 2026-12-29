@@ -5,8 +5,13 @@ import { ApiError, request } from '../api';
 import { errorText, session, t, toast } from '../app';
 import type { Instance, MirrorDevice } from './model';
 
-const props = defineProps<{ devices: MirrorDevice[]; instances: Instance[]; focus: string; current: string }>();
-const emit = defineEmits<{ refresh: [] }>();
+const props = defineProps<{
+  devices: MirrorDevice[];
+  instances: Instance[];
+  focus: { device: string; config?: string };
+  current: string;
+  refresh: () => Promise<void>;
+}>();
 const chosen = ref('');
 const pending = ref('');
 const verified = ref<boolean>();
@@ -16,9 +21,9 @@ const targets = computed(() => props.instances.flatMap(instance => {
   const device = props.devices.find(d => d.id === instance.device_id);
   if (!device || device.state === 'disabled' || instance.missing || instance.admin_fallback ||
       (!session.is_admin && (!instance.can_run || props.current !== instance.config_name))) return [];
-  return [{ device, instance, name: instance.config_name }];
+  return [{ device, instance, name: instance.config_name, key: JSON.stringify([device.id, instance.config_name]) }];
 }));
-const target = computed(() => targets.value.find(x => x.name === chosen.value));
+const target = computed(() => targets.value.find(x => x.key === chosen.value));
 const deviceOn = computed(() => verified.value ?? (target.value?.device.online ? true : undefined));
 const status = computed(() => target.value?.instance.status);
 const running = computed(() => status.value === 'running');
@@ -27,14 +32,18 @@ const canPower = computed(() => session.is_admin || target.value?.device.canCont
 const canRun = computed(() => running.value || (stopped.value && deviceOn.value === true));
 const label = computed(() => target.value ? target.value.device.name + ' · ' + target.value.name : '');
 
-function follow() {
-  const rows = targets.value.filter(x => x.device.id === props.focus);
-  chosen.value = (rows.find(x => x.name === props.current) ?? rows.find(x => x.instance.is_default) ?? rows[0])?.name ?? '';
-}
-watch(() => [props.focus, props.current, JSON.stringify(targets.value.map(x => [x.device.id, x.name]))] as const,
-  (next, prev) => {
-    if (!prev || next[0] !== prev[0] || next[1] !== prev[1] || !target.value) follow();
-  }, { immediate: true });
+// A catalog refresh may remove or rebind an instance. Never follow the
+// name to another device, or implicitly substitute a different instance.
+watch(() => props.focus, focus => {
+  const rows = targets.value.filter(x => x.device.id === focus.device);
+  const match = focus.config
+    ? rows.find(x => x.name === focus.config)
+    : rows.find(x => x.name === props.current) ?? rows.find(x => x.instance.is_default) ?? rows[0];
+  chosen.value = match?.key ?? '';
+}, { immediate: true });
+watch(target, pair => {
+  if (!pair) chosen.value = '';
+});
 watch([() => target.value?.device.id, () => target.value?.name, () => target.value?.device.online], () => {
   generation++;
   clearTimeout(expiry);
@@ -75,8 +84,12 @@ async function operate(kind: 'device' | 'alas') {
       ? t('请先停止占用设备的任务，并核对 ALAS 的 ReDroid 绑定。', 'Stop active tasks and check the ReDroid binding in ALAS.')
       : errorText(err), 'error');
   } finally {
-    pending.value = '';
-    if (action !== 'check') emit('refresh');
+    // Do not re-enable an old action while the refreshed status is in flight.
+    try {
+      if (action !== 'check') await props.refresh();
+    } finally {
+      pending.value = '';
+    }
   }
 }
 </script>
@@ -86,7 +99,7 @@ async function operate(kind: 'device' | 'alas') {
       <Link2 />
       <select v-model="chosen" data-power-target :disabled="!!pending" :title="label" :aria-label="t('控制目标', 'Control target')">
         <option v-if="!target" disabled value="">{{ t('选择设备和实例', 'Choose a device and instance') }}</option>
-        <option v-for="x in targets" :key="x.name" :value="x.name">{{ x.device.name }} · {{ x.name }}</option>
+        <option v-for="x in targets" :key="x.key" :value="x.key">{{ x.device.name }} · {{ x.name }}</option>
       </select>
     </label>
     <div v-if="target">
