@@ -31,22 +31,23 @@ import (
 type M = map[string]any
 type Server struct {
 	*chi.Mux
-	db         *storage.Store
-	cfg        *config.Config
-	events     *audit.Log
-	guard      *auth.Guard
-	cookie     string
-	root       string
-	version    string
-	devices    *device.Manager
-	mirrors    *mirror.Manager
-	leaseMu    [64]sync.Mutex
-	alasWrite  sync.Mutex
-	settingsMu sync.Mutex
-	live       hub
-	logs       logFiles
-	gateway    gateway
-	rtcHub     rtc.Hub
+	db           *storage.Store
+	cfg          *config.Config
+	events       *audit.Log
+	guard        *auth.Guard
+	cookie       string
+	root         string
+	version      string
+	devices      *device.Manager
+	mirrors      *mirror.Manager
+	leaseMu      [64]sync.Mutex
+	powerPending sync.Map
+	alasWrite    sync.Mutex
+	settingsMu   sync.Mutex
+	live         hub
+	logs         logFiles
+	gateway      gateway
+	rtcHub       rtc.Hub
 }
 type requestKey struct{}
 type request struct {
@@ -206,6 +207,7 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 		r.Get("/api/alas/exit-guard", s.exitGuard)
 		r.Put("/api/alas/exit-guard", s.exitGuard)
 		r.Post("/api/alas/toggle", s.workbenchAlas)
+		r.Post("/api/alas/device-power", s.devicePower)
 		r.Post("/api/admin/alas/toggle", s.workbenchAlas)
 		r.Get("/api/admin/login-guard", s.policy)
 		r.Put("/api/admin/login-guard", s.policy)
