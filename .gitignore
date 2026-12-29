@@ -27,6 +27,8 @@ CLAUDE.md
 .env
 .env.*
 !.env.example
+/AzurLaneAutoScript/
+/ALAS++/
 data/
 *.pre-restore-*/
 scrcpygate-pre-update-*.tar.gz*

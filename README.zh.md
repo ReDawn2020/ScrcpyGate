@@ -60,6 +60,8 @@ docker compose version
 
 `ReDawnGate` 只接入 **ALAS++ 原生 WebUI（ReDawnUI）**。不使用 ALAS 时可跳过。升级旧站点前，请先看[备份、迁移与回退](docs/deployment/redawngate.zh.md#升级与回退)。
 
+网关、ALAS++ 和 ReDroid 各自部署和升级。此分支的 Compose 只管理网关。已有安卓容器可直接通过 ADB 接入，更新网关时无需重建安卓容器或迁移 ALAS++ 配置。请将独立的 ALAS++ 源码和配置放在网关构建目录外。
+
 先用原启动器或容器启动 ALAS++。在「ALAS 管理」填写 Gate 可访问的 WebUI 地址（同机示例 `http://127.0.0.1:22267`）和 WebUI 密码，点击「验证并连接」。只有回环连接可使用未设密码的 WebUI。
 
 在工作台点击「打开 ALAS 面板」即可使用原生浮窗。管理员可跨实例管理，普通用户只能访问当前选中且已授权给自己和所选设备的单个实例。

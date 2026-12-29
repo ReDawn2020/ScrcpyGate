@@ -95,7 +95,12 @@ golang.org/x/crypto and x/net for credentials and HTML parsing, and modernc.org/
 for local storage. See [server/go.mod](server/go.mod) and [server/go.sum](server/go.sum)
 for the complete module versions and checksums. The Docker image and Windows archive
 include the corresponding Go and module notices under `licenses/`.
-ALAS++ runs separately and is not bundled with ScrcpyGate.
+
+## External services
+
+ReDawnGate connects to the native ALAS++ WebUI (ReDawnUI) and to Android devices
+such as [ReDroid](https://github.com/remote-android/redroid-doc) over ADB.
+Both services run independently and supply their own images and data directories.
 
 ## Optional WebRTC helpers
 

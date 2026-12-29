@@ -60,6 +60,8 @@ docker compose version
 
 `ReDawnGate` connects only to the **native ALAS++ WebUI (ReDawnUI)**. Skip this step if you do not use ALAS. Before upgrading an existing site, read the [migration and rollback notes](docs/deployment/guide.md#upgrading-an-existing-alas-site).
 
+Deploy and upgrade the gateway, ALAS++, and ReDroid independently. The Compose files on this branch manage only the gateway. Connect existing Android containers over ADB. Gateway upgrades leave Android containers and ALAS++ configurations in place. Keep the ALAS++ checkout and configuration outside the gateway build context.
+
 Start ALAS++ with its launcher or container. In **ALAS management**, enter the WebUI URL reachable from Gate (e.g. `http://127.0.0.1:22267` on the same host) and the WebUI password, then click **Verify and connect**. Only loopback connections may use a WebUI without authentication.
 
 Open the native panel in a floating window from the workbench. Administrators can manage multiple instances; regular users can access only the selected instance authorized for their account and device.
