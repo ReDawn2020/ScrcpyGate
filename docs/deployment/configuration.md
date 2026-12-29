@@ -47,6 +47,14 @@ In Bash on the host, open the active Compose project and check that it uses the 
 
 The command resets the administrator named `admin`, or the sole administrator if there is no such admin. It does not create accounts or choose between ambiguous targets. After a successful reset, old sessions for that account expire. Sign in with the new password. The legacy `./deploy.sh --reset-admin` still generates and prints a temporary password; keep that output out of logs.
 
+## OIDC sign-in
+
+OIDC is off by default. Initialize the local administrator and configure an HTTPS `PUBLIC_BASE_URL` with the correct forwarded host and scheme. Register `https://gate.example.com/auth/oidc/callback` with your actual hostname and port. The provider must support discovery, authorization code flow, PKCE S256 and the `openid` scope.
+
+Set `OIDC_ISSUER`, `OIDC_CLIENT_ID` and either `OIDC_CLIENT_SECRET` or `OIDC_CLIENT_SECRET_FILE` in the gateway environment. Use a mounted path for the file. Recreate the gateway. Sign in locally and confirm your password in account settings to link an identity. Only linked issuer and subject pairs can sign in. Local roles, expiration, device and ALAS permissions still apply.
+
+Test sign-in before optionally enabling `OIDC_AUTO_LOGIN=true`. Use `/login?local=1` for local recovery. Unlink before changing providers. Unlinking and administrator password resets revoke the binding. Removing the OIDC settings and recreating the gateway ends OIDC sessions while keeping password access and bindings.
+
 ## Deployment checks
 
 Run `docker compose config --quiet` with the same Compose files as your deployment to validate the Compose configuration. For an installer-managed site, `./deploy.sh --check` checks the environment and service; `./deploy.sh --check-production` reviews production settings. After startup, `docker compose exec scrcpygate /app/bin/scrcpygate healthcheck` probes `/healthz`. It does not test ADB or the external proxy.

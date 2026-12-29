@@ -164,6 +164,9 @@ func run(args []string) error {
 		if _, e = tx.Exec("DELETE FROM sessions WHERE username=?", name); e != nil {
 			return e
 		}
+		if _, e = tx.Exec("DELETE FROM oidc_links WHERE username=?", name); e != nil {
+			return e
+		}
 		if e = tx.Commit(); e != nil {
 			return e
 		}

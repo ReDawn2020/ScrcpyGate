@@ -43,6 +43,8 @@ docker compose version
 > [!NOTE]
 > Build this branch from source rather than pulling an upstream image. Native ARM64 verification is still pending. Before sharing access, configure an [HTTPS proxy with WebSocket support](docs/deployment/guide.md#security-model) and keep ADB on a private network.
 
+Local password login stays enabled. Existing accounts can [link an OIDC identity](docs/deployment/configuration.md#oidc-sign-in) and keep their device and ALAS permissions.
+
 ## Screenshots
 
 | Grid view | Device management |

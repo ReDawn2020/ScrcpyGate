@@ -43,6 +43,8 @@ docker compose version
 > [!NOTE]
 > 请按上方命令从本分支源码构建，不要用上游镜像代替。原生 ARM64 环境仍待验证。对外开放前请配置 [HTTPS 和 WebSocket 代理](docs/deployment/guide.zh.md#安全与反向代理)，并将 ADB 限制在可信网络内。
 
+默认使用本地密码登录。需要[单点登录](docs/deployment/configuration.zh.md#oidc-单点登录)时，可让现有账户绑定 OIDC 身份，沿用原来的设备和 ALAS 权限。
+
 ## 界面预览
 
 | 宫格投屏 | 设备管理 |

@@ -34,7 +34,7 @@ func TestCommands(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer s.Close()
-	if _, e = s.Exec("INSERT INTO sessions VALUES('x','admin','csrf',1,2,2,2,NULL,NULL,NULL,NULL)"); e != nil {
+	if _, e = s.Exec("INSERT INTO sessions VALUES('x','admin','csrf',1,2,2,2,NULL,NULL,NULL,NULL); INSERT INTO oidc_links VALUES('admin','https://id.example','id')"); e != nil {
 		t.Fatal(e)
 	}
 	for _, cmd := range [][]string{{"reset-admin"}, {"generate-alas-key"}, {"ban", "192.0.2.55", "--preset", "1h"}, {"unban", "192.0.2.55"}} {
@@ -43,7 +43,7 @@ func TestCommands(t *testing.T) {
 		}
 	}
 	var n, m int
-	if e = s.QueryRow("SELECT count(*),(SELECT count(*) FROM ip_ban_events) FROM sessions").Scan(&n, &m); e != nil || n != 0 || m != 2 {
+	if e = s.QueryRow("SELECT count(*)+(SELECT count(*) FROM oidc_links),(SELECT count(*) FROM ip_ban_events) FROM sessions").Scan(&n, &m); e != nil || n != 0 || m != 2 {
 		t.Fatal(n, m, e)
 	}
 }

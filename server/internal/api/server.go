@@ -35,6 +35,7 @@ type Server struct {
 	cfg          *config.Config
 	events       *audit.Log
 	guard        *auth.Guard
+	oidc         *oidcLogin
 	cookie       string
 	root         string
 	version      string
@@ -77,6 +78,14 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 	if e := s.gateway.init(c.String("ALAS_EMBED_ORIGIN", ""), c.String("PUBLIC_BASE_URL", "")); e != nil {
 		return nil, e
 	}
+	s.oidc = newOIDC(c)
+	var issuer, clientID string
+	if s.oidc != nil {
+		issuer, clientID = s.oidc.issuer, s.oidc.oauth.ClientID
+	}
+	if e = g.RevokeStaleOIDC(issuer, clientID); e != nil {
+		return nil, e
+	}
 	s.logs.server = s
 	s.live.init()
 	s.devices = device.New(db, c, root)
@@ -116,6 +125,16 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 	s.Get("/alas/gateway/", s.gatewayExchange)
 	s.Get("/api/auth/challenge", s.challenge)
 	s.Post("/api/auth/login", s.login)
+	if s.oidc != nil {
+		s.Get("/auth/oidc/callback", func(w http.ResponseWriter, r *http.Request) {
+			// The same-origin completion POST receives Strict cookies even after a cross-site redirect.
+			w.Header().Set("Referrer-Policy", "no-referrer")
+			r.URL.Path = "/login"
+			pages.Serve(w, r, "", "", false)
+		})
+		s.Post("/api/auth/oidc/start", s.oidcStart)
+		s.Post("/api/auth/oidc/finish", s.oidcFinish)
+	}
 	s.Group(func(r chi.Router) {
 		r.Use(s.authorize)
 		s.mirrorRoutes(r)
@@ -168,6 +187,10 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 		r.Post("/api/auth/logout", s.logout)
 		r.Post("/logout", s.logout)
 		r.Put("/api/account/password", s.password)
+		if s.oidc != nil {
+			r.Post("/api/account/oidc", s.oidcAccount)
+			r.Delete("/api/account/oidc", s.oidcAccount)
+		}
 		r.Post("/api/account/password-reminder/dismiss", s.dismiss)
 		r.Get("/api/admin/alas/setup", s.alasSetup)
 		r.Post("/api/admin/alas/setup", s.alasSetup)
