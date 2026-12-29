@@ -117,20 +117,23 @@ describe('mirror workbench', () => {
   it('updates counts during a snapshot request and resyncs on presence reconnect', async () => {
     const page = mountWorkbench();
     const send = (detail: object) => document.dispatchEvent(new CustomEvent('scrcpygate:event', { detail }));
-    const expectCount = (count: number) => expect(page.get('.bar .status').text()).toMatch(new RegExp(`(?:观看端|Viewers)\\s*${count}(?!\\d)`));
+    // Read the selected device's count separately from other numeric status fields.
+    const count = () => page.get('.bar .status').text().match(/(?:观看端|Viewers)\s*(\d+)/)?.[1];
     send({ type: 'viewer_count', device_id: 'a', viewer_count: 1 });
     await flushPromises();
-    expectCount(1);
+    expect(count()).toBe('1');
     send({ type: 'viewer_count', device_id: 'b', viewer_count: 8 });
+    await flushPromises();
+    expect(count()).toBe('1');
     send({ type: 'viewer_count', device_id: 'a', viewer_count: 2 });
     await flushPromises();
-    expectCount(2);
+    expect(count()).toBe('2');
     send({ type: 'hello', sessions: { a: { viewer_count: 1 } } });
     await flushPromises();
-    expectCount(1);
+    expect(count()).toBe('1');
     send({ type: 'viewer_count', device_id: 'a', viewer_count: 0 });
     await flushPromises();
-    expectCount(0);
+    expect(count()).toBe('0');
     page.unmount();
   });
 
@@ -143,14 +146,19 @@ describe('mirror workbench', () => {
     expect(rtc).toBeInstanceOf(HTMLVideoElement);
     expect(page.get('video[aria-label]').element).toBe(ws);
     expect(rtc?.tabIndex).toBe(-1);
+    Object.defineProperties(rtc!, { videoWidth: { value: 640 }, videoHeight: { value: 480 } });
+    Object.defineProperties(ws, { videoWidth: { value: 800 }, videoHeight: { value: 400 } });
+    const tile = page.get<HTMLElement>('.tile').element;
     options.onStats?.({ protocol: 'webrtc' });
     await flushPromises();
+    expect(tile.style.getPropertyValue('--ratio')).toBe(String(4 / 3));
     expect(page.findAll('video[aria-label]')).toHaveLength(1);
     expect(page.get('video[aria-label]').element).toBe(rtc);
     expect(rtc?.tabIndex).toBe(0);
     expect(ws.classList.contains('pointer-events-none')).toBe(true);
     await options.mountRtc!(false);
     await flushPromises();
+    expect(tile.style.getPropertyValue('--ratio')).toBe('2');
     expect(page.findAll('video')).toHaveLength(1);
     expect(page.get('video[aria-label]').element).toBe(ws);
     page.unmount();
