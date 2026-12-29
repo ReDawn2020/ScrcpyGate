@@ -62,7 +62,7 @@ func siteUpdates(input M) (map[string]string, bool) {
 	return changes, true
 }
 
-const videoExportKeys = "video_profile video_bit_rate max_size max_fps scrcpy_stream_mode scrcpy_enabled_stream_modes video_enabled_presets video_bandwidth_preset video_max_size_limit video_fullscreen_profile max_session_minutes"
+const videoExportKeys = "video_profile video_bit_rate max_size max_fps scrcpy_stream_mode scrcpy_enabled_stream_modes video_enabled_presets video_max_size_limit video_fullscreen_profile max_session_minutes"
 
 // siteExport selects only public configuration fields and references.
 func (s *Server) siteExport(w http.ResponseWriter) {
@@ -77,6 +77,7 @@ func (s *Server) siteExport(w http.ResponseWriter) {
 		return
 	}
 	video := q.viewerPolicy()
+	video["video_bandwidth_preset"] = q.tier
 	for _, k := range strings.Fields(videoExportKeys) {
 		video[k] = q.settings[k]
 	}
@@ -93,7 +94,7 @@ func (s *Server) importVideo(data M) (map[string]string, bool) {
 	options := M{}
 	values := map[string]string{}
 	for k, v := range data {
-		if v == nil || v == "" {
+		if v == nil || v == "" && k != "video_bandwidth_preset" {
 			continue
 		}
 		raw := videoNumber(v)

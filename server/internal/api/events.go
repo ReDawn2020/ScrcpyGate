@@ -15,7 +15,8 @@ type page struct {
 	user, hash, device, ip string
 	peer                   networkPeer
 	networkRevoked         bool
-	control, panel         bool
+	panel                  bool
+	controlClient          string
 	notices                chan M
 	revoked                chan struct{}
 }

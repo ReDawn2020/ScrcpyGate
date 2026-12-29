@@ -168,6 +168,7 @@ def cast_setup(page, url):
                         "type": "hello",
                         "client_id": "sim",
                         "video_transport": "raw-v2",
+                        "video_codec": "h264",
                         "rtc": False,
                         "policy": {"viewer_idle_minutes": 5},
                     }
@@ -218,7 +219,11 @@ def packet(frame, i):
 def wait_frame(page, width):
     """Check a decoded frame instead of assuming playback after signaling."""
     for _ in range(120):
-        if page.locator("video").first.evaluate("(v,width)=>v.videoWidth===width && v.readyState>=2", width):
+        if page.locator(".screen [aria-label]").first.evaluate(
+            """(v,width)=> v instanceof HTMLCanvasElement
+                ? v.width===width && v.getContext('2d').getImageData(0,0,width,v.height).data.some((x,i)=>i%4!==3 && x>64)
+                : v.videoWidth===width && v.readyState>=2""", width
+        ):
             return
         page.wait_for_timeout(50)
     raise AssertionError(f"No decoded {width} frame")
@@ -287,8 +292,57 @@ def await_count(page, items, n):
     raise AssertionError(f"Expected {n} events, received {len(items)}")
 
 
+def check_webcodecs(page, url):
+    """Verify WebCodecs, RTC and lazy MSE fallback on one controlled session."""
+    requests = []
+    page.on("request", lambda r: requests.append(r.url))
+    video, control, messages = cast_setup(page, url)
+
+    def check_touch(surface):
+        """Check that a single click reaches the original device exactly once."""
+        start = len(messages)
+        surface.click()
+        page.wait_for_timeout(100)
+        touches = [m[1] for m in messages[start:] if isinstance(m, tuple) and m[1][0] == 2]
+        assert [m[1] for m in touches] == [0, 1]
+        assert struct.unpack_from(">HH", touches[0], 18) == (320, 180)
+
+    frame = h264()
+    video[0].send(packet(frame, 1))
+    wait_frame(page, 320)
+    canvas = page.locator(".screen canvas[aria-label]")
+    expect(canvas).to_be_visible()
+    page.locator("[data-action=acquire]").first.click()
+    await_count(page, control, 1)
+    expect(page.locator(".tile.owned")).to_have_count(1)
+    check_touch(canvas)
+    webrtc(page, video, messages, frame)
+    expect(canvas).to_be_visible()
+    assert not any("jmuxer" in path.lower() for path in requests)
+
+    # Skip one sequence to rebuild the decoder, then reject both probes.
+    page.evaluate("""() => {
+        window.probes = []
+        VideoDecoder.isConfigSupported = async config => {
+            window.probes.push(config.hardwareAcceleration)
+            return {supported: false, config}
+        }
+    }""")
+    video[0].send(packet(frame, 62))
+    screen = page.locator(".screen video[aria-label]")
+    expect(screen).to_be_visible()
+    wait_frame(page, 320)
+    assert page.evaluate("window.probes") == ["no-preference", "prefer-software"]
+    assert sum("jmuxer" in path.lower() for path in requests) == 1
+    check_touch(screen)
+    assert len(video) == len(control) == 1
+    assert sum(isinstance(m, dict) and m.get("type") == "acquire_control" for m in messages) == 1
+    print("Automatic WebCodecs, RTC and MSE fallback with touch OK")
+
+
 def check_mirror(page, url):
-    """Test video, linked views and input on a two-device preview."""
+    """Exercise the compatibility override, linked views and input on a two-device preview."""
+    page.add_init_script("sessionStorage.setItem('sg.webcodecs','0')")
     page.set_viewport_size({"width": 1440, "height": 900})
     frame = h264()
     video, control, messages = cast_setup(page, url)
@@ -593,11 +647,17 @@ def run_browser(url, endpoint, password, browser_options):
             ],
         )
         try:
-            page = browser.new_page(locale="zh-CN", has_touch=True)
+            context = browser.new_context(locale="zh-CN", has_touch=True)
+            page = context.new_page()
             page.set_default_timeout(10000)
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
             check_admin(page, url, endpoint, password)
+            native = context.new_page()
+            native.set_default_timeout(10000)
+            native.on("pageerror", lambda e: errors.append(str(e)))
+            check_webcodecs(native, url)
+            native.close()
             check_mirror(page, url)
             page.close()
             assert not errors, errors

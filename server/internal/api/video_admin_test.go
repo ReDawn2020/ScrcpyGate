@@ -61,6 +61,22 @@ func TestRuntimeEditor(t *testing.T) {
 	if s.bitrateCeiling(s.cfg.Encoder(`{"max_mbps":10}`)) != 10_000_000 {
 		t.Fatal("lost explicit device ceiling")
 	}
+	for _, v := range []any{0.49, 1000.1, "10"} {
+		save(load("quality"), M{"SG_AUTO_UPLINK_MBPS": v}, 422)
+	}
+	for _, v := range []float64{0.5, 1000, 12.5} {
+		save(load("quality"), M{"SG_AUTO_UPLINK_MBPS": v}, 200)
+		if s.cfg.Rate("SG_AUTO_UPLINK_MBPS", 0) != int(v*1e6) {
+			t.Fatal("budget not applied", v)
+		}
+	}
+	user, csrf := addViewer(t, s)
+	if w := call(s, "PUT", "/api/admin/video/runtime?area=quality", `{"values":{"SG_AUTO_UPLINK_MBPS":5}}`, user, csrf); w.Code != 403 {
+		t.Fatal(w.Code)
+	}
+	if w := call(s, "POST", "/api/admin/settings/reset", "{}", sid, k); w.Code != 200 || db.Setting("video_bandwidth_preset", "") != "auto" {
+		t.Fatal("site reset changed the network mode")
+	}
 }
 
 // TestPresetEditor covers custom CRUD, reserved defaults and the no-stream restart path.

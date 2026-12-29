@@ -85,7 +85,10 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 	} else {
 		c.SetReadLimit(s.cfg.BrowserReadLimit(192 << 10))
 	}
-	p := &page{ip: u.ip, peer: u.peer, user: u.Name, hash: u.Hash, device: d.ID, control: control, notices: make(chan M, 16), revoked: make(chan struct{})}
+	p := &page{ip: u.ip, peer: u.peer, user: u.Name, hash: u.Hash, device: d.ID, notices: make(chan M, 16), revoked: make(chan struct{})}
+	if control {
+		p.controlClient = storage.Token(16)
+	}
 	if !s.live.register(p) {
 		c.Close(4403, "access revoked")
 		return
@@ -104,7 +107,7 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 		defer done()
 		return wsjson.Write(deadline, c, msg)
 	}
-	client := storage.Token(16)
+	client := p.controlClient
 	var v *mirror.Viewer
 	var connection peer
 	var requested bool
@@ -364,7 +367,8 @@ func (s *Server) controlMessage(u *request, id, client string, in incoming, m me
 	case "control_keepalive":
 		return s.lease(id, u.Name, client, "keepalive", false, nil)
 	case "release_control":
-		return M{"type": "control_released", "ok": s.release(id, u.Name, client, u.Role == "admin")}
+		// A delayed tab may release only its own lease. Admin overrides use the HTTP route.
+		return M{"type": "control_released", "ok": s.release(id, u.Name, client, false)}
 	case "acquire_control", "takeover_control":
 		op := "acquire"
 		if m.Type == "takeover_control" || m.Force && u.Role == "admin" {

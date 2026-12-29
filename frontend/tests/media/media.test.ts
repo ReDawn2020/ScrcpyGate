@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createViewer, setTargets, type Viewer } from '../../src/media';
+import { createViewer, setTargets, type Viewer, type ViewerOptions } from '../../src/media';
+import * as rtc from '../../src/media/rtc';
 import { isNewerSequence, parseRawPacket, RawStartupQueue, type JMuxerPlayer } from '../../src/media/raw-v2';
 
 const { muxerFeed } = vi.hoisted(() => ({ muxerFeed: vi.fn() }));
@@ -65,7 +66,7 @@ function packet(sequence: number, keyframe = true): ArrayBuffer {
   return bytes;
 }
 
-function setup(): {
+function setup(mountRtc?: () => Promise<HTMLVideoElement>, playback?: Pick<ViewerOptions, 'grid' | 'mountCanvas'>): {
   video: HTMLVideoElement;
   viewer: Viewer;
   state: ReturnType<typeof vi.fn>;
@@ -96,12 +97,25 @@ function setup(): {
     frame = vi.fn();
   const viewer = createViewer(video, {
     deviceId: 'test-device',
+    mountRtc,
+    ...playback,
     onState: state,
     onControl: control,
     onNotice: vi.fn(),
     onFrame: frame,
   });
   return { video, viewer, state, control, frame };
+}
+
+// Deliver a real frame before exercising an authorized control socket.
+async function play(viewer: Viewer) {
+  vi.stubGlobal('fetch', async () => Response.json({ ok: true, viewer_token: 'test' }));
+  await viewer.start();
+  const socket = sockets.at(-1)!;
+  socket.open();
+  socket.message(JSON.stringify({ type: 'hello', video_transport: 'raw-v2' }));
+  socket.message(packet(1));
+  await vi.dynamicImportSettled();
 }
 
 afterEach(() => {
@@ -150,6 +164,32 @@ describe('Raw v2 video', () => {
     queue.clear(player);
   });
 
+  it('keeps a single keyframe during lazy loading', () => {
+    vi.useFakeTimers();
+    try {
+      const queue = new RawStartupQueue();
+      const player: JMuxerPlayer = { mseReady: false, feed: vi.fn(), destroy: vi.fn() };
+      const video = document.createElement('video');
+      queue.feed(player, video, { ...parseRawPacket(packet(1)), containsConfig: true });
+      vi.advanceTimersByTime(800);
+      player.mseReady = true;
+      expect(queue.flush(player, video)).toBe(true);
+      expect(player.feed).toHaveBeenCalledOnce();
+      queue.clear(player);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('still caps the deltas following a configured keyframe at 4 MiB', () => {
+    const queue = new RawStartupQueue();
+    queue.keep({ ...parseRawPacket(packet(1)), containsConfig: true });
+    queue.keep({ ...parseRawPacket(packet(2, false)), payload: new Uint8Array(4_194_304) });
+    expect(queue.current()).toHaveLength(2);
+    queue.keep(parseRawPacket(packet(3, false)));
+    expect(queue.current()).toHaveLength(0);
+  });
+
   it('drops expired and oversized startup queues and cancels pending IDR retries on disposal', () => {
     vi.useFakeTimers();
     try {
@@ -176,6 +216,43 @@ describe('Raw v2 video', () => {
 });
 
 describe('Viewer lifecycle and input', () => {
+  it.each([
+    { name: 'secure single view', native: true },
+    { name: 'forced compatibility', preference: '0', native: false },
+    { name: 'ordinary HTTP', secure: false, preference: '1', native: false },
+    { name: 'missing decoder', decoder: false, native: false },
+    { name: 'grid', grid: true, native: false },
+    { name: 'legacy protocol', transport: 'legacy-annexb', native: false },
+    { name: 'unspecified codec', codec: '', native: false },
+  ])('selects the player automatically for $name', async ({
+    native, preference = null, secure = true, decoder = true, grid = false, transport = 'raw-v2', codec = 'h264',
+  }) => {
+    vi.stubGlobal('WebSocket', FakeSocket);
+    vi.stubGlobal('fetch', async () => Response.json({ ok: true, viewer_token: 'test' }));
+    vi.stubGlobal('isSecureContext', secure);
+    vi.stubGlobal('VideoDecoder', decoder ? class {} : undefined);
+    vi.spyOn(Storage.prototype, 'getItem').mockReturnValue(preference);
+    const canvas = document.createElement('canvas');
+    vi.spyOn(canvas, 'getContext').mockReturnValue(null);
+    const mountCanvas = vi.fn(async () => canvas);
+    const { viewer } = setup(undefined, { grid, mountCanvas });
+    try {
+      await viewer.start();
+      sockets[0].open();
+      sockets[0].message(JSON.stringify({ type: 'hello', video_transport: transport, video_codec: codec }));
+      expect(mountCanvas).toHaveBeenCalledTimes(native ? 1 : 0);
+      if (native) expect(mountCanvas).toHaveBeenCalledWith(true);
+      else {
+        muxerFeed.mockClear();
+        sockets[0].message(packet(1));
+        await vi.dynamicImportSettled();
+        expect(muxerFeed).toHaveBeenCalledOnce();
+      }
+    } finally {
+      viewer.destroy();
+    }
+  });
+
   it('resumes after the emulator boots and cancels further retries on stop', async () => {
     vi.useFakeTimers();
     vi.stubGlobal('WebSocket', FakeSocket);
@@ -193,6 +270,7 @@ describe('Viewer lifecycle and input', () => {
         socket.open();
         socket.message(JSON.stringify({ type: 'hello', video_transport: 'raw-v2' }));
         socket.message(packet(1));
+        await vi.dynamicImportSettled();
         expect(frame).toHaveBeenCalledTimes(i + 1);
         socket.onclose!(new CloseEvent('close', { code: 1012 }));
         expect(state).toHaveBeenLastCalledWith('retrying');
@@ -367,6 +445,7 @@ describe('Viewer lifecycle and input', () => {
     const socket = sockets[0];
     socket.open();
     socket.message(JSON.stringify({ type: 'hello', video_transport: 'raw-v2', video_protocol_version: 1 }));
+    await vi.dynamicImportSettled();
     const first = packet(1), rotated = packet(2);
     new DataView(first).setUint8(5, 7);
     new DataView(rotated).setUint8(5, 7);
@@ -374,6 +453,7 @@ describe('Viewer lifecycle and input', () => {
     socket.message(first);
     vi.mocked(video.load).mockClear();
     socket.message(rotated);
+    await vi.dynamicImportSettled();
     socket.message(packet(3));
     expect(video.load).toHaveBeenCalledOnce();
     expect(muxerFeed).toHaveBeenCalledTimes(2);
@@ -395,6 +475,7 @@ describe('Viewer lifecycle and input', () => {
     const videoSocket = sockets[0];
     videoSocket.open();
     videoSocket.message(JSON.stringify({ type: 'hello', video_transport: 'raw-v2' }));
+    await vi.dynamicImportSettled();
     videoSocket.message(packet(2));
     videoSocket.message(packet(1));
     videoSocket.message(packet(4, false));
@@ -406,11 +487,130 @@ describe('Viewer lifecycle and input', () => {
     viewer.destroy();
   });
 
+  it('coalesces a second keyframe request during cooldown and cancels it on recovery', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('WebSocket', FakeSocket);
+    const { viewer } = setup();
+    try {
+      await play(viewer);
+      const socket = sockets[0];
+      const reset = JSON.stringify({ type: 'player_reset' });
+      socket.message(packet(3, false));
+      socket.message(packet(4));
+      await vi.advanceTimersByTimeAsync(400);
+      socket.message(packet(6, false));
+      socket.message(packet(8, false));
+      await vi.advanceTimersByTimeAsync(599);
+      expect(socket.sent.filter((m) => m === reset)).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(socket.sent.filter((m) => m === reset)).toHaveLength(2);
+      socket.message(packet(9));
+      socket.message(packet(11, false));
+      socket.message(packet(12));
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(socket.sent.filter((m) => m === reset)).toHaveLength(2);
+      socket.message(packet(14, false));
+      socket.message(packet(16, false));
+      await viewer.stop();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      viewer.destroy();
+      vi.useRealTimers();
+    }
+  });
+
+  it('buffers legacy parameter sets while loading and ignores a retired import', async () => {
+    vi.stubGlobal('WebSocket', FakeSocket);
+    vi.stubGlobal('fetch', async () => Response.json({ ok: true, viewer_token: 'one' }));
+    muxerFeed.mockReset();
+    for (const stop of [true, false]) {
+      const { viewer } = setup();
+      await viewer.start();
+      const socket = sockets.at(-1)!;
+      socket.open();
+      socket.message(JSON.stringify({ type: 'hello', video_transport: 'legacy-annexb' }));
+      for (const nal of [7, 8, 5]) socket.message(Uint8Array.of(0, 0, 1, nal).buffer);
+      if (stop) viewer.destroy();
+      await vi.dynamicImportSettled();
+      expect(muxerFeed.mock.calls.map(([frame]) => frame.video[3])).toEqual(stop ? [] : [7, 8, 5]);
+      if (!stop) viewer.destroy();
+    }
+  });
+
+  it('releases a drag at the original resolution before RTC takes over', async () => {
+    vi.stubGlobal('WebSocket', FakeSocket);
+    let show!: () => void;
+    vi.spyOn(rtc, 'openReceiver').mockImplementation((_screen, h) => {
+      show = h.show;
+      return { close: vi.fn(), answer: vi.fn(), feedback: vi.fn() };
+    });
+    const { video, viewer } = setup(async () => setup().video);
+    await play(viewer);
+    sockets[0].message(JSON.stringify({ type: 'rtc_ready', rtc_epoch: 1 }));
+    const acquired = viewer.acquire();
+    sockets[1].open();
+    sockets[1].message(JSON.stringify({ type: 'control_lock', ok: true }));
+    await acquired;
+    video.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerId: 3, clientX: 40, clientY: 30 }));
+    video.load = () => Object.defineProperties(video, { videoWidth: { value: 0 }, videoHeight: { value: 0 } });
+    show();
+    const up = new DataView(sockets[1].sent.at(-1) as ArrayBuffer);
+    viewer.destroy();
+    expect([up.getUint8(1), up.getUint16(18), up.getUint16(20)]).toEqual([1, 720, 1280]);
+  });
+
+  it('blocks stale local and synchronized input until a new frame', async () => {
+    vi.stubGlobal('WebSocket', FakeSocket);
+    vi.stubGlobal('fetch', async () => Response.json({ ok: true, viewer_token: 't' }));
+    const hooks: Parameters<typeof rtc.openReceiver>[1][] = [];
+    vi.spyOn(rtc, 'openReceiver').mockImplementation((_screen, h) => {
+      hooks.push(h);
+      return { close: vi.fn(), answer: vi.fn(), feedback: vi.fn() };
+    });
+    const screens = [setup().video, setup().video];
+    const pair = screens.map((screen) => setup(async () => screen).viewer);
+    for (const [i, viewer] of pair.entries()) {
+      await viewer.start();
+      const stream = sockets[i * 2];
+      stream.open();
+      stream.message(JSON.stringify({ type: 'hello', video_transport: 'raw-v2', rtc: true, rtc_epoch: 1 }));
+      const acquiring = viewer.acquire();
+      const control = sockets[i * 2 + 1];
+      control.open();
+      control.message(JSON.stringify({ type: 'control_lock', ok: true }));
+      await acquiring;
+      expect(viewer.send(Uint8Array.of(5).buffer)).toBe(false);
+      hooks[i].show();
+    }
+    setTargets(() => pair);
+    const packets = (i: number) => sockets[i].sent.filter((x): x is ArrayBuffer => x instanceof ArrayBuffer);
+    screens[0].dispatchEvent(Object.assign(new Event('pointerdown'), { pointerId: 3, clientX: 40, clientY: 30 }));
+    expect(packets(3)).toHaveLength(1);
+    hooks[1].suspend();
+    pair[0].key(3);
+    pair[1].text('ignored');
+    expect(packets(3).map((x) => new DataView(x).getUint8(1))).toEqual([0, 1]);
+    hooks[1].show();
+    hooks[0].suspend();
+    expect(packets(3)).toHaveLength(2);
+    expect(pair[0].send(Uint8Array.of(5).buffer)).toBe(false);
+    hooks[0].fallback('disconnected');
+    hooks[0].show();
+    expect(pair[0].send(Uint8Array.of(5).buffer)).toBe(false);
+    expect(pair[0].owned).toBe(true);
+    sockets[0].message(packet(1));
+    await vi.dynamicImportSettled();
+    expect(pair[0].send(Uint8Array.of(5).buffer)).toBe(true);
+    expect(sockets).toHaveLength(4);
+    pair.forEach((viewer) => viewer.destroy());
+  });
+
   it('sends touch only after the control lease is granted and releases it on teardown', async () => {
     vi.stubGlobal('WebSocket', FakeSocket);
     const { video, viewer, control } = setup();
+    await play(viewer);
     const pending = viewer.acquire();
-    const socket = sockets[0];
+    const socket = sockets[1];
     socket.open();
     await Promise.resolve();
     socket.message(JSON.stringify({ type: 'control_lock', ok: true }));
@@ -462,15 +662,18 @@ describe('Viewer lifecycle and input', () => {
     const target = setup();
     Object.defineProperty(target.video, 'videoWidth', { value: 360, configurable: true });
     Object.defineProperty(target.video, 'videoHeight', { value: 640, configurable: true });
+    await play(source.viewer);
+    await play(target.viewer);
     const targetAcquire = target.viewer.acquire();
-    sockets[0].open();
+    const lease = sockets[2];
+    lease.open();
     await Promise.resolve();
-    sockets[0].message(JSON.stringify({ type: 'control_lock', ok: true }));
+    lease.message(JSON.stringify({ type: 'control_lock', ok: true }));
     await targetAcquire;
     const sourceAcquire = source.viewer.acquire();
-    sockets[1].open();
+    sockets[3].open();
     await Promise.resolve();
-    sockets[1].message(JSON.stringify({ type: 'control_lock', ok: true }));
+    sockets[3].message(JSON.stringify({ type: 'control_lock', ok: true }));
     await sourceAcquire;
     setTargets(() => [source.viewer, target.viewer]);
     const packet = new ArrayBuffer(32);
@@ -482,13 +685,13 @@ describe('Viewer lifecycle and input', () => {
     view.setUint16(18, 720);
     view.setUint16(20, 1280);
     source.viewer.send(packet);
-    const targetData = sockets[0].sent.find((value) => value instanceof ArrayBuffer) as ArrayBuffer;
+    const targetData = lease.sent.find((value) => value instanceof ArrayBuffer) as ArrayBuffer;
     expect(new DataView(targetData).getInt32(10)).toBe(359);
     expect(new DataView(targetData).getInt32(14)).toBe(639);
-    const count = sockets[0].sent.length;
+    const count = lease.sent.length;
     setTargets(() => [target.viewer]);
     source.viewer.key(3);
-    expect(sockets[0].sent).toHaveLength(count);
+    expect(lease.sent).toHaveLength(count);
     source.viewer.destroy();
     target.viewer.destroy();
   });

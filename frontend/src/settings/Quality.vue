@@ -76,7 +76,8 @@ const data = ref<Catalog>();
 const status = ref<Status>();
 const statusError = ref('');
 const statusBusy = ref(false);
-const original = ref('');
+const runtime = ref<InstanceType<typeof Runtime>>();
+const original = ref<ReturnType<typeof settings>>();
 const initialPolicy = ref<Partial<Record<PolicyKey, boolean | number>>>({});
 const policyChanges = computed(() => Object.fromEntries(
   policyKeys.filter(key => data.value?.[key] !== initialPolicy.value[key]).map(key => [key, data.value?.[key]]),
@@ -87,7 +88,8 @@ const presetError = ref('');
 const edit = ref<Preset>();
 const creating = ref(false);
 const form = ref({ name: '', width: 1280, height: 720, max_fps: 30, bitrate_mbps: 3, fullscreen_only: false });
-const changed = computed(() => !!data.value && (JSON.stringify(settings()) !== original.value || Object.keys(policyChanges.value).length > 0));
+const catalogChanged = computed(() => !!data.value && JSON.stringify(settings()) !== JSON.stringify(original.value));
+const changed = computed(() => catalogChanged.value || Object.keys(policyChanges.value).length > 0);
 const enabledModes = computed(() => data.value?.stream_modes ?? []);
 
 // Build the exact supported catalog payload and compare it with the loaded baseline.
@@ -96,8 +98,8 @@ function settings() {
   return {
     default_preset_id: d.default_preset_id,
     fullscreen_profile: d.fullscreen_profile,
-    enabled_presets: d.enabled_presets,
-    enabled_stream_modes: d.enabled_stream_modes,
+    enabled_presets: [...d.enabled_presets],
+    enabled_stream_modes: [...d.enabled_stream_modes],
     max_size_limit: d.max_size_limit,
     bandwidth_preset: d.bandwidth_preset,
   };
@@ -106,7 +108,7 @@ function settings() {
 function acceptCatalog(catalog: Catalog) {
   failure.value = '';
   data.value = catalog;
-  original.value = JSON.stringify(settings());
+  original.value = settings();
   initialPolicy.value = Object.fromEntries(policyKeys.map(key => [key, catalog[key]]));
 }
 
@@ -179,7 +181,7 @@ async function save() {
   busy.value = true;
   failure.value = '';
   try {
-    const catalog = JSON.stringify(settings()) !== original.value ? settings() : {};
+    const catalog = catalogChanged.value ? settings() : {};
     acceptCatalog(await request<Catalog>('/api/admin/video', { method: 'PUT', body: { ...catalog, ...policyChanges.value } }));
     toast(t('画质设置已保存', 'Video settings saved'), 'success');
   } catch (e) {
@@ -409,6 +411,18 @@ onMounted(() => {
           </select>
         </label>
       </div>
+      <div class="actions">
+        <small class="muted" v-if="data.bandwidth_preset === 'auto'">
+          {{ original?.bandwidth_preset === 'auto' ? t('已启用自动预算', 'Auto budget enabled') : t('保存后启用自动预算', 'Save to enable the auto budget') }}
+          · {{ t('每台设备的观看者共享上行带宽', 'Viewers share the device uplink') }}
+        </small>
+        <small class="muted" v-else>
+          {{ original?.bandwidth_preset === 'auto' ? t('保存后关闭自动预算', 'Save to disable the auto budget') : t('自动预算未启用', 'Auto budget disabled') }}
+        </small>
+        <button type="button" name="budget" class="btn" @click="tab = 'runtime'; runtime?.showBudget()">
+          {{ t('调整上行预算', 'Adjust uplink budget') }}
+        </button>
+      </div>
       <fieldset class="stack m-0 border-0 p-0" :disabled="busy">
         <legend>{{ t('允许的画质预设', 'Available presets') }}</legend>
         <label v-for="p in data.presets" :key="p.id" class="toolbar">
@@ -469,7 +483,7 @@ onMounted(() => {
       </div>
     </section>
     </div>
-    <Runtime v-show="tab === 'runtime'" area="quality" />
+    <Runtime ref="runtime" v-show="tab === 'runtime'" area="quality" />
     <Dialog
       v-if="edit || creating"
       :title="creating ? t('新增画质预设', 'Create preset') : t('编辑画质预设', 'Edit preset')"

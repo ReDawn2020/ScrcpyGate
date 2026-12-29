@@ -39,7 +39,7 @@ func TestNetworkLateHandshake(t *testing.T) {
 	var h hub
 	h.init()
 	peer := networkPeer{ip: netip.MustParseAddr("10.1.1.2")}
-	pages := []*page{{device: "stream"}, {device: "control", control: true}, {device: "@panel", panel: true}}
+	pages := []*page{{device: "stream"}, {device: "control", controlClient: "test"}, {device: "@panel", panel: true}}
 	for _, p := range pages {
 		p.peer, p.revoked = peer, make(chan struct{})
 		if !h.register(p) {
