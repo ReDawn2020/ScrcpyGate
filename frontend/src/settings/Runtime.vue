@@ -334,6 +334,23 @@ onMounted(() => {
           <span v-else-if="field.name === 'SG_RTC_ENABLED' && data.ws_only" class="muted">
             {{ t('部署模式已禁用 WebRTC', 'WebRTC is disabled by deployment') }}
           </span>
+          <span v-else-if="field.name === 'SG_RTC_ENABLED'" class="muted">
+            {{ t('在「应用范围」选择设备，可单独开启 WebRTC。未开启的设备使用 WebSocket。',
+                 'Choose a device under Scope to enable WebRTC for it. Other devices use WebSocket.') }}
+          </span>
+          <span v-else-if="field.name === 'webrtc'" class="muted">
+            <template v-if="field.global_enabled === false">
+              {{ t('全局已禁用 WebRTC，新连接使用 WebSocket。', 'WebRTC is disabled globally. New connections use WebSocket.') }}
+            </template>
+            <template v-else-if="draft.webrtc">
+              {{ t('下次投屏时，单设备优先使用 WebRTC，连接失败会回退到 WebSocket。宫格使用 WebSocket。',
+                   'On the next capture, single-device viewers try WebRTC and fall back to WebSocket. Grids use WebSocket.') }}
+            </template>
+            <template v-else>
+              {{ t('使用 WebSocket（WS）。开启后，单设备下次投屏会优先尝试 WebRTC。',
+                   'Uses WebSocket (WS). Enable to try WebRTC on the next single-device capture.') }}
+            </template>
+          </span>
           <span v-else-if="field.name === 'SG_RTC_LAN_IP'" class="muted">
             <strong v-if="draft.SG_RTC_LAN_IP" class="block">UDP {{ draft.SG_RTC_LAN_IP }}:{{ data.rtc_udp_port }}</strong>
             {{

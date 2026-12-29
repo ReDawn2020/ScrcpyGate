@@ -120,3 +120,29 @@ it('loads a selected runtime area and saves an explicit partial replacement with
   );
   page.unmount();
 });
+
+it('explains the WebSocket default and WebRTC fallback in device settings', async () => {
+  const model = {
+    area: 'quality', revision: 'dev', values: {},
+    fields: [{ name: 'webrtc', group: 'encoder', kind: 'bool', zh: 'WebRTC 视频',
+      en: 'WebRTC video', default: false, global_enabled: true }],
+  };
+  const fetcher = vi.fn(async () => Response.json(model));
+  vi.stubGlobal('fetch', fetcher);
+  const page = mount(Runtime, { props: { area: 'quality', deviceId: 'dev' } });
+  await flushPromises();
+  expect(page.text()).toContain('使用 WebSocket');
+  await page.get('#runtime-quality-webrtc').setValue(true);
+  expect(page.text()).toContain('优先使用 WebRTC');
+  expect(page.text()).toContain('回退到 WebSocket');
+  await page.get('form').trigger('submit');
+  await flushPromises();
+  expect(fetcher).toHaveBeenLastCalledWith(expect.stringContaining('device_id=dev'), expect.objectContaining({
+    body: JSON.stringify({ revision: 'dev', values: { webrtc: true } }),
+  }));
+  model.fields[0].global_enabled = false;
+  await page.get('header button').trigger('click');
+  await flushPromises();
+  expect(page.text()).toContain('全局已禁用 WebRTC');
+  page.unmount();
+});
