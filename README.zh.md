@@ -81,9 +81,9 @@ flowchart LR
 
 ### 自动网络档的码率反馈
 
-默认 `shared`：一个观看端持续高 RTT 或报告 WebRTC 丢包，可能让同一设备的所有人一起降码率。
-多人共用、以操作者体验为主时，可选 `controller_first`（控制者优先）。旁观者反馈不好本身不会拖低健康控制者；
-实际上行预算和服务端队列丢帧仍然会降码率。它不生成第二路独立画质。[设置、生效时间与回退](docs/deployment/configuration.zh.md#encoder)。
+新安装默认使用自动网络档。每台设备预留 20% 上行带宽，所有观看者共享剩余预算。
+默认策略 `controller_first` 优先参考控制者的近期反馈，无法唯一匹配时采用 `shared` 共享策略。
+网关仍会参考实际输出和排队丢帧情况调整码率。[设置、生效时间与回退](docs/deployment/configuration.zh.md#encoder)。
 
 ## 使用文档
 

@@ -72,7 +72,11 @@ If you mount a runtime YAML file, remove `ADB_ROTATION_RESTART_FALLBACK` and `AD
 
 ## WebRTC and scrcpy
 
-Open **Quality & transfer → Transport link → WebRTC settings**. This opens the global **Transport and connections** group in Runtime settings. Save there. The next capture uses the new settings without a service restart.
+Open **Video & transport → Runtime settings** and select a device under **Scope**. Enable **WebRTC video (5.1 · raw)** to prefer WebRTC for that device. The master switch is under **Global settings → Transport**. Single-device sessions fall back to WebSocket if WebRTC fails. Grid viewers use WebSocket.
+
+On secure pages with WebCodecs support, single-device raw-v2 H.264 playback over WebSocket tries WebCodecs first. Plain LAN HTTP, grids, older protocols and decoder failures use JMuxer and MSE. To test the fallback, run `sessionStorage.setItem('sg.webcodecs', '0')` and reopen the stream. Remove that key to restore automatic selection.
+
+On RK3588, raw capture with low latency hints passes the 1–60 fps capture limit to `c2.rk.avc.encoder` for both WS and WebRTC. This keeps keyframe spacing aligned with the configured rate. The device list shows encoder candidates. Playback still uses H.264. The next capture uses the new settings without a service restart.
 
 - `transport.SG_RTC_ENABLED` defaults to `true` and respects each device's opt-in and any deployment restriction in `SG_RTC_TARGET`. Turning it off sends new viewers over WebSocket and starts new captures over standard ADB. Existing peers keep playing. Turning it back on preserves the device choices.
 - Standard mirroring and WebRTC both use the bundled scrcpy 5.1. WebRTC requires Raw v2. An exact `SG_RTC_TARGET` enables that device by default and restricts WebRTC to that address. With no target, enable WebRTC per device.
@@ -81,11 +85,11 @@ Open **Quality & transfer → Transport link → WebRTC settings**. This opens t
 
 Built-in and custom presets accept **0.1–100 Mbps**. The site and device `encoder.max_mbps` ceilings default to 100 Mbps. The lower limit wins. Upgrading does not change preset targets or remove a saved limit: check both scopes and runtime YAML if a stream still stops at 10 Mbps. Start a new stream after changing encoder settings.
 
-Choose **Follow quality** to avoid an additional network tier cap. The device encoder may still limit the rate. In **Auto**, a single viewer needs an uplink budget of at least 125 Mbps to target 100 Mbps after the 20% reserve. This is a target, not guaranteed throughput.
+Choose **Custom** to avoid an additional network tier cap. The device encoder may still limit the rate. In **Auto**, a single viewer needs an uplink budget of at least 125 Mbps to target 100 Mbps after the 20% reserve. This is a target, not guaranteed throughput.
 
 ## Automatic bitrate feedback
 
-For **Auto** network mode, set **Quality & transfer → Runtime settings → Video encoder** globally or per device.
+New installations default to **Auto**. The upgrade enables it once when both legacy bandwidth fields are blank. Existing fixed tiers and later opt-outs are preserved. For **Auto** network mode, set **Quality & transfer → Runtime settings → Video encoder** globally or per device.
 Alternatively set `encoder.SG_AUTO_RATE_POLICY` in runtime YAML or use the environment variable
 `SG_AUTO_RATE_POLICY`. Device and global admin overrides take precedence over environment/YAML.
 The encoder reads the setting on the **next device stream start**, not when another tab joins the existing stream.
@@ -93,8 +97,8 @@ The control lease itself is checked throughout that stream.
 
 | Value | Which viewer’s feedback influences the same shared encoder? |
 | --- | --- |
-| `shared` (default) | Keep the existing logic: any viewer's sustained high RTT/WebRTC loss can lower the target. |
-| `controller_first` | Use the controller’s network feedback (RTT, loss and probe timeouts) if the current device lease matches exactly one live, non-grid viewer that previously acknowledged a probe. Otherwise use the shared policy. A healthy spectator does not hide a controller’s timeout. |
+| `shared` | Sustained high RTT or WebRTC loss can lower the shared target. |
+| `controller_first` (default) | Use the controller’s network feedback (RTT, loss and probe timeouts) if the current device lease matches exactly one live, non-grid viewer with valid feedback in the last 2.5 seconds. Otherwise use the shared policy. A healthy spectator does not hide a controller’s timeout. |
 
 Both modes count **all** viewers for the per-device budget (`SG_AUTO_UPLINK_MBPS`, default 10 Mbps, 20% headroom).
 Queue overflow/drops at the gateway and measured fanout overshoot can still lower the shared target, even under
