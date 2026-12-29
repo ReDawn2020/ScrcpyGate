@@ -431,7 +431,7 @@ function layout(next: Layout) {
   mode.value = next;
   if (next === 'grid' || next === 'single') preference('scrcpygate-view-mode', next);
   runtimeDevice.value = '';
-  sidebarOpen.value = false;
+  if (next !== 'split' || !session.is_admin) sidebarOpen.value = false;
 }
 
 function toggleSplit() {
@@ -467,7 +467,6 @@ async function start(ids: string[]) {
 async function choose(id: string, open = false) {
   const d = devices.value.find((item) => item.id === id);
   if (!d) return;
-  sidebarOpen.value = false;
   if (isSplit.value && session.is_admin && !open) {
     if (linked.value.includes(id)) {
       linked.value = linked.value.filter((x) => x !== id);
@@ -484,6 +483,7 @@ async function choose(id: string, open = false) {
     await start(restart ? linked.value : [id]);
     return;
   }
+  sidebarOpen.value = false;
   if (isSplit.value && !open && selected.value === id && liveIds.value.includes(id)) {
     await viewers.get(id)?.stop().catch((e) => toast(errorText(e), 'error'));
     return;
@@ -683,6 +683,7 @@ onBeforeUnmount(() => {
       :devices="devices"
       :selected="selected"
       :linked="linked"
+      :drawer="narrow"
       :instances="configs"
       :setup-available="setupAvailable"
       :current="showEditor ? current : ''"
