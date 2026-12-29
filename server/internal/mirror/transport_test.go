@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -351,5 +352,45 @@ func TestEncoderHints(t *testing.T) {
 	t.Setenv("SCRCPY_LOW_LATENCY_ENCODER_HINTS", "false")
 	if cmd := command("demo", rk, true, true); strings.Contains(cmd, "frame-rate=") || strings.Contains(cmd, "SG_DISPLAY_THREAD") {
 		t.Fatal(cmd)
+	}
+}
+
+// TestRockchipC2FrameRate verifies the encoder's GOP clock independently of the capture limit.
+func TestRockchipC2FrameRate(t *testing.T) {
+	t.Setenv("SCRCPY_LOW_LATENCY_ENCODER_HINTS", "true")
+	t.Setenv("SCRCPY_I_FRAME_INTERVAL", "1")
+	t.Setenv("SCRCPY_RK_SHORT_GOP_TARGET", "demo")
+	c, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const rk = "c2.rk.avc.encoder"
+	args := func(encoder string, fps int, rtc, auto bool, mode string) string {
+		o := Options{Mode: "raw", FPS: fps, Bitrate: 1000000, Auto: auto}
+		return strings.Join(serverArgs(c, "test.jar", "01234567", encoder, mode, "demo", o, rtc, false), " ")
+	}
+	for _, fps := range []int{20, 30, 60} {
+		for _, rtc := range []bool{false, true} {
+			for _, auto := range []bool{false, true} {
+				cmd := args(rk, fps, rtc, auto, "vbr")
+				n := strconv.Itoa(fps)
+				if !strings.Contains(cmd, "i-frame-interval=1,frame-rate="+n+",bitrate-mode=1,") ||
+					strings.Count(cmd, "frame-rate=") != 1 || !strings.HasSuffix(cmd, "max_fps="+n) {
+					t.Errorf("unexpected RK C2 options: %s", cmd)
+				}
+			}
+		}
+	}
+	for _, encoder := range []string{"", "c2.android.avc.encoder", "c2.other.avc.encoder", "c2.rk.hevc.encoder"} {
+		if cmd := args(encoder, 20, false, true, "auto"); strings.Contains(cmd, "frame-rate=") {
+			t.Error(cmd)
+		}
+	}
+	if cmd := args(rk, 0, false, false, "auto"); strings.Contains(cmd, "frame-rate=") || strings.Contains(cmd, "max_fps=") {
+		t.Error(cmd)
+	}
+	t.Setenv("SCRCPY_LOW_LATENCY_ENCODER_HINTS", "false")
+	if cmd := args(rk, 20, false, true, "auto"); strings.Contains(cmd, "frame-rate=") || !strings.Contains(cmd, "max_fps=20") {
+		t.Error(cmd)
 	}
 }

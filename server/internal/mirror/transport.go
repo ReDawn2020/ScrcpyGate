@@ -143,15 +143,18 @@ func serverArgs(c *config.Config, jar, scid, encoder, mode, address string, o Op
 	options := fmt.Sprintf("i-frame-interval=%d", interval)
 	lowLatency := c.Bool("SCRCPY_LOW_LATENCY_ENCODER_HINTS", true)
 	raw := o.Mode == "raw"
-	rockchip := raw && address != "" && encoder == "OMX.rk.video_encoder.avc" && o.FPS == 30 && interval == 1
-	if rockchip && address == c.String("SCRCPY_RK_SHORT_GOP_TARGET", "") {
+	// Rockchip C2 derives its keyframe interval in frames from the encoder
+	// rate. max_fps alone limits capture but leaves a 60-frame GOP at 20 fps.
+	rkC2 := encoder == "c2.rk.avc.encoder" && o.FPS <= 60
+	rkOMX := raw && address != "" && encoder == "OMX.rk.video_encoder.avc" && o.FPS == 30 && interval == 1
+	if rkOMX && address == c.String("SCRCPY_RK_SHORT_GOP_TARGET", "") {
 		options = "i-frame-interval:float=0.5,frame-rate=30"
 		// Only this calibrated uplink needs a one-frame margin at the capture cutoff.
 		if upstream {
 			o.FPS = 31
 		}
-	} else if upstream && raw && lowLatency && o.FPS > 0 && o.FPS < 60 {
-		if rockchip && !o.Auto && address == c.String("SCRCPY_RK_FIXED_GOP_TARGET", "") {
+	} else if raw && lowLatency && o.FPS > 0 && (rkC2 || upstream && o.FPS < 60) {
+		if rkOMX && !o.Auto && address == c.String("SCRCPY_RK_FIXED_GOP_TARGET", "") {
 			options = "i-frame-interval:float=1.04"
 		}
 		options += ",frame-rate=" + strconv.Itoa(o.FPS)
