@@ -5,7 +5,7 @@ import { request } from '../api';
 import { dateTime, errorText, t, toast } from '../app';
 import Dialog from '../components/Dialog.vue';
 import UserGrants from './UserGrants.vue';
-import { grantNotice, saveBinding, type GrantResult } from './grants';
+import { grantNotice, type GrantResult } from './grants';
 
 interface User {
   username: string;
@@ -32,6 +32,7 @@ interface DeviceGrant {
   effective: boolean;
 }
 interface Binding {
+  device_only?: boolean;
   username?: string;
   config_name: string;
   device_id: string;
@@ -112,6 +113,9 @@ const visibleUsers = computed(() => matches.value.filter(({user, status, screens
 const selected = computed(() => users.value.find((user) => user.username === selectedUser.value));
 const selectedGrants = computed(() => permissionDraft.value?.grants ?? []);
 const selectedBindings = computed(() => permissionDraft.value?.bindings ?? []);
+const boundDevices = computed(() => new Map(
+  bindings.value.filter(row => row.device_only).map(row => [row.config_name.toLowerCase(), row.device_id]),
+));
 const configNames = computed(() => [
   ...new Set([...configCatalog.value, ...bindings.value.map((binding) => binding.config_name)]),
 ]);
@@ -298,7 +302,7 @@ function draftFor(username: string) {
   const rows = new Map(grants.value.filter(grant => grant.username === username).map(grant => [grant.public_device_id || grant.device_id, grant]));
   return {
     grants: devices.value.map(({ device_id }) => ({ device_id, can_view: !!rows.get(device_id)?.can_view, can_control: !!rows.get(device_id)?.can_control })),
-    bindings: bindings.value.filter((binding) => binding.username === username).map((binding) => ({ ...binding })),
+    bindings: bindings.value.filter(binding => !!username && binding.username === username).map((binding) => ({ ...binding })),
   };
 }
 function openPermissions(user: User) {
@@ -522,7 +526,7 @@ onMounted(load);
         <label class="check"><input v-model="permanent" type="checkbox" /> {{ t('永久有效', 'Permanent access') }}</label>
         <details v-if="!editingUsername && form.role === 'user' && permissionDraft">
           <summary>{{ t('初始访问权限', 'Initial access grants') }}</summary>
-          <UserGrants v-bind="permissionDraft" :devices="devices" :configs="configNames" :available="bindingsAvailable" />
+          <UserGrants v-bind="permissionDraft" :devices="devices" :configs="configNames" :bound-devices="boundDevices" :available="bindingsAvailable" />
         </details>
       </form>
       <template #footer>
@@ -541,7 +545,7 @@ onMounted(load);
     >
       <p v-if="error" role="alert" class="error mb-2">{{ error }}</p>
       <div :inert="busy">
-        <UserGrants v-if="permissionDraft" v-bind="permissionDraft" :devices="devices" :configs="configNames" :available="bindingsAvailable" />
+        <UserGrants v-if="permissionDraft" v-bind="permissionDraft" :devices="devices" :configs="configNames" :bound-devices="boundDevices" :available="bindingsAvailable" />
       </div>
       <template #footer>
         <button class="btn" type="button" :disabled="busy" @click="cancelPermissions">{{ t('取消', 'Cancel') }}</button>

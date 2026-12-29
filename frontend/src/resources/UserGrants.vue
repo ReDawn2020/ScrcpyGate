@@ -16,6 +16,7 @@ const props = defineProps<{
   grants: Array<{ device_id: string; can_view: boolean; can_control: boolean }>;
   configs: string[];
   bindings: Binding[];
+  boundDevices: Map<string, string>;
   available: boolean;
 }>();
 const matches = ref<Array<{ state: string; config_name: string; device_id?: string }>>([]);
@@ -38,7 +39,7 @@ function toggle(name: string, checked: boolean) {
     if (removed.is_default && props.bindings.length) props.bindings[0].is_default = true;
   } else if (checked && index < 0) {
     const match = matches.value.find(item => item.config_name === name && item.state === 'matched');
-    props.bindings.push({ config_name: name, device_id: match?.device_id ?? '', can_run: true, can_edit: true,
+    props.bindings.push({ config_name: name, device_id: props.boundDevices.get(name.toLowerCase()) ?? match?.device_id ?? '', can_run: true, can_edit: true,
       is_default: !props.bindings.length, grant_view: false });
   }
 }
@@ -62,7 +63,7 @@ function setDefault(name: string) {
       <label><input type="checkbox" :checked="!!binding" @change="toggle(name, ($event.target as HTMLInputElement).checked)" /> {{ name }}</label>
       <template v-if="binding">
         <label>{{ t('绑定设备', 'Device') }}
-          <select v-model="binding.device_id" @change="binding.grant_view = false">
+          <select v-model="binding.device_id" :disabled="boundDevices.has(name.toLowerCase())" @change="binding.grant_view = false">
             <option value="">{{ t('未绑定，无法访问', 'Unbound, no access') }}</option>
             <option v-for="device in devices" :key="device.device_id" :value="device.device_id">{{ device.name }}</option>
           </select>
