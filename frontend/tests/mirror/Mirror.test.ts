@@ -114,6 +114,42 @@ describe('mirror workbench', () => {
     history.replaceState(null, '', '/mirror');
   });
 
+  it('keeps power scoped to the named binding and checks offline state before starting', async () => {
+    state.rows[0].adb_ok = false;
+    const page = mountWorkbench();
+    await flushPromises();
+    const power = () => page.get('[data-device-power]');
+    expect(page.get('[data-power-target]').text()).toContain('Android a');
+    expect(power().text()).toContain('核对');
+    vi.mocked(request).mockResolvedValueOnce({ ok: true, running: false });
+    await power().trigger('click');
+    await flushPromises();
+    expect(request).toHaveBeenCalledWith('/api/alas/device-power', expect.objectContaining({
+      method: 'POST', body: { device_id: 'a', config_name: 'Demo', action: 'check' },
+    }));
+    expect(power().attributes('aria-checked')).toBe('false');
+    expect(power().attributes('disabled')).toBeDefined(); // A scheduler is still running.
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.mocked(request).mockResolvedValueOnce({ ok: true, alas: { status: 'stopped' } });
+    await page.get('[data-alas-power]').trigger('click');
+    await flushPromises();
+    expect(request).toHaveBeenCalledWith('/api/alas/toggle', expect.objectContaining({
+      method: 'POST', body: { device_id: 'a', config_name: 'Demo', action: 'stop' },
+    }));
+    confirm.mockRestore();
+    page.unmount();
+  });
+
+  it('does not grant device power from ALAS run permission alone', async () => {
+    session.is_admin = false;
+    state.rows[0].can_control = false;
+    const page = mountWorkbench();
+    await flushPromises();
+    expect(page.find('[data-device-power]').exists()).toBe(false);
+    expect(page.find('[data-alas-power]').exists()).toBe(true);
+    page.unmount();
+  });
+
   it('updates counts during a snapshot request and resyncs on presence reconnect', async () => {
     const page = mountWorkbench();
     const send = (detail: object) => document.dispatchEvent(new CustomEvent('scrcpygate:event', { detail }));

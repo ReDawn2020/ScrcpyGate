@@ -28,6 +28,7 @@ import QualityPanel from './QualityPanel.vue';
 import AlasPanel from './AlasPanel.vue';
 import AlasTools from './AlasTools.vue';
 import DeviceSidebar from './DeviceSidebar.vue';
+import PowerControls from './PowerControls.vue';
 import Divider from './Divider.vue';
 import ViewerTile from './ViewerTile.vue';
 import { layoutMemory, previewZoom } from './layoutMemory';
@@ -124,6 +125,8 @@ const visibleAlas = computed(
 );
 const selectedConfig = computed(() => configs.value.find((c) => !c.missing && c.config_name === current.value));
 const scope = computed(() => (session.is_admin ? '' : selected.value));
+// The power target can include an offline device and is independent of the preview group.
+const powerFocus = ref('');
 const activeId = computed(() => selectedConfig.value?.device_id || scope.value);
 const visibleTiles = computed(() => {
   if (isGrid.value) return devices.value;
@@ -381,6 +384,7 @@ async function refresh() {
       initialDevice = null;
     }
     if (!ids.includes(runtimeDevice.value)) runtimeDevice.value = '';
+    if (!ids.includes(powerFocus.value)) powerFocus.value = '';
     // Restore once, after the first authorized snapshot. Explicit device links take precedence.
     if (restore) {
       restore = false;
@@ -485,10 +489,10 @@ watch(selectedConfig, async (item, _, cleanup) => {
   let stale = false;
   cleanup(() => { stale = true; });
   try {
-    const row = await request<Pick<Instance, 'status' | 'task' | 'checked_at'>>('/api/alas/status', {
+    const row = await request<Pick<Instance, 'status' | 'task' | 'checked_at' | 'can_run'>>('/api/alas/status', {
       query: { device_id: scope.value, config: item.config_name },
     });
-    if (!stale) Object.assign(item, { status: row.status, task: row.task, checked_at: row.checked_at });
+    if (!stale) Object.assign(item, { status: row.status, task: row.task, checked_at: row.checked_at, can_run: row.can_run ?? item.can_run });
   } catch (error) {
     if (stale) return;
     if (error instanceof ApiError && [401, 403].includes(error.status)) {
@@ -565,6 +569,7 @@ function toggleSplit() {
 // Opening an instance must not switch or restart the watched device.
 function openConfig(item: Instance) {
   if (!visibleAlas.value || item.missing) return;
+  powerFocus.value = item.device_id;
   current.value = item.config_name;
   sidebarOpen.value = false;
   if (folded.value) division.value = suggestedSplit.value;
@@ -593,6 +598,7 @@ async function start(ids: string[]) {
 async function choose(id: string, open = false) {
   const d = devices.value.find((item) => item.id === id);
   if (!d) return;
+  powerFocus.value = id;
   if (isSplit.value && session.is_admin && !open) {
     if (linked.value.includes(id)) {
       linked.value = linked.value.filter((x) => x !== id);
@@ -834,6 +840,11 @@ onBeforeUnmount(() => {
       @account="sidebarOpen = false; accountOpen = true"
       @close="closeSidebar"
     >
+      <template #power>
+        <PowerControls v-if="visibleAlas && !configError && !failure"
+          :devices="devices" :instances="configs" :focus="powerFocus || selected" :current="current"
+          @refresh="reload" />
+      </template>
       <template #preferences>
         <template v-if="features.auto_control !== false">
           <label class="pref">

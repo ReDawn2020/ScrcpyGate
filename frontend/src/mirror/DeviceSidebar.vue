@@ -123,6 +123,7 @@ watch(() => props.alas, (visible) => {
         </OrderList>
       </template>
     </div>
+    <slot name="power" />
     <div class="shortcuts">
       <button @click="$emit('quality')"><SlidersHorizontal />{{ t('画面设置', 'Quality') }}</button>
       <button v-if="alas" @click="$emit('alasSettings')"><Bot />{{ t('ALAS 设置', 'ALAS settings') }}</button>

@@ -17,6 +17,7 @@ export interface Instance {
   device_name?: string;
   is_default?: boolean;
   admin_fallback?: boolean;
+  can_run?: boolean;
   missing?: boolean;
   status?: string;
   task?: string;
