@@ -10,11 +10,15 @@ describe('ReDawnUI shell', () => {
   });
 
   it('uses only encoded public selectors and requests standalone handoff separately', async () => {
+    const actions = document.createElement('div');
+    actions.id = 'alas-actions';
+    document.body.append(actions);
     const wrapper = mount(AlasEditor, { props: { config: 'Farm &ticket=x', deviceId: 'dev#a', inline: true } });
     const src = '/alas/embed/?config=Farm+%26ticket%3Dx&device_id=dev%23a';
     expect(wrapper.get('#alas-inline-frame').attributes('src')).toBe(src);
-    expect(wrapper.get('a').attributes('href')).toBe(src + '&standalone=1');
-    expect(wrapper.get('a').attributes('rel')).toBe('noopener noreferrer');
+    expect(wrapper.find('button, a').exists()).toBe(false);
+    expect(actions.querySelector('a')?.getAttribute('href')).toBe(src + '&standalone=1');
+    expect(actions.querySelector('a')?.rel).toBe('noopener noreferrer');
     const first = wrapper.get('iframe').element;
     await wrapper.setProps({ config: 'Beta' });
     const second = wrapper.get('iframe').element;
@@ -22,7 +26,13 @@ describe('ReDawnUI shell', () => {
     await wrapper.setProps({ deviceId: 'b' });
     expect(wrapper.get('iframe').element).not.toBe(second);
     expect(wrapper.get('iframe').attributes('src')).toBe('/alas/embed/?config=Beta&device_id=b');
+    expect(actions.querySelector('a')?.getAttribute('href')).toBe('/alas/embed/?config=Beta&device_id=b&standalone=1');
+    actions.querySelector('button')!.click();
+    await wrapper.vm.$nextTick();
+    expect(wrapper.emitted('refresh')).toHaveLength(1);
     wrapper.unmount();
+    expect(actions.childElementCount).toBe(0);
+    actions.remove();
   });
 
   it('permits only admins to open an unbound instance or the empty native landing page', async () => {

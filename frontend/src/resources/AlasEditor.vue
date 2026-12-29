@@ -55,22 +55,22 @@ function inspectShell(event: Event) {
 <template>
   <section v-if="links" class="alas-editor" :class="{ inline }">
     <div class="editor-toolbar">
-      <span v-if="state === 'loading'" role="status">{{ t('正在加载 ALAS 面板…', 'Loading ALAS panel…') }}</span>
-      <button class="btn" type="button" :aria-label="t('刷新', 'Refresh')" :title="t('刷新', 'Refresh')" @click="reload">
-        <RefreshCw />
-        <span v-if="!inline">{{ t('刷新', 'Refresh') }}</span>
-      </button>
-      <a
-        class="btn"
-        :href="links.standalone"
-        target="_blank"
-        rel="noopener noreferrer"
-        :aria-label="t('在新窗口打开', 'Open in new window')"
-        :title="t('在新窗口打开', 'Open in new window')"
-      >
-        <ExternalLink />
-        <span v-if="!inline">{{ t('在新窗口打开', 'Open in new window') }}</span>
-      </a>
+      <span v-if="state === 'loading'" role="status" :class="{ 'sr-only': inline }">
+        {{ t('正在加载 ALAS 面板…', 'Loading ALAS panel…') }}
+      </span>
+      <Teleport to="#alas-actions" :disabled="!inline">
+        <button type="button" :class="{ btn: !inline }" :aria-label="t('刷新 ALAS', 'Refresh ALAS')"
+          :title="t('刷新 ALAS', 'Refresh ALAS')" @click="reload">
+          <RefreshCw :class="{ spin: state === 'loading' }" />
+          <span v-if="!inline">{{ t('刷新', 'Refresh') }}</span>
+        </button>
+        <a :class="{ btn: !inline }" :href="links.standalone" target="_blank" rel="noopener noreferrer"
+          :aria-label="t('在新窗口打开 ALAS', 'Open ALAS in new window')"
+          :title="t('在新窗口打开 ALAS', 'Open ALAS in new window')">
+          <ExternalLink />
+          <span v-if="!inline">{{ t('在新窗口打开', 'Open in new window') }}</span>
+        </a>
+      </Teleport>
     </div>
     <p v-if="state === 'failed'" role="alert">
       {{ t('无法加载 ALAS 面板，请刷新重试。', 'Could not load the ALAS panel. Refresh to try again.') }}
@@ -104,32 +104,18 @@ function inspectShell(event: Event) {
   flex: 1;
   min-height: 0;
   height: auto;
+  overflow: hidden;
 }
-.inline .editor-toolbar {
+.inline .editor-toolbar { display: contents; }
+/* Give the shell the inverse viewport so the scaled frame fills the same pane. */
+.inline iframe {
   position: absolute;
-  right: 8px;
-  bottom: 8px;
-  max-width: calc(100% - 16px);
-  gap: 4px;
-}
-.inline .btn {
-  width: 32px;
-  height: 32px;
-  min-height: 0;
-  padding: 0;
-  border-radius: 50%;
-  box-shadow: 0 2px 8px rgb(0 0 0 / 14%);
-}
-.inline [role='status'] {
-  background: var(--panel);
-  padding: 4px 8px;
-  border-radius: 8px;
-}
-@media (pointer: coarse) {
-  .inline .btn {
-    width: 40px;
-    height: 40px;
-  }
+  inset: 0 auto auto 0;
+  width: calc(100% / var(--alas-scale, 1));
+  height: calc(100% / var(--alas-scale, 1));
+  max-width: none;
+  transform: scale(var(--alas-scale, 1));
+  transform-origin: top left;
 }
 .editor-toolbar {
   display: flex;

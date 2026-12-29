@@ -213,6 +213,30 @@ describe('mirror workbench', () => {
     page.unmount();
   });
 
+  it('remembers ALAS zoom separately and removes the toolbar outside the editor', async () => {
+    localStorage.setItem('scrcpygate-alas-scale:operator', 'bad');
+    const page = mountWorkbench();
+    await flushPromises();
+    expect(page.find('.alas-tools').exists()).toBe(false);
+    await page.get('[data-config="Demo"]').trigger('click');
+    const slider = page.get<HTMLInputElement>('.bar .alas-tools input');
+    expect(slider.element.value).toBe('100');
+    await slider.setValue('80');
+    expect(page.get<HTMLElement>('.edit-area').element.style.getPropertyValue('--alas-scale')).toBe('0.8');
+    expect(localStorage.getItem('scrcpygate-alas-scale:operator')).toBe('80');
+    expect(localStorage.getItem('scrcpygate-grid-scale')).toBeNull();
+    await page.get('[data-layout="grid"]').trigger('click');
+    expect(page.find('.alas-tools').exists()).toBe(false);
+    page.unmount();
+    const again = mountWorkbench();
+    await flushPromises();
+    await again.get('[data-config="Demo"]').trigger('click');
+    expect(again.get<HTMLInputElement>('.alas-tools input').element.value).toBe('80');
+    await again.get('#alas-controls > button').trigger('click');
+    expect(again.get('.alas-tools output').text()).toBe('100%');
+    again.unmount();
+  });
+
   it('keeps the active video in the split view, and appends a second device as previews', async () => {
     const page = mountWorkbench();
     await flushPromises();
