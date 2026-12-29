@@ -98,7 +98,7 @@ onMounted(() => sync());
       <p>{{ t('信任反向代理', 'Trust proxy') }} · {{ policy.trust_proxy ? t('是', 'Yes') : t('否', 'No') }}</p>
       <dl>
         <div v-for="(items, key) in policy.allowlists" :key="key" class="py-2">
-          <dt class="muted text-xs">{{ lists[key] }}</dt>
+          <dt class="muted ui-meta">{{ lists[key] }}</dt>
           <dd class="wrap-anywhere">{{ items?.join(', ') || '—' }}</dd>
         </div>
       </dl>

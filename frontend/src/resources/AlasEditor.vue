@@ -140,7 +140,7 @@ function inspectShell(event: Event) {
 }
 [role='status'] {
   margin-right: auto;
-  font-size: 12px;
+  font-size: var(--ui-meta);
   color: var(--muted);
 }
 [role='alert'] {

@@ -827,7 +827,7 @@ onBeforeUnmount(() => {
   --field-bg: color-mix(in srgb, var(--text) 4%, var(--panel));
   --success-bg: color-mix(in srgb, var(--success) 9%, var(--panel));
   gap: 18px;
-  font-size: 13px;
+  font-size: var(--ui-font);
   line-height: 1.45;
 }
 .page-head,
@@ -861,7 +861,7 @@ onBeforeUnmount(() => {
 }
 .page-head h1 {
   margin: 0;
-  font-size: 24px;
+  font-size: var(--ui-title);
   line-height: 1.2;
   font-weight: 700;
 }
@@ -872,7 +872,7 @@ onBeforeUnmount(() => {
 .actions .btn {
   padding: 0 12px;
   color: var(--secondary);
-  font-weight: 600;
+  font-weight: var(--ui-weight);
 }
 .actions .btn svg {
   width: 15px;
@@ -946,7 +946,7 @@ onBeforeUnmount(() => {
 }
 .status-strip span {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--ui-meta);
 }
 .status-strip strong {
   margin-top: 2px;
@@ -971,7 +971,7 @@ onBeforeUnmount(() => {
   border-radius: 9px;
   background: transparent;
   color: var(--secondary);
-  font-weight: 600;
+  font-weight: var(--ui-weight);
 }
 .tabs button:enabled:hover, .list button:hover, .status-strip button:enabled:hover {
   background: var(--hover);
@@ -988,7 +988,7 @@ onBeforeUnmount(() => {
   padding: 0 6px;
   border-radius: 99px;
   background: var(--hover);
-  font-size: 11px;
+  font-size: var(--ui-meta);
 }
 .tabs [aria-pressed='true'] b {
   background: color-mix(in srgb, var(--primary) 8%, var(--soft));
@@ -1020,14 +1020,12 @@ onBeforeUnmount(() => {
 }
 .master header h2 {
   margin: 0;
-  font-size: 16px;
   line-height: 1.4;
-  font-weight: 680;
 }
 .master header p {
   margin: 3px 0 0;
   color: var(--secondary);
-  font-size: 12px;
+  font-size: var(--ui-meta);
 }
 .search {
   gap: 10px;
@@ -1115,16 +1113,16 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .list button strong {
-  font-weight: 600;
-  font-size: 13px;
+  font-weight: var(--ui-weight);
+  font-size: var(--ui-font);
 }
 .list button span small {
   color: var(--secondary);
-  font-size: 11.5px;
+  font-size: var(--ui-meta);
 }
 .list button small {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--ui-meta);
 }
 .detail {
   padding: 0 24px 24px;
@@ -1155,7 +1153,7 @@ onBeforeUnmount(() => {
 .detail-head p {
   margin: 0;
   color: var(--secondary);
-  font-size: 12px;
+  font-size: var(--ui-meta);
 }
 .avatar, .detail-head .avatar {
   display: grid;
@@ -1171,7 +1169,7 @@ onBeforeUnmount(() => {
 .detail-head .avatar {
   width: 42px;
   height: 42px;
-  font-size: 15px;
+  font-size: 16px;
 }
 .avatar svg {
   width: 19px;
@@ -1189,11 +1187,11 @@ onBeforeUnmount(() => {
   margin: 20px 0 10px;
 }
 .binding-head h3 {
-  font-weight: 650;
+  font-weight: var(--ui-weight);
 }
 .binding-head span {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--ui-meta);
 }
 .binding-list {
   border-top: 1px solid var(--border);
@@ -1223,7 +1221,7 @@ onBeforeUnmount(() => {
 }
 .binding-main small {
   color: var(--secondary);
-  font-size: 11px;
+  font-size: var(--ui-meta);
 }
 .permission-chips {
   display: flex;
@@ -1235,8 +1233,8 @@ onBeforeUnmount(() => {
   border-radius: 99px;
   background: var(--soft);
   color: var(--primary);
-  font-size: 11px;
-  font-weight: 650;
+  font-size: var(--ui-meta);
+  font-weight: var(--ui-weight);
 }
 .binding-card footer {
   gap: 7px;
@@ -1245,7 +1243,6 @@ onBeforeUnmount(() => {
 }
 .binding-card footer .btn {
   padding-inline: 8px;
-  font-size: 12px;
 }
 .note {
   display: flex;
@@ -1256,7 +1253,7 @@ onBeforeUnmount(() => {
   border-radius: 14px;
   background: var(--success-bg);
   color: var(--success);
-  font-size: 12.5px;
+  font-size: var(--ui-font);
 }
 .note svg {
   width: 16px;
@@ -1281,11 +1278,11 @@ onBeforeUnmount(() => {
 }
 .config-facts span {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--ui-meta);
 }
 .config-facts strong {
   overflow-wrap: anywhere;
-  font-size: 13px;
+  font-size: var(--ui-font);
 }
 .config-actions {
   gap: 8px;
@@ -1298,7 +1295,7 @@ onBeforeUnmount(() => {
   padding: 24px 10px;
   text-align: center;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--ui-meta);
 }
 .error {
   color: var(--danger, #bd3333);
