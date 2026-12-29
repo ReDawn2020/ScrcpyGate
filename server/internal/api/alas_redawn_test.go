@@ -234,3 +234,20 @@ func TestRedawnInitialSkip(t *testing.T) {
 		t.Fatal("stale skip must preserve an existing mode")
 	}
 }
+
+func TestSchedulerUsesNativeStatus(t *testing.T) {
+	s, _ := fixture(t)
+	sid, key := adminSession(t, s)
+	var calls atomic.Int32
+	setupRedawn(t, s, func(method string, params M) any {
+		calls.Add(1)
+		if method != "scheduler.start" || params["instance"] != "Demo" {
+			t.Error(method)
+		}
+		return M{"instance": "Demo", "status": "running", "emulator": "private", "tasks": []string{"private"}}
+	})
+	w := call(s, "POST", "/api/alas/toggle", `{"config_name":"Demo","action":"start"}`, sid, key)
+	if w.Code != 200 || calls.Load() != 1 || !strings.Contains(w.Body.String(), `"status":"running"`) || strings.Contains(w.Body.String(), "private") {
+		t.Fatal(w.Code, calls.Load(), w.Body)
+	}
+}

@@ -103,7 +103,7 @@ async function run(action: 'start' | 'stop') {
     deviceId = props.deviceId,
     name = selected.value;
   try {
-    const result = await request<{ ok?: boolean; error?: string }>('/api/alas/toggle', {
+    const result = await request<{ ok?: boolean; error?: string; alas?: State }>('/api/alas/toggle', {
       method: 'POST',
       body: { config_name: name, device_id: deviceId, action },
     });
@@ -111,7 +111,8 @@ async function run(action: 'start' | 'stop') {
     if (!result.ok) throw new Error(result.error || t('操作失败', 'Operation failed'));
     toast(t('ALAS 操作已提交', 'ALAS operation submitted'), 'success');
     emit('refresh');
-    await readStatus(stamp, deviceId, name);
+    if (result.alas?.status) status.value = result.alas;
+    else await readStatus(stamp, deviceId, name);
   } catch (cause) {
     if (stamp === revision) error.value = errorText(cause);
   } finally {

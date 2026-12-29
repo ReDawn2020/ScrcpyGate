@@ -165,7 +165,13 @@ func TestDisabledAlasIsHiddenAndCanBeEnabledDynamically(t *testing.T) {
 	if workbench.Code != 200 || json.Unmarshal(workbench.Body.Bytes(), &snapshot) != nil || snapshot["alas_enabled"] != true {
 		t.Fatal(workbench.Code, workbench.Body)
 	}
-	if got := call(s, "GET", "/api/admin/overview/alas?runtime=1", "", sid, ""); got.Code != 200 || requests.Load() == 0 {
-		t.Fatal(got.Code, requests.Load(), got.Body)
+	for _, tc := range []struct {
+		query string
+		want  int32
+	}{{"?runtime=1", 1}, {"?runtime=poll", 1}, {"", 2}} {
+		got := call(s, "GET", "/api/admin/overview/alas"+tc.query, "", sid, "")
+		if got.Code != 200 || requests.Load() != tc.want || !strings.Contains(got.Body.String(), `"status":"running"`) {
+			t.Fatal(got.Code, requests.Load(), got.Body)
+		}
 	}
 }

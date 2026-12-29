@@ -409,7 +409,7 @@ async function refresh() {
 }
 
 // The dedicated overview always probes native instances, including unbound ones.
-async function catalogue(device: string) {
+async function catalogue(device: string, poll: boolean) {
   if (!session.is_admin) {
     const data = await request<{ configs: Instance[]; default_config: string }>('/api/alas/configs', {
       query: { device_id: device },
@@ -425,7 +425,7 @@ async function catalogue(device: string) {
     runtime_configs: string[];
     config_statuses: Row[];
     catalog_error?: string;
-  }>('/api/admin/overview/alas');
+  }>('/api/admin/overview/alas', poll ? { query: { runtime: 'poll' } } : undefined);
   if (data.catalog_error) throw new Error(data.catalog_error);
   const native = new Set(data.runtime_configs);
   const configs = (data.enabled ? data.config_statuses : []).map(({ config, ...row }) => {
@@ -444,7 +444,7 @@ async function catalogue(device: string) {
 }
 
 // Never ask for a global catalogue on a device-scoped user account.
-async function instances(reset = false) {
+async function instances(reset = false, poll = false) {
   const stamp = ++catalogGeneration;
   if (reset) {
     configs.value = [];
@@ -455,7 +455,7 @@ async function instances(reset = false) {
   }
   if (!visibleAlas.value || (!session.is_admin && !scope.value)) return;
   try {
-    const data = await catalogue(scope.value);
+    const data = await catalogue(scope.value, poll);
     if (stamp !== catalogGeneration) return;
     setupAvailable.value = data.setup;
     configs.value = data.configs;
@@ -683,7 +683,7 @@ onMounted(() => {
   timer = window.setInterval(() => {
     if (!document.hidden) {
       void refresh();
-      if (visibleAlas.value) void instances();
+      if (visibleAlas.value) void instances(false, true);
     }
   }, 15000);
   setTargets(() => (syncing.value ? [...viewers.values()].filter((v) => v.owned) : []));

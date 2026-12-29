@@ -42,7 +42,7 @@ vi.mock('../../src/api', () => ({
       if (config === state.deniedConfig) throw new Error('configuration not authorized');
       return state.resolveStatus ? state.resolveStatus(config) : state.alasStatus;
     }
-    if (path === '/api/alas/toggle') return { ok: true };
+    if (path === '/api/alas/toggle') return { ok: true, alas: { status: 'running', can_run: true } };
     return {};
   }),
 }));
@@ -111,6 +111,8 @@ describe('mirror panels', () => {
       options: { method: 'POST', body: { config_name: 'Farm', device_id: 'device-a', action: 'start' } },
     });
     expect(wrapper.emitted('refresh')).toHaveLength(1);
+    expect(state.calls.filter((call) => call.path === '/api/alas/status')).toHaveLength(1);
+    expect(wrapper.text()).toContain('运行中');
     wrapper.unmount();
   });
 

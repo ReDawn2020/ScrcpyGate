@@ -30,7 +30,7 @@ func (s *Server) adminReports(r chi.Router) {
 }
 
 // Only automatic dashboard polls may reuse a recent native status snapshot.
-func (s *Server) overviewAlas(ctx context.Context, probe, auto bool) (M, error) {
+func (s *Server) overviewAlas(ctx context.Context, probe, auto, poll bool) (M, error) {
 	v, err := s.runtimeSettings()
 	if err != nil {
 		v.keyFailed = true
@@ -60,7 +60,7 @@ func (s *Server) overviewAlas(ctx context.Context, probe, auto bool) (M, error) 
 		message = "ALAS unavailable"
 	}
 	var checkedAt int64
-	if (probe || auto) && configured {
+	if (probe || auto || poll) && configured {
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		var catalog runtimeCatalog
@@ -177,7 +177,10 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 	only := strings.HasSuffix(r.URL.Path, "/alas")
 	mode := r.URL.Query().Get("runtime")
 	probe, _ := strconv.ParseBool(mode)
-	alas, e := s.overviewAlas(r.Context(), probe || only, mode == "auto" && !only)
+	// Concurrent workbenches can share one short-lived instances.list.
+	// Manual refreshes stay fresh and only the dashboard uses the 90s cache.
+	poll := only && mode == "poll"
+	alas, e := s.overviewAlas(r.Context(), probe || only && !poll, mode == "auto" && !only, poll)
 	if e != nil {
 		fail(w, 503, "overview unavailable")
 		return

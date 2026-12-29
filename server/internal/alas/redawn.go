@@ -592,7 +592,15 @@ func (c Client) Authorized(ctx context.Context, op, name, target string, data an
 	if doc["instance"] != name {
 		return nil, 502
 	}
-	return Payload{"ok": true, "config": name}, 200
+	out := Payload{"ok": true, "config": name}
+	// Modern ReDawnUI returns overview data. Keep only the scheduler state,
+	// never return the embedded emulator settings or unfiltered task list.
+	if op == "start" || op == "stop" {
+		if state := textField(doc, "status"); state != "" {
+			out["status"] = state
+		}
+	}
+	return out, 200
 }
 
 func redawnConfig(call func(string, Payload) (any, error), name string, input Payload) (Payload, int) {

@@ -245,7 +245,18 @@ func (s *Server) workbenchAlas(w http.ResponseWriter, r *http.Request) {
 	}
 	result := v.control(r.Context(), action, a.Name, allowed)
 	if result["ok"] == true {
-		result["alas"] = s.workbenchStatus(r.Context(), u, v, a)
+		if !allowed() {
+			fail(w, 403, "configuration access changed")
+			return
+		}
+		if state, _ := result["status"].(string); state != "" {
+			row := v.statusRow(a.Name, M{"status": state})
+			row["can_run"], row["can_edit"] = a.Run, a.Edit
+			result["alas"] = row
+			delete(result, "status")
+		} else {
+			result["alas"] = s.workbenchStatus(r.Context(), u, v, a)
+		}
 	} else {
 		u.reason = "runtime_operation_failed"
 	}
@@ -282,5 +293,6 @@ func (v runtimeSettings) control(ctx context.Context, action, name string, allow
 	if data == nil {
 		return failure(code)
 	}
-	return M{"ok": true, "config": name, "action": action}
+	data["action"] = action
+	return data
 }

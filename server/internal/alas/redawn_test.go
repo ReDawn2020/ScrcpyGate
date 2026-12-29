@@ -184,6 +184,7 @@ func TestRedawnCatalogAndControl(t *testing.T) {
 			running.Store(true)
 		case "scheduler.stop":
 			running.Store(false)
+			return Payload{"instance": p["instance"], "status": "stopped", "emulator": "private"}
 		default:
 			t.Error("unexpected native method")
 		}
@@ -209,7 +210,7 @@ func TestRedawnCatalogAndControl(t *testing.T) {
 	if _, code := c.Do(ctx, "restart", "甲", "", nil); code != 409 || starts.Load() != 1 {
 		t.Fatal("restarted a running instance")
 	}
-	if _, code := c.Do(ctx, "stop", "甲", "", nil); code != 200 || running.Load() {
+	if data, code := c.Do(ctx, "stop", "甲", "", nil); code != 200 || running.Load() || data["status"] != "stopped" || data["emulator"] != nil {
 		t.Fatal("stop failed")
 	}
 }
