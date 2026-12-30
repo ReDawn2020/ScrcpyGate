@@ -1,0 +1,91 @@
+name: 发布 ReDawnGate 20261230.5
+on:
+  push:
+    branches: [release/redawngate-20261230.5]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-redawngate-20261230-5
+
+jobs:
+  release:
+    if: github.repository == 'ReDawn2020/ScrcpyGate'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      SOURCE: bcab0cfbed4b4e8741461ef1c0b8856009b87ce8
+      TAG: redawngate-2.11.1-20261230.5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: publisher
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: source
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: source/server/go.mod
+          cache: false
+      - name: 构建已验证提交的前端
+        working-directory: source/frontend
+        run: |
+          npm ci --no-fund --no-audit
+          npm run check
+          npm run build
+      - name: 编译并核对四个平台的启动器
+        working-directory: source
+        run: python3 ../publisher/.github/release-gate/package.py
+      - name: 上传并回读附件，通过校验后替换上一版
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/launchers"
+          sha256sum -c SHA256SUMS.txt
+          test "$(gh api "repos/$GH_REPO/commits/ReDawnGate" --jq .sha)" = "$SOURCE"
+          if ! gh release view "$TAG" --json tagName >/dev/null 2>&1; then
+            gh release create "$TAG" --draft --target "$SOURCE" \
+              --title "ReDawnGate 2.11.1 · 投屏诊断、分组同步与 WebRTC 直解" \
+              --notes-file "$GITHUB_WORKSPACE/publisher/.github/release-gate/notes.md"
+          fi
+          test "$(gh release view "$TAG" --json targetCommitish --jq .targetCommitish)" = "$SOURCE"
+          if test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true; then
+            gh release upload "$TAG" ./* --clobber
+            gh release view "$TAG" --json assets > "$RUNNER_TEMP/assets.json"
+            python3 - <<'PY'
+          import json, os, hashlib, pathlib
+          assets = json.loads((pathlib.Path(os.environ["RUNNER_TEMP"]) / "assets.json").read_text())["assets"]
+          assert len(assets) == 5
+          for a in assets:
+              p = pathlib.Path(a["name"])
+              assert p.parent == pathlib.Path(".") and p.stat().st_size == a["size"]
+              assert a["state"] == "uploaded"
+              if a.get("digest"):
+                  assert a["digest"] == "sha256:" + hashlib.sha256(p.read_bytes()).hexdigest()
+          PY
+            gh release edit "$TAG" --draft=false --latest
+          fi
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$SOURCE"
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = "$TAG"
+          gh release download "$TAG" --dir "$RUNNER_TEMP/download"
+          cd "$RUNNER_TEMP/download"
+          test "$(find . -maxdepth 1 -type f | wc -l)" = 5
+          sha256sum -c SHA256SUMS.txt
+          cmp SHA256SUMS.txt "$RUNNER_TEMP/launchers/SHA256SUMS.txt"
+          previous=redawngate-2.11.1-20261230.4
+          if gh release view "$previous" --json tagName >/dev/null 2>&1; then
+            test "$(gh api "repos/$GH_REPO/releases/tags/$previous" --jq .id)" = 503577779
+            gh release delete "$previous" --yes
+          fi
