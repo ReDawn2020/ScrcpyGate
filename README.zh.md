@@ -84,7 +84,7 @@ flowchart LR
 ### 自动网络档的码率反馈
 
 新安装默认使用自动网络档。每台设备预留 20% 上行带宽，所有观看者共享剩余预算。
-默认策略 `controller_first` 优先参考控制者的近期反馈，无法唯一匹配时采用 `shared` 共享策略。
+默认策略 `controller_first` 优先参考控制者的近期反馈，包括 WebRTC 丢包、网络抖动和重传请求，无法唯一匹配时采用 `shared` 共享策略。
 网关仍会参考实际输出和排队丢帧情况调整码率。[设置、生效时间与回退](docs/deployment/configuration.zh.md#encoder)。
 
 ## 使用文档

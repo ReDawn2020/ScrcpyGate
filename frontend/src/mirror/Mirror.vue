@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, watch } from 'vue';
 import {
+  Activity,
   Eye,
   Grid2X2,
   Grip,
   Move,
   LayoutGrid,
+  ListChecks,
   Link2,
   PanelLeftOpen,
   PanelTopClose,
@@ -60,7 +62,7 @@ interface Snapshot {
   workbench_alas_visible: boolean;
   alas_enabled: boolean;
   quality?: { selected_preset_name: string };
-  user?: { username: string; is_admin: boolean; alas_visible: boolean; is_active: boolean };
+  user?: typeof session;
 }
 let initialDevice = new URLSearchParams(location.search).get('device');
 const viewportWidth = ref(window.innerWidth);
@@ -100,6 +102,8 @@ const automatic = computed({
 });
 const fps = ref(Number(preference('scrcpygate-grid-fps')) || 1);
 const watchAuto = ref(preference('scrcpygate-watch-auto-control') === '1');
+const rtcWebCodecs = ref(preference('scrcpygate-rtc-webcodecs') === '1');
+watch(rtcWebCodecs, value => preference('scrcpygate-rtc-webcodecs', value ? '1' : '0'));
 const fullscreenAuto = ref(preference('scrcpygate-fullscreen-auto-control') !== '0');
 const viewers = shallowReactive(new Map<string, Viewer>());
 const owned = ref(new Set<string>()),
@@ -107,9 +111,12 @@ const owned = ref(new Set<string>()),
   ratios = ref(new Map<string, number>());
 const busy = ref(false),
   controlMode = ref(false),
-  syncing = ref(false);
+  targets = ref(new Set<string>()),
+  targetDraft = ref<Set<string>>();
+const syncing = computed(() => targets.value.size >= 2);
+const targetNames = computed(() => devices.value.filter(d => targets.value.has(d.id)).map(d => d.name));
 const syncLabel = computed(() => syncing.value
-  ? t('同步 ' + owned.value.size + ' 台', 'Sync ' + owned.value.size)
+  ? t('同步 ' + targets.value.size + ' 台', 'Sync ' + targets.value.size)
   : t('同步控制', 'Sync control'));
 const workspace = ref<HTMLElement>(),
   bounds = ref({ width: 1000, height: 720 });
@@ -379,6 +386,7 @@ const collapsed = computed({
   set: (value: boolean) => { if (!narrow.value) desktop.collapsed = value; },
 });
 const measurements = ref('');
+const inspecting = ref(false);
 const cardStatuses = computed(() =>
   previews.value && session.is_admin && visibleAlas.value && !configError.value &&
   features.value.status !== false && features.value.status_alas !== false
@@ -428,7 +436,10 @@ async function refresh() {
     if (stamp !== revision) return;
     if (
       data.user &&
-      (data.user.username !== session.username || data.user.is_admin !== session.is_admin || data.user.is_active === false)
+      (data.user.username !== session.username ||
+        data.user.created_at !== session.created_at ||
+        data.user.is_admin !== session.is_admin ||
+        data.user.is_active === false)
     ) {
       snapshot.value = undefined;
       devices.value = [];
@@ -573,17 +584,27 @@ watch(selectedConfig, async (item, _, cleanup) => {
   }
 });
 
-// Clear an active touch on its original destinations before changing the group.
-function sync(value: boolean) {
-  if (syncing.value === value) return;
-  for (const v of viewers.values()) v.cancelInput?.();
-  syncing.value = value && owned.value.size >= 2;
+/** 在原同步组内结束手势，之后才替换目标。新增授权不会改变已有选择。 */
+function sync(selection?: Set<string>) {
+  targetDraft.value = undefined;
+  const next = new Set([...(selection ?? [])].filter(id => owned.value.has(id)));
+  if (next.size < 2) next.clear();
+  if (!next.size && !syncing.value) return;
+  for (const id of new Set([...targets.value, ...next])) viewers.get(id)?.cancelInput?.();
+  targets.value = next;
   if (syncing.value && compactSync.value) toast(t('操作和粘贴内容将同步', 'Input and pasted text are shared'), 'info');
+}
+
+/** 两台可控设备只有一种组合，多台时先确认范围。 */
+function toggleSync() {
+  if (syncing.value) sync();
+  else if (owned.value.size === 2) sync(owned.value);
+  else targetDraft.value = new Set(owned.value);
 }
 
 // Leaving multi-control releases just the preview leases.
 function exitControl() {
-  sync(false);
+  sync();
   controlMode.value = false;
   for (const v of viewers.values()) v.release();
 }
@@ -593,14 +614,19 @@ function control(id: string, value: boolean) {
   if (value) owned.value.add(id);
   else {
     owned.value.delete(id);
-    if (owned.value.size < 2) sync(false);
+    targetDraft.value?.delete(id);
+    if (owned.value.size < 2) targetDraft.value = undefined;
+    if (targets.value.has(id)) sync(targets.value);
   }
 }
 
 // Forget the exact tile when the group shrinks. The remaining viewers keep their sockets.
 function dispose(id: string) {
   control(id, false);
-  if (id === selected.value) measurements.value = '';
+  if (id === selected.value) {
+    measurements.value = '';
+    inspecting.value = false;
+  }
   viewers.delete(id);
   states.value.delete(id);
   ratios.value.delete(id);
@@ -771,7 +797,7 @@ watch(canAcquire, (allowed) => {
 watch(canWatch, (allowed) => {
   if (!allowed) for (const v of viewers.values()) void v.stop().catch((e) => toast(errorText(e), 'error'));
 });
-watch(selected, () => { measurements.value = ''; });
+watch(selected, () => { measurements.value = ''; inspecting.value = false; });
 watch(side, (v) => preference(sideKey, String(v)));
 watch(watchAuto, (v) => preference('scrcpygate-watch-auto-control', v ? '1' : '0'));
 watch(fullscreenAuto, (v) => preference('scrcpygate-fullscreen-auto-control', v ? '1' : '0'));
@@ -790,9 +816,10 @@ onMounted(() => {
       if (visibleAlas.value) void instances(false, true);
     }
   }, 15000);
-  setTargets(() => syncing.value
-    ? visibleTiles.value.filter(d => d.online).map(d => viewers.get(d.id)).filter((v): v is Viewer => !!v?.owned)
-    : []);
+  setTargets(() => visibleTiles.value
+    .filter(d => d.online && targets.value.has(d.id))
+    .map(d => viewers.get(d.id))
+    .filter((v): v is Viewer => !!v?.owned));
   document.addEventListener('scrcpygate:event', event as EventListener);
   if (window.ResizeObserver) {
     observe = new ResizeObserver((entries) => {
@@ -814,7 +841,7 @@ onBeforeUnmount(() => {
   clearInterval(timer);
   document.removeEventListener('scrcpygate:event', event as EventListener);
   observe?.disconnect();
-  sync(false);
+  sync();
   setTargets(() => []);
 });
 </script>
@@ -890,11 +917,14 @@ onBeforeUnmount(() => {
             <RefreshCw :class="{ spin: loading }" />
           </button>
           <button v-if="controlMode" data-grid="sync" :disabled="owned.size < 2" :aria-pressed="syncing"
-            :aria-label="syncLabel" :title="syncLabel" @click="sync(!syncing)">
+            :aria-label="syncLabel" :title="syncLabel" @click="toggleSync">
             <Link2 v-if="!syncing || !compactSync" />
-            <template v-if="syncing">{{ viewportWidth < 350 ? t('同步', 'Sync') + owned.size : syncLabel }}</template>
+            <template v-if="syncing">{{ viewportWidth < 350 ? t('同步', 'Sync') + targets.size : syncLabel }}</template>
             <template v-else><span>{{ t('同步', 'Sync') }}</span>{{ owned.size }}</template>
           </button>
+          <button v-if="syncing && owned.size > 2" data-grid="targets" aria-haspopup="dialog"
+            :title="t('选择同步设备', 'Choose devices to sync')" :aria-label="t('选择同步设备', 'Choose devices to sync')"
+            @click="targetDraft = new Set(targets)"><ListChecks /></button>
         </div>
         <small v-if="syncing && !compactSync" class="sync-note">{{ t('操作和粘贴内容将同步', 'Input and pasted text are shared') }}</small>
       </div>
@@ -907,7 +937,9 @@ onBeforeUnmount(() => {
         <span v-if="features.status_viewers !== false"><small>{{ t('观看端', 'Viewers') }}</small><Eye />{{ sessionDevice.viewers }}</span>
         <span v-if="boundStatus"><small>ALAS</small><i :class="{ online: boundStatus === 'running' }" />{{ alasStatus(boundStatus) }}</span>
         <span v-if="features.status_quality !== false">
-          <small>{{ t('画质', 'Quality') }}</small><b>{{ t(snapshot?.quality?.selected_preset_name || '') }}</b>{{ measurements }}
+          <small>{{ t('画质', 'Quality') }}</small><b>{{ t(snapshot?.quality?.selected_preset_name || '') }}</b>
+          <button v-if="measurements" class="inspect" data-action="diagnostics" aria-haspopup="dialog"
+            :title="t('投屏诊断', 'Stream diagnostics')" @click="inspecting = true"><Activity />{{ measurements }}</button>
         </span>
       </div>
       <AlasTools v-if="showEditor && (selectedConfig || setupAvailable)" v-model="alasZoom"
@@ -988,6 +1020,7 @@ onBeforeUnmount(() => {
             <ViewerTile
               v-for="({ device, style, narrow: tight }, index) in cards"
               :key="device.id + ':' + (previews ? fps : 0)"
+              v-model:inspecting="inspecting"
               :device="device"
               :grid="previews"
               :hide-header="prefs.hideHeaders || (autoGrid && grid.compact)"
@@ -996,6 +1029,7 @@ onBeforeUnmount(() => {
               :fps="fps"
               :orientation="orientation"
               :watch-auto="watchAuto && features.auto_control !== false"
+              :rtc-web-codecs="rtcWebCodecs"
               :fullscreen-auto="fullscreenAuto && features.auto_control !== false"
               :actions="primary"
               :more-actions="secondary"
@@ -1004,7 +1038,7 @@ onBeforeUnmount(() => {
               :alas-details="cardStatuses?.get(device.id)?.details"
               @stats="measurements = $event"
               :control-mode="controlMode"
-              :synced="syncing && device.online && owned.has(device.id)"
+              :sync-names="device.online && targets.has(device.id) ? targetNames : undefined"
               @toggle-auto="fullscreenAuto = !fullscreenAuto"
               @open="choose(device.id, true)"
               @alas="runtimeDevice = device.id"
@@ -1068,6 +1102,18 @@ onBeforeUnmount(() => {
         </template>
       </div>
     </section>
+    <Dialog v-if="targetDraft" :title="t('选择同步设备', 'Choose devices to sync')" @close="targetDraft = undefined">
+      <form class="stack" @submit.prevent="sync(targetDraft)">
+        <p class="muted">{{ t('请选择至少两台设备。组内任一设备的操作和粘贴内容都会同步。', 'Select at least two devices. Input and pasted text are shared within this group.') }}</p>
+        <label v-for="device in visibleTiles.filter(d => owned.has(d.id))" :key="device.id" class="flex items-center gap-3">
+          <input v-model="targetDraft" type="checkbox" :value="device.id" />
+          <span class="truncate">{{ device.name }}</span>
+        </label>
+        <button class="btn primary" type="submit" :disabled="targetDraft.size < 2">
+          {{ t('同步 ' + targetDraft.size + ' 台', 'Sync ' + targetDraft.size) }}
+        </button>
+      </form>
+    </Dialog>
     <Dialog v-if="runtimeDevice && visibleAlas" title="ALAS" drawer @close="runtimeDevice = ''">
       <AlasPanel :enabled="visibleAlas" :device-id="runtimeDevice" @refresh="instances()" />
     </Dialog>
@@ -1088,6 +1134,11 @@ onBeforeUnmount(() => {
           <Settings2 />
           {{ t('画面与画质', 'Video quality') }}
         </button>
+        <label class="flex items-center gap-2">
+          <input type="checkbox" v-model="rtcWebCodecs" />
+          {{ t('尝试用 WebCodecs 解码 WebRTC', 'Try WebCodecs for WebRTC') }}
+        </label>
+        <small class="muted">{{ t('下次单设备连接时生效。浏览器不支持时自动使用原生播放。', 'Applies on the next single-device connection. Unsupported browsers use native playback.') }}</small>
 
         <template v-if="session.is_admin">
           <label class="field">
@@ -1182,6 +1233,8 @@ onBeforeUnmount(() => {
   font-size: var(--ui-meta);
 }
 .status span { flex: none; padding: 0 6px; gap: 5px; height: 32px; border-radius: 8px; }
+.status .inspect { display: inline-flex; gap: 5px; align-items: center; color: var(--blue); }
+.status .inspect:hover { text-decoration: underline; }
 .status b { max-width: 120px; text-overflow: ellipsis; overflow: hidden; }
 .status i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
 .status i.online { background: #34c759; }
@@ -1277,6 +1330,8 @@ onBeforeUnmount(() => {
 @media (max-width: 360px) {
   .bar.console { padding-inline: 3px; gap: 1px; }
   .console .utilities { display: none; }
+  .console.linked .grouped { gap: 0; }
+  .console.linked [data-grid="sync"] { gap: 2px; }
 }
 @media (max-width: 440px) {
   .console:has([data-grid="sync"]) .direction { display: none; }

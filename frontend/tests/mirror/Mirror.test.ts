@@ -71,6 +71,7 @@ vi.mock('../../src/media', () => ({
         return true;
       }),
       setRotation: vi.fn(),
+      cancelInput: vi.fn(),
       key: vi.fn(),
       text: vi.fn(),
       send: vi.fn(() => true),
@@ -283,6 +284,21 @@ describe('mirror workbench', () => {
     expect(page.text()).toContain('webrtc');
     expect(page.text()).toContain('1200 kbps');
     expect(page.text()).toContain('RTT 24 ms');
+    const options = state.opts.get('b')!;
+    await page.get('[data-action="diagnostics"]').trigger('click');
+    expect(options.inspecting?.()).toBe(true);
+    options.onStats?.({ cadence: { gatewayFrames: 42 }, rxFps: 39, decodeFps: 30, presentFps: 21, decodeMs: 2.5 });
+    await flushPromises();
+    const panel = page.get('dialog');
+    for (const label of ['42 fps', '39 fps', '30 fps', '21 fps', '2.5 ms']) expect(panel.text()).toContain(label);
+    await panel.get('header button').trigger('click');
+    expect(options.inspecting?.()).toBe(false);
+    await page.get('[data-action="diagnostics"]').trigger('click');
+    expect(page.get('dialog').text()).not.toContain('42 fps');
+    options.onState('retrying');
+    await flushPromises();
+    expect(page.find('dialog').exists()).toBe(false);
+    expect(page.text()).not.toContain('1200 kbps');
     page.unmount();
   });
 
@@ -721,6 +737,32 @@ describe('mirror workbench', () => {
     user.unmount();
   });
 
+  it.each(['recreated', 'expired'])('closes the linked ALAS panel for a %s account', async reason => {
+    const page = mountWorkbench();
+    const invalid = vi.fn();
+    document.addEventListener('scrcpygate:auth-invalid', invalid);
+    try {
+      await flushPromises();
+      await page.get('[data-layout="split"]').trigger('click');
+      await flushPromises();
+      expect(page.get('.editor').text()).toBe('Demo');
+      const user = { ...session, is_active: reason !== 'expired' };
+      if (reason === 'recreated') user.created_at = '2026-12-30 00:00:00.000000001';
+      vi.mocked(request).mockResolvedValueOnce({
+        user, devices: state.rows, alas_enabled: true, workbench_alas_visible: true,
+      });
+      await page.get('button[aria-label="刷新设备"]').trigger('click');
+      await flushPromises();
+      expect(invalid).toHaveBeenCalledOnce();
+      expect(page.find('.editor').exists()).toBe(false);
+      expect(page.find('[data-config]').exists()).toBe(false);
+      expect(page.find('[data-device]').exists()).toBe(false);
+    } finally {
+      document.removeEventListener('scrcpygate:auth-invalid', invalid);
+      page.unmount();
+    }
+  });
+
   it('never opens a missing binding and only offers admin setup on successful empty discovery', async () => {
     state.native = [];
     const page = mountWorkbench();
@@ -752,6 +794,37 @@ describe('mirror workbench', () => {
     await page.get('[data-layout="split"]').trigger('click');
     expect(page.get('.edit-area .editor').element).toBe(editor);
     expect(page.get<HTMLElement>('.workspace').element.style.display).not.toBe('none');
+    page.unmount();
+  });
+
+  it('limits sync to the chosen grants, cancels old gestures and never adds reacquired devices', async () => {
+    state.rows[2].can_control = true;
+    const page = mountWorkbench();
+    await flushPromises();
+    await page.get('[data-layout="grid"]').trigger('click');
+    await page.get('[data-grid="start"]').trigger('click');
+    await page.get('[data-grid="control"]').trigger('click');
+    for (const button of page.findAll('[data-action="acquire"]')) await button.trigger('click');
+    const [a, b, c] = ['a', 'b', 'c'].map(id => state.viewers.get(id)!);
+    await page.get('[data-grid="sync"]').trigger('click');
+    expect(state.controls()).toEqual([]);
+    await page.get('dialog input[value="b"]').setValue(false);
+    await page.get('dialog form').trigger('submit');
+    expect(state.controls()).toEqual([a, c]);
+    expect(b.cancelInput).not.toHaveBeenCalled();
+    expect(page.get('[data-grid="sync"]').text()).toContain('同步 2 台');
+    await page.get('[data-grid="targets"]').trigger('click');
+    await page.get('dialog input[value="c"]').setValue(false);
+    expect(page.get('dialog button[type="submit"]').attributes('disabled')).toBeDefined();
+    await page.get('dialog input[value="b"]').setValue(true);
+    await page.get('dialog form').trigger('submit');
+    expect(c.cancelInput).toHaveBeenCalledTimes(2);
+    expect(state.controls()).toEqual([a, b]);
+    c.release();
+    await c.acquire();
+    expect(state.controls()).toEqual([a, b]);
+    b.release();
+    expect(state.controls()).toEqual([]);
     page.unmount();
   });
 

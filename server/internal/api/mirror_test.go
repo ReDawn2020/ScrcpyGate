@@ -27,9 +27,17 @@ func TestTouchWheel(t *testing.T) {
 
 // TestMirrorSockets connects real browser sockets to a loopback scrcpy pair and changes permissions in flight.
 func TestMirrorSockets(t *testing.T) {
+	t.Run("disabled", func(t *testing.T) { testMirrorSockets(t, false, "disabled") })
+	t.Run("device opt-in without a global target", func(t *testing.T) { testMirrorSockets(t, true, "upstream_prepare") })
+}
+
+func testMirrorSockets(t *testing.T, enabled bool, fallback string) {
 	t.Setenv("SCRCPY_CODEC_PROBE", "false")
 	// Leave enough budget after the auto tier's reserve to exercise the full preset.
 	t.Setenv("SCRCPYGATE_COMPOSE_AUTO_UPLINK_MBPS", "set:150")
+	t.Setenv("SG_RTC_ENABLED", fmt.Sprint(enabled))
+	t.Setenv("SG_RTC_TARGET", "")
+	t.Setenv("SCRCPYGATE_WS_ONLY", "false")
 	s, db := fixture(t)
 	admin, key := adminSession(t, s)
 	if w := call(s, "PUT", "/api/admin/video", `{"bandwidth_profile":"h264:auto","presets":{"balanced":{"video_bit_rate":100000000}}}`, admin, key); w.Code != 200 {
@@ -94,6 +102,11 @@ func TestMirrorSockets(t *testing.T) {
 		t.Fatal(w.Code, w.Body)
 	}
 	id := result["device_id"].(string)
+	// The fake ADB has no RTC helper. An opted-in capture must report its
+	// prepare failure unless the deployment switch explicitly disables RTC.
+	if e := db.Save(map[string]string{"runtime_options_v1:" + id: `{"webrtc":true}`}); e != nil {
+		t.Fatal(e)
+	}
 	pub := db.PublicID(id)
 	prefix := "/api/devices/" + pub
 	grant := func(view, control bool) {
@@ -174,7 +187,7 @@ func TestMirrorSockets(t *testing.T) {
 	}
 	video, hello := dial("/video?rtc=1&viewer_token="+token, sid)
 	checkViewers(1)
-	if hello["video_transport"] != "raw-v2" || hello["rtc"] == true || hello["video_upstream"] != "adb-direct" {
+	if hello["video_transport"] != "raw-v2" || hello["rtc"] == true || hello["video_upstream"] != "adb-direct" || hello["rtc_fallback_reason"] != fallback {
 		t.Fatal(hello)
 	}
 	typ, wire, e := video.Read(ctx)

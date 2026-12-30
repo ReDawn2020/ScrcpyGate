@@ -155,7 +155,9 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 			hello["video_upstream"] = "adb-direct"
 			hello["control_upstream"] = "scrcpy-adb-direct"
 		}
-		requested = !v.Grid && query.Get("rtc") == "1" && s.cfg.Bool("SG_RTC_ENABLED", true) && !s.cfg.Bool("SCRCPYGATE_WS_ONLY", false)
+		// The capture applies both deployment switches and device overrides. Keep
+		// the viewer's preference across restarts, even when this capture fell back.
+		requested = !v.Grid && query.Get("rtc") == "1"
 		connection.bind(session, requested, hello)
 		defer connection.release(session, v)
 		hello["video_transport"] = "raw-v2"
