@@ -162,3 +162,42 @@ func TestExternalKeyMissing(t *testing.T) {
 		t.Fatal("replaced missing key")
 	}
 }
+
+func TestRelayBackupRotation(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	old := Token(32)
+	t.Setenv(keyEnv, old)
+	t.Setenv(keyEnv+"_PREVIOUS", "")
+	t.Setenv(keyEnv+"_FILE", filepath.Join(s.Dir, ".alas-token-encryption-key"))
+	const name = "alas_relay_backup:demo"
+	raw, err := s.Seal("r1:", "original")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Save(map[string]string{name: raw}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(keyEnv, "")
+	if s.Provision() == nil {
+		t.Fatal("replaced missing key")
+	}
+	if m, e := s.rotationStatus(); e == nil || m["state"] != "relay_unreadable" {
+		t.Fatal(m, e)
+	}
+	t.Setenv(keyEnv+"_PREVIOUS", old)
+	t.Setenv(keyEnv, Token(32))
+	if m, e := s.rotationStatus(); e != nil || m["needs_rotation"] != true {
+		t.Fatal(m, e)
+	}
+	if err = s.RotateCredentials(); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(keyEnv+"_PREVIOUS", "")
+	if got, e := s.Unseal("r1:", s.Setting(name, "")); e != nil || got != "original" {
+		t.Fatal("failed to restore backup")
+	}
+}

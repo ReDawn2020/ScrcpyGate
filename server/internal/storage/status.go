@@ -40,10 +40,8 @@ func TokenStatus(dir string) error {
 
 // rotationStatus reads one SQLite snapshot and never returns credentials.
 func (s *Store) rotationStatus() (map[string]any, error) {
-	var redawn, push string
-	if err := s.QueryRow(`SELECT
-		coalesce((SELECT value FROM settings WHERE key=?),''),
-		coalesce((SELECT value FROM settings WHERE key='push_onepush_config'),'')`, redawnPasswordSetting).Scan(&redawn, &push); err != nil {
+	values, err := encryptedSettings(s.DB)
+	if err != nil {
 		return nil, err
 	}
 	key := s.CurrentKeyStatus()
@@ -58,10 +56,17 @@ func (s *Store) rotationStatus() (map[string]any, error) {
 		status["ok"], status["state"], status["needs_rotation"] = false, state, true
 		return status, errors.New(state)
 	}
-	for _, item := range []struct{ raw, prefix, failure string }{
-		{redawn, "v1:", "redawn_unreadable"},
-		{push, "p1:", "push_unreadable"},
-	} {
+	type credential struct{ raw, prefix, failure string }
+	items := []credential{
+		{values[redawnPasswordSetting], "v1:", "redawn_unreadable"},
+		{values["push_onepush_config"], "p1:", "push_unreadable"},
+	}
+	for k, raw := range values {
+		if strings.HasPrefix(k, "alas_relay_backup:") {
+			items = append(items, credential{raw, "r1:", "relay_unreadable"})
+		}
+	}
+	for _, item := range items {
 		if item.raw == "" {
 			continue
 		}
@@ -71,7 +76,7 @@ func (s *Store) rotationStatus() (map[string]any, error) {
 			status["decryptable"] = false
 			return failed(item.failure)
 		}
-		// Report the native credential first; either can block key retirement.
+		// Report the native credential first; any record can block key retirement.
 		if status["key_source"] == nil {
 			source := "current"
 			if old {
