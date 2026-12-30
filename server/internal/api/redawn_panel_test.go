@@ -65,7 +65,7 @@ func TestRedawnPanelRPC(t *testing.T) {
 	request("instances.delete", `{"instance":"alas","revision":"r"}`, false)
 	request("instances.create", `{"name":"other"}`, false)
 	request("settings.patch", `{"values":{"Theme":"light"}}`, false)
-	for _, method := range []string{"auth.login", "settings.remote", "settings.ocrRestart", "update.status", "update.check", "update.apply", "app.restart", "background.gallery.remove"} {
+	for _, method := range []string{"auth.login", "stagger.get", "stagger.save", "settings.remote", "settings.ocrRestart", "update.status", "update.check", "update.apply", "app.restart", "background.gallery.remove"} {
 		request(method, `{"instance":"alas"}`, false)
 	}
 	if local, ok := b.request([]byte(`{"v":1,"type":"request","id":"x","method":"background.access"}`)); !ok || !strings.Contains(string(local), `"token":""`) {
@@ -260,6 +260,8 @@ func TestRedawnPanelAdminRPC(t *testing.T) {
 		{"settings.remote", `{"values":{"EnableRemoteAccess":true}}`, `{"updated":["EnableRemoteAccess"],"remote":{"enabled":true}}`},
 		{"settings.ocrPatch", `{"values":{"UseOcrServer":true}}`, `{"updated":["UseOcrServer"]}`},
 		{"settings.ocrRestart", `{}`, `{"state":"starting"}`},
+		{"stagger.get", `{}`, `{"revision":1,"enabled":false,"limit":2,"alwaysOn":[],"exemptTasks":[],"groups":[]}`},
+		{"stagger.save", `{"revision":1,"enabled":true,"limit":2,"alwaysOn":["one"],"exemptTasks":[],"groups":[]}`, `{"revision":2,"enabled":true}`},
 		{"update.status", `{}`, `{"state":"ready"}`},
 		{"update.check", `{}`, `{"confirmationId":"confirm"}`},
 		{"update.apply", `{"confirmAlignment":true,"confirmationId":"confirm"}`, `{"state":"running"}`},
