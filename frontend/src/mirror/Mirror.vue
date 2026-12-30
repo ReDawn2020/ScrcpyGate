@@ -372,6 +372,7 @@ let timer = 0,
   catalogGeneration = 0;
 let observe: ResizeObserver | undefined;
 const pendingCounts = new Map<string, number>();
+const pendingDisabled = new Set<string>();
 
 const collapsed = computed({
   get: () => !narrow.value && desktop.collapsed,
@@ -421,6 +422,7 @@ async function refresh() {
   const stamp = ++revision;
   loading.value = true;
   pendingCounts.clear();
+  pendingDisabled.clear();
   try {
     const data = await request<Snapshot>('/api/workbench/snapshot');
     if (stamp !== revision) return;
@@ -436,7 +438,8 @@ async function refresh() {
     }
     if (data.user) session.alas_visible = data.user.alas_visible;
     snapshot.value = data;
-    devices.value = data.devices.map(normalizeDevice).filter((d) => d.id && d.permission);
+    devices.value = data.devices.map(normalizeDevice)
+      .filter(d => d.id && d.permission && d.state !== 'disabled' && !pendingDisabled.has(d.id));
     for (const d of devices.value) d.viewers = pendingCounts.get(d.id) ?? d.viewers;
     const ids = devices.value.map((d) => d.id);
     if (initialDevice) {
@@ -722,6 +725,15 @@ function event({ detail }: CustomEvent) {
   }
   // A slow snapshot must not overwrite a count received while it was loading.
   if (detail?.type === 'viewer_count' && loading.value) pendingCounts.set(detail.device_id, detail.viewer_count);
+  if (detail?.type === 'device_status' && detail.adb_state === 'disabled') {
+    const id = detail.device_id;
+    if (loading.value) pendingDisabled.add(id);
+    devices.value = devices.value.filter(d => d.id !== id);
+    linked.value = linked.value.filter(item => item !== id);
+    if (runtimeDevice.value === id) runtimeDevice.value = '';
+    if (selected.value === id) selected.value = devices.value[0]?.id ?? '';
+    return;
+  }
   const d = devices.value.find((item) => item.id === detail?.device_id);
   if (!d) return;
   if (detail.type === 'viewer_count') d.viewers = detail.viewer_count;
