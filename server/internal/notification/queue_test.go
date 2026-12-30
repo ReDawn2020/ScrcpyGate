@@ -86,6 +86,27 @@ func TestDelivery(t *testing.T) {
 	if text := <-messages; !strings.Contains(text, "Device") || strings.Contains(text, "5555") {
 		t.Fatal("private endpoint")
 	}
+	conf.Events = append(conf.Events, "alas_error")
+	if e = q.Save(conf); e != nil {
+		t.Fatal(e)
+	}
+	tx, e := s.Begin()
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer tx.Rollback()
+	if e = q.QueueALASError(tx, "relay-test", "Phone", "Phone · Demo · ScriptError", now+132); e != nil {
+		t.Fatal(e)
+	}
+	if e = tx.Commit(); e != nil {
+		t.Fatal(e)
+	}
+	if e = q.Tick(context.Background(), now+132); e != nil || len(messages) != 1 {
+		t.Fatal("ALAS delivery", e)
+	}
+	if text := <-messages; !strings.Contains(text, "Phone · Demo · ScriptError") {
+		t.Fatal("missing instance or cause", text)
+	}
 	if e = q.Offline("dev", "Demo", now+1); e != nil {
 		t.Fatal(e)
 	}
@@ -94,5 +115,48 @@ func TestDelivery(t *testing.T) {
 	}
 	if e = q.Tick(context.Background(), now+132); e != nil || len(messages) != 0 {
 		t.Fatal("stale recipient")
+	}
+}
+
+func TestRelayRecipientRevoked(t *testing.T) {
+	s, err := storage.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err = s.InitAdmin("example-admin-password", false); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Provision(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Exec("UPDATE users SET qq='123456',must_change_password=0"); err != nil {
+		t.Fatal(err)
+	}
+	q := Queue{DB: s}
+	if err = q.Save(Config{Provider: "custom", URL: "https://example.org/hook", Enabled: true, Events: []string{"alas_error"}}); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := s.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	now := time.Now().Unix()
+	if err = q.QueueALASError(tx, "demo", "Phone", "failure", now); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Exec("UPDATE users SET role='user'"); err != nil {
+		t.Fatal(err)
+	}
+	if err = q.Tick(t.Context(), now); err != nil {
+		t.Fatal(err)
+	}
+	var state string
+	if err = s.QueryRow("SELECT state FROM push_deliveries").Scan(&state); err != nil || state != "skipped" {
+		t.Fatal(state, err)
 	}
 }
