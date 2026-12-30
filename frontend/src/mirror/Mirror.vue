@@ -170,9 +170,6 @@ const arrangement = computed({
   get: () => prefs.value[layoutKey.value],
   set: (value: Arrangement) => { prefs.value[layoutKey.value] = value; },
 });
-const grid = computed(() => arrange(
-  bounds.value.width, bounds.value.height, aspects.value, arrangement.value, gap.value, chrome.value, inset.value,
-));
 const editing = ref(false);
 const picking = ref('');
 const hovering = ref('');
@@ -224,16 +221,24 @@ function endMove(event: PointerEvent, id: string) {
 }
 // Use the same four-row stop even when only part of the column is occupied.
 const column = computed(() => {
-  if (!isSplit.value || stacked.value || autoGrid.value) return;
+  if (!isSplit.value || stacked.value) return;
   const count = aspects.value.length;
   const maxRows = !automatic.value && zoom.value === previewZoom.min ? 5 : 4;
   const ratio = count ? Math.max(...aspects.value) : 16 / 9;
   const height = linkedRowHeight(paneSize.value.height - 2 * gap.value, Math.max(4, count), gap.value, maxRows);
   const width = Math.max(minTileWidth, Math.ceil((height - chrome.value) * ratio) + inset.value);
-  return { width, height, ratio, full: count >= 4 };
+  return { width, height, ratio, full: !autoGrid.value && count >= 4 };
+});
+const grid = computed(() => {
+  // The normal desktop divider stop always has room for a single column of four.
+  // Keep the selected layout so widening the pane restores it immediately.
+  const fourRows = column.value && aspects.value.length === 4 && division.value <= splitMin.value + 1;
+  return arrange(bounds.value.width, bounds.value.height, aspects.value, fourRows ? 1 : arrangement.value,
+    gap.value, chrome.value, inset.value);
 });
 const boxes = computed(() => {
-  if (!previews.value || autoGrid.value || paging.value) return [];
+  if (!previews.value || paging.value) return [];
+  if (autoGrid.value) return grid.value.boxes;
   const fit = column.value;
   if (fit) {
     const width = division.value - 2 * gap.value;
@@ -251,22 +256,21 @@ const tileStyles = computed(() => {
     const firstFour = boxes.value.slice(0, 4).reduce((sum, box) => sum + box.height, 3 * gap.value);
     return { ...common, maxHeight: firstFour + 'px' };
   }
-  const { columns, rows, gap: spacing, top } = grid.value;
+  const { columns, rows, gap: spacing, top, boxes: fitted, trackWidth, trackHeight } = grid.value;
+  const firstRow = top ? fitted[0].height + 'px ' : '';
   return {
     ...common,
     gap: spacing + 'px',
-    gridTemplateRows: top
-      ? top + 'px repeat(' + (rows - 1) + ', minmax(0, 1fr))'
-      : 'repeat(' + rows + ', minmax(0, 1fr))',
-    gridTemplateColumns: 'repeat(' + columns + ', minmax(0, 1fr))',
+    gridTemplateRows: firstRow + 'repeat(' + (rows - Number(!!top)) + ', ' + trackHeight + 'px)',
+    gridTemplateColumns: 'repeat(' + columns + ', ' + trackWidth + 'px)',
   };
 });
 const cards = computed(() => visibleTiles.value.map((device, index) => {
   const box = boxes.value[index];
   const large = autoGrid.value && !!grid.value.top && index === 0;
-  const width = box?.width ?? (paging.value || large ? bounds.value.width : grid.value.cell);
-  const style = box ? { width: box.width + 'px', height: box.height + 'px' }
-    : large ? { gridColumn: '1 / -1' } : undefined;
+  const width = box?.width ?? bounds.value.width;
+  const style = box ? { width: box.width + 'px', height: box.height + 'px',
+    gridColumn: large ? '1 / -1' : undefined } : undefined;
   return { device, narrow: width < 200, style };
 }));
 
@@ -1271,6 +1275,7 @@ onBeforeUnmount(() => {
 }
 .workspace.previews { padding: 12px; }
 .workspace.fitted { overflow: hidden; }
+.workspace.fitted .tiles { place-items: center; place-content: center; }
 .workspace.fitted .tiles > .tile { min-width: 0; min-height: 0; }
 .grouped .featured-select { max-width: 128px; }
 .position-handle {

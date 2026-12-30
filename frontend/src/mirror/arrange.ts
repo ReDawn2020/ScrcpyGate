@@ -21,14 +21,27 @@ export function arrange(width: number, height: number, ratios: number[], mode: A
     const row = (space - top) / smallRows;
     // Use a compact border-only tile when the toolbar itself would crowd out the picture.
     const compact = row < chrome + 36 || cell < 112;
-    const sizes = ratios.map((ratio, i) => {
+    // Fit the entire card around its picture. The header and borders never scale with the video.
+    const horizontal = compact ? 2 : inset;
+    const vertical = compact ? 2 : chrome;
+    const boxes = ratios.map((ratio, i) => {
       const large = featured && i === 0;
-      const x = (large ? w : cell) - (compact ? 2 : inset);
-      const y = (large ? top : row) - (compact ? 2 : chrome);
-      return Math.max(0, Math.min(x / ratio, y)) * Math.sqrt(ratio);
+      const maxWidth = large ? w : cell;
+      const maxHeight = large ? top : row;
+      const picture = Math.max(0, Math.min((maxWidth - horizontal) / ratio, maxHeight - vertical));
+      return {
+        width: Math.min(maxWidth, picture * ratio + horizontal),
+        height: Math.min(maxHeight, picture + vertical),
+      };
     });
+    const sizes = boxes.map((box, i) => Math.max(0, box.height - vertical) * Math.sqrt(ratios[i]));
     const score = sizes.length ? Math.min(...sizes) + sizes.reduce((a, b) => a + b, 0) / sizes.length : 0;
-    return { columns, rows, gap, top, row, compact, score, cell };
+    // Keep equal tracks close together when only one dimension limits all the pictures.
+    const regular = featured ? boxes.slice(1) : boxes;
+    const span = featured ? (boxes[0].width - (columns - 1) * gap) / columns : 0;
+    const trackWidth = Math.max(span, ...regular.map(box => box.width));
+    const trackHeight = Math.max(0, ...regular.map(box => box.height));
+    return { columns, rows, gap, top, row, compact, score, cell, boxes, trackWidth, trackHeight };
   }
   if (typeof mode === 'number') return candidate(Math.min(count, mode));
   // With a single column of landscape thumbnails the top picture can end
