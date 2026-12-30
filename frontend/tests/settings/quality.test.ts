@@ -127,12 +127,13 @@ it('validates the long edge before posting and keeps server errors in the editab
     await button('新增预设').trigger('click');
     const inputs = page.findAll<HTMLInputElement>('dialog input');
     await inputs[0].setValue('流畅');
-    await inputs[1].setValue('800');
+    await inputs[1].setValue('639');
+    await inputs[2].setValue('360');
     await button('保存预设').trigger('click');
     await flushPromises();
     expect(fetcher.mock.calls.some(([, o]) => o.method === 'POST')).toBe(false);
-    expect(page.get('dialog [role=alert]').text()).toContain('854');
-    await inputs[2].setValue('1280');
+    expect(page.get('dialog [role=alert]').text()).toContain('640');
+    await inputs[1].setValue('640');
     await button('保存预设').trigger('click');
     await flushPromises();
     expect(page.get('dialog [role=alert]').text()).toContain('预设写入失败');

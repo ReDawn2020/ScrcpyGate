@@ -224,8 +224,8 @@ async function savePreset() {
     return;
   }
   const edge = Math.max(width, height);
-  if (edge < 854 || edge > 1920) {
-    presetError.value = t('宽度和高度中较大的一项须为 854 至 1920 像素。', 'The longer edge must be 854 to 1920 pixels.');
+  if (edge < 640 || edge > 1920) {
+    presetError.value = t('宽度和高度中较大的一项须为 640 至 1920 像素。', 'The longer edge must be 640 to 1920 pixels.');
     return;
   }
   if (fullscreen_only && edge < 1280) {
@@ -491,7 +491,7 @@ onMounted(() => {
       @close="closePreset"
     >
       <form id="preset-form" :inert="busy" class="stack" @submit.prevent="savePreset" @input="presetError = ''">
-        <p class="muted">{{ t('长边须为 854 至 1920 像素，全屏专用至少 1280 像素。', 'Longer edge: 854–1920 pixels, at least 1280 for fullscreen only.') }}</p>
+        <p class="muted">{{ t('长边范围为 640 至 1920 像素，支持 640 × 360（360p）。全屏专用至少 1280 像素。', 'Use a long edge of 640–1920 pixels, including 640 × 360 (360p). Fullscreen-only presets require at least 1280 pixels.') }}</p>
         <label class="field">
           {{ t('名称', 'Name') }}
           <input v-model.trim="form.name" maxlength="32" required />
