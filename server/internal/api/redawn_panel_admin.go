@@ -11,6 +11,15 @@ import (
 // The upstream validates native parameters. Gate owns authentication, so a
 // browser must never log in again or reconfigure the deployment password.
 func (t *redawnTab) adminMethod(method string, params M) bool {
+	if t.relayManaged != nil && (method == "instances.create" || method == "instances.delete") {
+		field := "source"
+		if method == "instances.delete" {
+			field = "instance"
+		}
+		if name, _ := params[field].(string); name != "" && t.relayManaged(name) {
+			return false
+		}
+	}
 	if strings.HasPrefix(method, "auth.") {
 		return false
 	}

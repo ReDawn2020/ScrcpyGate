@@ -44,6 +44,8 @@ type Server struct {
 	leaseMu      [64]sync.Mutex
 	powerPending sync.Map
 	alasWrite    sync.Mutex
+	relayMu      sync.Mutex
+	relayWake    chan struct{}
 	settingsMu   sync.Mutex
 	live         hub
 	logs         logFiles
@@ -86,6 +88,7 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 	if e = g.RevokeStaleOIDC(issuer, clientID); e != nil {
 		return nil, e
 	}
+	s.relayWake = make(chan struct{}, 1)
 	s.logs.server = s
 	s.live.init()
 	s.devices = device.New(db, c, root)
@@ -125,6 +128,7 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 	s.Get("/alas/gateway/", s.gatewayExchange)
 	s.Get("/api/auth/challenge", s.challenge)
 	s.Post("/api/auth/login", s.login)
+	s.Post(relayPath, s.receiveALAS)
 	if s.oidc != nil {
 		s.Get("/auth/oidc/callback", func(w http.ResponseWriter, r *http.Request) {
 			// The same-origin completion POST receives Strict cookies even after a cross-site redirect.
@@ -192,6 +196,9 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 			r.Delete("/api/account/oidc", s.oidcAccount)
 		}
 		r.Post("/api/account/password-reminder/dismiss", s.dismiss)
+		r.Get("/api/admin/alas/relay", s.alasRelay)
+		r.Post("/api/admin/alas/relay", s.alasRelay)
+		r.Put("/api/admin/alas/relay", s.alasRelay)
 		r.Get("/api/admin/alas/setup", s.alasSetup)
 		r.Post("/api/admin/alas/setup", s.alasSetup)
 		r.Post("/api/admin/alas/check", s.alasCheck)

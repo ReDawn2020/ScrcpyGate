@@ -220,9 +220,18 @@ secrets:
 
 如需在网页创建管理员，请省略示例中的 `INITIAL_ADMIN_PASSWORD_FILE` 和对应的密钥。
 
+### ALAS++ 通知转发
+
+转发默认关闭。现有的 ALAS++ 独立推送和 QQ 模板继续生效，升级不会修改实例。网关只读巡检和退出后按需启动的设置保持原样。
+
+1. 管理员在「ALAS → 通知转发」启用转发，填写 ALAS++ 实际可达的网关地址，例如 `https://gate.example.com`。仅填写协议、主机和可选端口。独立容器的 `127.0.0.1` 指向自身。请确保反向代理和 Gate 的 Host、来源网络、HTTPS 规则允许 ALAS++ 向 `/api/alas/notifications` 发送 POST。
+2. Gate 只处理已绑定的实例。运行中会等待停机，已手填的 OnePush 配置按实例确认后才切换。点击「刷新转发状态」核对手工修改。接口通过 ReDawnUI 的 `config.patch` 核对旧值，只写入 `Alas.Error.OnePushConfig`。转发与恢复期间暂停 QQ 模板同步。
+3. 管理员和有相应设备查看权限的绑定用户可收到站内通知。需要外发时，在「通知推送」另外启用「ALAS 实例异常」。实例崩溃、调度卡住和重启次数超限按管理员当前账户状态和 QQ 收件配置投递。成功重启只记普通通知。
+4. 关闭转发后旧凭据立即失效。保留 ALAS++ 连接直到完成恢复。手工改动的字段会保留，已失效的网关模板收件人不会恢复。要复制或删除托管实例，请先关闭转发并等待恢复。若实例已在外部删除，核对实例名后才可选择「放弃恢复」，此操作会删除该实例的通知备份。
+
 ### ALAS 与 OnePush 密钥
 
-Gate 用同一把本地密钥分别加密 ReDawnUI 密码（`v1:`）和 OnePush 配置（`p1:`）。这不是 WebUI 密码。Go 沿用原密文格式，无需转换。请随数据库安全备份原密钥，解密失败时应恢复原密钥，不要重新生成。
+Gate 用同一把本地密钥分别加密 ReDawnUI 密码（`v1:`）、OnePush 配置（`p1:`）和逐实例通知备份（`r1:`）。这不是 WebUI 密码。Go 沿用原密文格式，无需转换。请随数据库安全备份原密钥，解密失败时应恢复原密钥，不要重新生成。
 
 - 生产环境通过密钥管理服务注入 `ALAS_TOKEN_ENCRYPTION_KEY`（32 字节，十六进制或 URL 安全 Base64 编码）。未注入时使用 `ALAS_TOKEN_ENCRYPTION_KEY_FILE`，标准 Compose 路径为 `/app/data/.alas-token-encryption-key`。全新安装时 Go 服务会在启动时配置本地密钥。
 - 只读检查：`docker compose exec scrcpygate /app/bin/scrcpygate alas-token-status --check`。命令只报告脱敏状态，不检查 WebUI 是否在线。

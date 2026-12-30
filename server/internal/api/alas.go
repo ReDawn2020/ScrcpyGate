@@ -232,6 +232,10 @@ func (s *Server) alasSetup(w http.ResponseWriter, r *http.Request) {
 			fail(w, 503, "ALAS unavailable")
 			return
 		}
+		if alas.NormalizeURL(*p.URL) != v.client.Base && s.relayBusy() {
+			fail(w, 409, relayBusyMessage)
+			return
+		}
 		changes := map[string]string{"alas_enabled": "true"}
 		reply(w, 200, s.redawnConnection(r.Context(), v, alas.NormalizeURL(*p.URL), p.Secret, changes))
 	default:
@@ -307,6 +311,10 @@ func (s *Server) updateRuntime(w http.ResponseWriter, r *http.Request) bool {
 			fail(w, 400, "invalid_url")
 			return false
 		}
+	}
+	if (p.Clear || !enabled && v.enabled || dest != v.client.Base) && s.relayBusy() {
+		fail(w, 409, relayBusyMessage)
+		return false
 	}
 	current(r).action = "alas_settings"
 	if !p.Clear && (p.Secret != nil || enabled && (p.Enabled != nil || p.URL != nil)) {
@@ -595,6 +603,14 @@ func (s *Server) alasInstances(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := current(r)
+	if copied {
+		s.relayMu.Lock()
+		defer s.relayMu.Unlock()
+		if s.relayManaged(source) {
+			fail(w, 409, "请先恢复原通知配置，避免复制实例的专用转发凭据")
+			return
+		}
+	}
 	u.action = "alas_instance_create"
 	result, code := v.client.Authorized(r.Context(), "create", name, "", alas.Payload{"source": source}, s.runtimeAdmin(u, v))
 	if result == nil {

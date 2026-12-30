@@ -51,13 +51,14 @@ type redawnCall struct {
 
 type redawnTab struct {
 	*alas.Panel
-	policy     redawnPolicy
-	rules      redawnTaskRules
-	hiddenLogs map[string]bool
-	pending    map[string]redawnCall
-	secret     string
-	mask       bool
-	invalidate func()
+	policy       redawnPolicy
+	rules        redawnTaskRules
+	hiddenLogs   map[string]bool
+	pending      map[string]redawnCall
+	secret       string
+	mask         bool
+	invalidate   func()
+	relayManaged func(string) bool
 }
 
 func (s *Server) redawnBridge(p *alas.Panel, v runtimeSettings, rules redawnTaskRules) (panelBridge, error) {
@@ -67,7 +68,8 @@ func (s *Server) redawnBridge(p *alas.Panel, v runtimeSettings, rules redawnTask
 	}
 	c := v.activeClient()
 	tab := &redawnTab{
-		Panel: p, policy: policy, rules: rules, pending: make(map[string]redawnCall),
+		relayManaged: s.relayManaged,
+		Panel:        p, policy: policy, rules: rules, pending: make(map[string]redawnCall),
 		secret: v.token, mask: utf8.RuneCountInString(v.token) >= 8, invalidate: c.InvalidateInstances,
 	}
 	if !p.Admin {

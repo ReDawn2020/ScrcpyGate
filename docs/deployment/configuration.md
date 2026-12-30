@@ -164,9 +164,17 @@ SESSION_COOKIE_SECURE=true
 
 Do not trust a proxy just because it has a private IP. Explicitly enable `TRUST_PROXY` and restrict `TRUSTED_PROXY_IPS` to actual proxy addresses as seen by Gate. The example assumes a loopback peer. With a saved network policy, a trusted proxy must **overwrite** client-supplied headers and send both `X-Forwarded-For` (real client IP) and `X-Forwarded-Proto` (`http` or `https` as seen by the client), including on WebSocket upgrades. Do not enable `ALLOW_NULL_ORIGIN` or `ALLOW_MISSING_WEBSOCKET_ORIGIN` to work around a source validation problem.
 
+## ALAS++ notification relay
+
+Relay is off by default. Existing ALAS++ delivery and QQ templates keep working. Administrators can opt in under ALAS → Notification relay. Use a gateway origin reachable from ALAS++, such as `https://gate.example.com`. The proxy and gateway must allow POST requests to `/api/alas/notifications` from that network. Loopback in a separate container points to the container itself.
+
+Only bound instances participate. Gate waits for a stopped or failed scheduler and uses ReDawnUI conditional patches on `Alas.Error.OnePushConfig`. Confirm each existing configuration separately. Refresh relay status to check for native edits. QQ template sync pauses during relay and restoration. Administrators and bound users with device viewing rights get inbox messages. External administrator alerts for crashes, stuck schedulers and restart limits require separate opt-in under Notifications and a QQ recipient.
+
+Disable relay and wait for restoration before changing endpoints, deleting or copying managed instances. Callbacks stop immediately. The gateway preserves manual edits and excludes stale managed QQ recipients. If an instance was deleted externally, discard its notification backup only after confirming the instance is gone.
+
 ## ALAS and OnePush keys
 
-Gate uses one local key to encrypt the ReDawnUI password (`v1:`) and OnePush settings (`p1:`) separately. This key is not the WebUI password. Go preserves the existing formats without conversion. Back up the original key securely with its database. For decryption errors, restore that key rather than generating a replacement.
+Gate uses one local key to encrypt the ReDawnUI password (`v1:`), OnePush settings (`p1:`) and relay backups (`r1:`) separately. This key is not the WebUI password. Go preserves the existing formats without conversion. Back up the original key securely with its database. For decryption errors, restore that key rather than generating a replacement.
 
 - In production, inject `ALAS_TOKEN_ENCRYPTION_KEY` from a secret manager (32 bytes in hex or URL-safe Base64). Otherwise Gate uses `ALAS_TOKEN_ENCRYPTION_KEY_FILE` (`/app/data/.alas-token-encryption-key` in standard Compose). On a fresh installation the Go service provisions a local key at startup.
 - For a read-only check, use `docker compose exec scrcpygate /app/bin/scrcpygate alas-token-status --check`. This reports redacted key status, not WebUI availability.

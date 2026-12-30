@@ -400,6 +400,7 @@ func (s *Server) alasPermissions(w http.ResponseWriter, r *http.Request) {
 			reply(w, code, M{"detail": detail})
 			return
 		}
+		s.wakeRelay()
 		current(r).action = "alas_binding_set"
 		if g.Enabled != nil && !*g.Enabled || g.All && g.Name == "" {
 			current(r).action = "alas_binding_delete"

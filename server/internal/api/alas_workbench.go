@@ -245,6 +245,9 @@ func (s *Server) workbenchAlas(w http.ResponseWriter, r *http.Request) {
 	}
 	result := v.control(r.Context(), action, a.Name, allowed)
 	if result["ok"] == true {
+		if result["action"] == "stop" {
+			s.wakeRelay()
+		}
 		if !allowed() {
 			fail(w, 403, "configuration access changed")
 			return

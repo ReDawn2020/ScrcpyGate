@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/alas"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
 	"go.yaml.in/yaml/v3"
@@ -100,7 +101,14 @@ func (source pushSource) render(ctx context.Context, c alas.Client, qq string) (
 // pushTemplate verifies the remote mapping before publishing its field reference.
 func (s *Server) pushTemplate(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "GET" {
-		reply(w, 200, s.templateSource())
+		source := s.templateSource()
+		reply(w, 200, M{"config_name": source.Name, "recipient_field": source.Path, "relay_enabled": s.relayBusy()})
+		return
+	}
+	s.relayMu.Lock()
+	defer s.relayMu.Unlock()
+	if s.relayBusy() {
+		fail(w, 409, "ALAS relay enabled")
 		return
 	}
 	var source pushSource
@@ -153,9 +161,29 @@ func (s *Server) userConfigNames(user string) ([]string, error) {
 func (s *Server) syncTemplate(ctx context.Context, user, name string, remove bool) M {
 	skip := func(reason string) M { return M{"status": "skipped", "reason": reason} }
 	failed := func(reason string) M { return M{"status": "error", "reason": reason} }
+	s.relayMu.Lock()
+	defer s.relayMu.Unlock()
 	key := "alas_push_managed:" + name
 	ownerKey := "alas_push_recipient_user:" + name
 	last := s.db.Setting(key, "")
+	if s.relayBusy() {
+		// A removal or QQ change must still invalidate a previously managed
+		// recipient. The worker will only touch the exact last template.
+		if last != "" && s.db.Setting(ownerKey, "") == user && !s.relayManaged(name) {
+			k := "alas_relay:" + strings.ToLower(name)
+			v, err := s.runtimeSettings()
+			if err != nil || !v.configured() {
+				return failed("runtime_unavailable")
+			}
+			rec := relayRecord{Name: name, Base: v.base, State: "pending", CheckQQ: true}
+			raw, _ := json.Marshal(rec)
+			if s.db.Save(map[string]string{k: string(raw)}) != nil {
+				return failed("setup_failed")
+			}
+		}
+		s.wakeRelay()
+		return skip("relay_managed")
+	}
 	if remove && last == "" {
 		return skip("not_managed")
 	}
@@ -262,4 +290,28 @@ func (s *Server) syncTemplates(ctx context.Context, user string, names []string,
 		}
 	}
 	return M{"configs": results, "status": status, "reason": reason}
+}
+
+// A template can only be restored to its original, still-bound recipient.
+// Any field edited by hand is outside this check and remains untouched.
+func (s *Server) staleRecipient(name, raw string) bool {
+	if storage.Digest(strings.TrimSpace(raw)) != s.db.Setting("alas_push_managed:"+name, "") {
+		return false
+	}
+	owner := s.db.Setting("alas_push_recipient_user:"+name, "")
+	var qq string
+	err := s.db.QueryRow("SELECT u.qq FROM users u JOIN user_alas_configs b USING(username) WHERE u.username=? AND b.config_key=? AND u.enabled=1 AND (u.expires_at IS NULL OR u.expires_at>unixepoch())", owner, strings.ToLower(name)).Scan(&qq)
+	if err != nil || qq == "" {
+		return true
+	}
+	var config M
+	if yaml.Unmarshal([]byte(raw), &config) != nil {
+		return true
+	}
+	var value any = config
+	for _, key := range strings.Split(s.templateSource().Path, ".") {
+		m, _ := value.(M)
+		value = m[key]
+	}
+	return fmt.Sprint(value) != qq
 }

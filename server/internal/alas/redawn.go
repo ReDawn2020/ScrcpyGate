@@ -574,6 +574,20 @@ func (c Client) Authorized(ctx context.Context, op, name, target string, data an
 		}
 		result, err = call("instances.create", params)
 	case "onepush":
+		if input["require_stopped"] == true {
+			list, err := call("instances.list", nil)
+			if err != nil {
+				return nil, redawnStatus(err)
+			}
+			rows, ok := redawnInstances(list)
+			if !ok {
+				return nil, 502
+			}
+			state, code := redawnInstanceStatus(rows, name)
+			if code != 200 || state["status"] != "stopped" && state["status"] != "error" {
+				return nil, 409
+			}
+		}
 		old, exists := input["expected"]
 		_, oldString := old.(string)
 		value, ok := input["value"].(string)

@@ -27,19 +27,22 @@ interface Delivery {
   next_attempt_at: number;
 }
 interface Source {
+  relay_enabled?: boolean;
   config_name?: string;
   recipient_field?: string;
 }
-const eventIcons = { device_offline: WifiOff, account_expiring: CalendarClock, account_expired: CalendarX };
+const eventIcons = { device_offline: WifiOff, account_expiring: CalendarClock, account_expired: CalendarX, alas_error: Bell };
 const hints = computed<Record<string, string>>(() => ({
   device_offline: t('通知管理员和有查看权限的用户', 'Admins and users with viewing access'),
   account_expiring: t('到期前提醒用户续期', 'Remind users before expiry'),
   account_expired: t('账户到期后通知用户', 'Notify users after expiry'),
+  alas_error: t('向管理员推送实例崩溃、调度卡住和重启次数超限提醒', 'Notify admins about crashes, stuck schedulers and restart limits'),
 }));
 const events = computed<Record<string, string>>(() => ({
   device_offline: t('设备离线', 'Device offline'),
   account_expiring: t('账户即将到期', 'Account expiring'),
   account_expired: t('账户已到期', 'Account expired'),
+  alas_error: t('ALAS 实例异常', 'ALAS failure'),
 }));
 const deliveryStates = computed<Record<string, string>>(() => ({
   sent: t('已发送', 'Sent'),
@@ -70,6 +73,7 @@ const history = ref<Delivery[]>([]);
 const loadingHistory = ref(false);
 const historyError = ref('');
 const source = ref('');
+const relayEnabled = ref(false);
 const path = ref('data.user_id');
 const profiles = ref<string[]>([]);
 const original = ref<Source>();
@@ -196,10 +200,10 @@ async function test() {
 async function loadSource() {
   sourceError.value = '';
   try {
-    const [current, catalog] = await Promise.all([
-      request<Source>('/api/admin/push/alas-template'),
-      request<{ configs: string[] }>('/api/admin/alas/configs'),
-    ]);
+    const current = await request<Source>('/api/admin/push/alas-template');
+    relayEnabled.value = !!current.relay_enabled;
+    if (relayEnabled.value) return;
+    const catalog = await request<{ configs: string[] }>('/api/admin/alas/configs');
     source.value = current.config_name || '';
     path.value = current.recipient_field || 'data.user_id';
     profiles.value = [...new Set([source.value, ...(catalog.configs ?? [])].filter(Boolean))];
@@ -261,7 +265,7 @@ onMounted(() => {
     <header class="page-head">
       <div>
         <h1>{{ t('通知推送', 'Notifications') }}</h1>
-        <p>{{ t('通过 OnePush 发送设备和账户提醒。', 'Deliver device and account alerts via OnePush.') }}</p>
+        <p>{{ t('通过 OnePush 发送设备、账户和 ALAS 提醒。', 'Deliver device, account and ALAS alerts via OnePush.') }}</p>
       </div>
     </header>
     <div v-if="failure && !saved" class="actions">
@@ -445,28 +449,31 @@ onMounted(() => {
             <h2>{{ t('ALAS 错误推送', 'ALAS error notifications') }}</h2>
             <a href="/alas">{{ t('管理 ALAS', 'Manage ALAS') }}<ArrowUpRight /></a>
           </div>
-          <small class="muted">{{ t('由 ALAS 独立发送，仅用于新绑定。', 'ALAS sends these independently for new bindings.') }}</small>
-          <label class="field">
-            {{ t('模板配置', 'Source profile') }}
-            <select v-model="source" :disabled="!original || savingSource">
-              <option value="">{{ t('不自动配置', 'Disabled') }}</option>
-              <option v-for="p in profiles" :key="p">{{ p }}</option>
-            </select>
-          </label>
-          <label v-if="source" class="field">
-            {{ t('收件人字段', 'Recipient field') }}
-            <input required v-model.trim="path" :disabled="savingSource" />
-            <small class="muted">
-              {{ t('仅替换 OnePushConfig 中的收件 QQ。', 'Only the recipient QQ in OnePushConfig is replaced.') }}
-            </small>
-          </label>
-          <p v-if="sourceError" role="alert" class="error">{{ sourceError }}</p>
-          <button class="btn" type="button" v-if="sourceError && !original" @click="loadSource">
-            {{ t('重试', 'Retry') }}
-          </button>
-          <button v-else class="btn" :disabled="savingSource || !changed">
-            {{ t('保存 ALAS 模板', 'Save ALAS template') }}
-          </button>
+          <p v-if="relayEnabled">{{ t('网关正在转发或恢复原配置，QQ 模板同步已暂停。', 'QQ template sync is paused during relay and restoration.') }}</p>
+          <template v-else>
+            <small class="muted">{{ t('由 ALAS 独立发送，仅用于新绑定。', 'ALAS sends these independently for new bindings.') }}</small>
+            <label class="field">
+              {{ t('模板配置', 'Source profile') }}
+              <select v-model="source" :disabled="!original || savingSource">
+                <option value="">{{ t('不自动配置', 'Disabled') }}</option>
+                <option v-for="p in profiles" :key="p">{{ p }}</option>
+              </select>
+            </label>
+            <label v-if="source" class="field">
+              {{ t('收件人字段', 'Recipient field') }}
+              <input required v-model.trim="path" :disabled="savingSource" />
+              <small class="muted">
+                {{ t('仅替换 OnePushConfig 中的收件 QQ。', 'Only the recipient QQ in OnePushConfig is replaced.') }}
+              </small>
+            </label>
+            <p v-if="sourceError" role="alert" class="error">{{ sourceError }}</p>
+            <button class="btn" type="button" v-if="sourceError && !original" @click="loadSource">
+              {{ t('重试', 'Retry') }}
+            </button>
+            <button v-else class="btn" :disabled="savingSource || !changed">
+              {{ t('保存 ALAS 模板', 'Save ALAS template') }}
+            </button>
+          </template>
         </form>
         <section class="card stack">
           <div class="page-head">

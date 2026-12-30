@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/alas"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
 )
 
 // Exercise both sides of the text protocol without a device or a live ReDawnUI.
@@ -17,7 +18,14 @@ func redawnRPCFixture(t *testing.T, p *alas.Panel, global, personal map[string]b
 	t.Helper()
 	s := &Server{root: filepath.Join("..", "..", "..")}
 	var rules redawnTaskRules
-	if !p.Admin {
+	if p.Admin {
+		db, err := storage.Open(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Close() })
+		s.db = db
+	} else {
 		var err error
 		rules, err = s.loadRedawnRules("")
 		if err != nil {

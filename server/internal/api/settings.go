@@ -276,6 +276,10 @@ func (s *Server) siteSettings(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
+			if changes["alas_enabled"] == "false" && s.relayBusy() {
+				fail(w, 409, relayBusyMessage)
+				return
+			}
 			if e := s.db.Save(changes); e != nil {
 				fail(w, 503, "settings unavailable")
 				return

@@ -120,6 +120,9 @@ func (s *Server) runExits(ctx context.Context, now time.Time) {
 
 // MonitorALAS runs exit handling and optional read-only health checks only for a configured WebUI.
 func (s *Server) MonitorALAS(ctx context.Context) {
+	relayDone := make(chan struct{})
+	go func() { defer close(relayDone); s.monitorRelays(ctx) }()
+	defer func() { <-relayDone }()
 	configured := func() bool {
 		v, err := s.runtimeSettings()
 		return err == nil && v.configured()

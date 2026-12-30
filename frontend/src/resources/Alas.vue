@@ -17,6 +17,7 @@ import { errorText, t, toast } from '../app';
 import Dialog from '../components/Dialog.vue';
 import AlasEditor from './AlasEditor.vue';
 import AlasConnection from './AlasConnection.vue';
+import AlasRelay from './AlasRelay.vue';
 import AlasVisibility from './AlasVisibility.vue';
 
 interface User {
@@ -73,6 +74,7 @@ let overviewRead = 0;
 let connectionRead = 0;
 const bindingOpen = ref(false);
 const menuOpen = ref(false);
+const relayOpen = ref(false);
 const editorConfig = ref<string>();
 const initial = ref(false);
 const creating = ref(false);
@@ -498,6 +500,9 @@ onBeforeUnmount(() => {
       <button type="button" :disabled="!overview?.settings.enabled" aria-haspopup="dialog" @click="menuOpen = true">
         {{ t('任务可见性', 'Task visibility') }}
       </button>
+      <button type="button" :disabled="!overview?.settings.enabled" aria-haspopup="dialog" @click="relayOpen = true">
+        {{ t('通知转发', 'Notification relay') }}
+      </button>
     </nav>
     <section v-if="tab === 'users'" class="workspace">
       <aside class="master">
@@ -730,6 +735,7 @@ onBeforeUnmount(() => {
       </section>
     </section>
     <AlasConnection v-if="connectionOpen" :initial="initial" :settings="connectionSettings" :has-bindings="!overview || !!overview.assignments.length" @close="initial = connectionOpen = false" @saved="connectionSaved" />
+    <AlasRelay v-if="relayOpen" @close="relayOpen = false" />
     <AlasVisibility v-if="menuOpen && overview" :users="overview.users" @close="menuOpen = false" />
     <Dialog v-if="creating" :title="t('创建实例', 'Create instance')" :locked="busy" @close="creating = false">
       <p v-if="error" role="alert" class="error">{{ error }}</p>
@@ -956,6 +962,7 @@ onBeforeUnmount(() => {
   line-height: 1.35;
 }
 .tabs {
+  flex-wrap: wrap;
   align-self: flex-start;
   max-width: 100%;
   gap: 3px;

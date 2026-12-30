@@ -35,6 +35,61 @@ describe('Alas', () => {
     request.mockReset();
   });
 
+  it('loads relay settings on demand and confirms replacement only for the selected revision', async () => {
+    const relay = { enabled: false, origin: 'http://scrcpygate:5000', items: {} };
+    const active = {
+      ...relay, enabled: true,
+      items: {
+        farm: { name: 'farm', state: 'manual', revision: 'previous' },
+        locked: { name: 'locked', state: 'manual' },
+      },
+    };
+    request.mockResolvedValueOnce(overview).mockResolvedValueOnce(relay)
+      .mockResolvedValueOnce(active).mockResolvedValueOnce(active);
+    const wrapper = mount(Alas);
+    await flushPromises();
+    expect(request).toHaveBeenCalledTimes(1);
+    await wrapper.findAll('button').find(b => b.text() === '通知转发')!.trigger('click');
+    await flushPromises();
+    expect(request).toHaveBeenLastCalledWith('/api/admin/alas/relay');
+    expect(wrapper.find('dialog input[type=password]').exists()).toBe(false);
+    expect(wrapper.find('dialog input[type=url]').exists()).toBe(false);
+    await wrapper.get('dialog input[type=checkbox]').setValue(true);
+    await wrapper.findAll('dialog button').find(b => b.text() === '保存转发设置')!.trigger('click');
+    await flushPromises();
+    expect(request).toHaveBeenLastCalledWith('/api/admin/alas/relay', {
+      method: 'PUT', body: { enabled: true, origin: relay.origin },
+    });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const replace = wrapper.findAll('dialog button').filter(b => b.text() === '切换到网关转发');
+    expect(replace).toHaveLength(1);
+    await replace[0].trigger('click');
+    expect(request).toHaveBeenCalledTimes(3);
+    await replace[0].trigger('click');
+    await flushPromises();
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('farm'));
+    expect(request).toHaveBeenLastCalledWith('/api/admin/alas/relay', {
+      method: 'PUT', body: { enabled: true, origin: relay.origin, replace: 'farm', revision: 'previous' },
+    });
+    wrapper.unmount();
+  });
+
+  it('keeps the relay form read-only after denied access and shows pending restores on retry', async () => {
+    request.mockResolvedValueOnce(overview).mockRejectedValueOnce(new ApiError(403, 'forbidden'))
+      .mockResolvedValueOnce({ enabled: false, origin: '', items: { farm: { name: 'farm', state: 'restoring' } } });
+    const wrapper = mount(Alas);
+    await flushPromises();
+    await wrapper.findAll('button').find(b => b.text() === '通知转发')!.trigger('click');
+    await flushPromises();
+    expect(wrapper.get('dialog [role=alert]').text()).toBeTruthy();
+    expect(wrapper.find('dialog input').exists()).toBe(false);
+    await wrapper.findAll('dialog button').find(b => b.text() === '重试')!.trigger('click');
+    await flushPromises();
+    expect(wrapper.get('dialog').text()).toContain('等待恢复原配置');
+    expect(wrapper.find('dialog [role=alert]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
   it('repairs from local settings while discovery hangs and ignores stale discovery after save', async () => {
     let discover!: (data: unknown) => void;
     const saved = { ...overview, ok: true, settings: { ...overview.settings, base_url: 'http://other:22267' } };
