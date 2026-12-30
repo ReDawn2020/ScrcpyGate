@@ -24,6 +24,12 @@ type peer struct {
 // bind advertises an available live helper only for an opted-in single-device viewer.
 func (p *peer) bind(session *mirror.Session, requested bool, hello M) {
 	stream, epoch, reason := session.Bridge()
+	if reason == "framebus" {
+		hello["video_upstream"] = "framebus"
+		hello["control_upstream"] = "framebus"
+		p.epoch = epoch
+		return
+	}
 	if stream != nil {
 		hello["video_upstream"] = "webrtc-helper"
 	}

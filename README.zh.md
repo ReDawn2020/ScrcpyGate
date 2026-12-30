@@ -10,7 +10,7 @@
 
 [English](README.md) · 简体中文
 
-[快速开始](#快速开始) · [界面预览](#界面预览) · [连接 ALAS](#连接-alas) · [使用文档](#使用文档) · [问题反馈](https://github.com/Ange-Katrina/ScrcpyGate/issues)
+[快速开始](#快速开始) · [界面预览](#界面预览) · [连接 ALAS](#连接-alas) · [FrameBus 直连](docs/deployment/framebus.md) · [使用文档](#使用文档) · [问题反馈](https://github.com/Ange-Katrina/ScrcpyGate/issues)
 
 </div>
 
