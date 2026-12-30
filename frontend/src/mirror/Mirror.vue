@@ -665,6 +665,21 @@ async function start(ids: string[]) {
   }
 }
 
+// Remember explicit clicks, not every offline device restored from storage.
+// A status event or a refreshed inventory can make several slots ready at once.
+const waitingForPreview = shallowReactive(new Set<string>());
+watch(() => isSplit.value && canWatch.value && session.is_admin
+  ? visibleTiles.value.map(d => [d.id, d.online] as const) : [], items => {
+  const ready: string[] = [];
+  for (const id of waitingForPreview) {
+    const tile = items.find(([key]) => key === id);
+    if (tile && !tile[1]) continue;
+    waitingForPreview.delete(id);
+    if (tile && linked.value.includes(id)) ready.push(id);
+  }
+  if (ready.length) void start(ready);
+}, { flush: 'post' });
+
 // A direct device selection in the linked workspace toggles only that preview.
 async function choose(id: string, open = false) {
   const d = devices.value.find((item) => item.id === id);
@@ -678,12 +693,13 @@ async function choose(id: string, open = false) {
     }
     if (!canWatch.value) return;
     // Layout slots are independent of the 12 active stream limit in start().
-    if (!d.online || linked.value.length >= 16) {
-      toast(d.online ? t('预览数量已达上限', 'Preview limit reached') : deviceStatus(d));
+    if (linked.value.length >= 16) {
+      toast(t('预览数量已达上限', 'Preview limit reached'));
       return;
     }
     const restart = keepLive.value;
     keepLive.value = false;
+    if (!d.online) waitingForPreview.add(id);
     linked.value = [...linked.value, id];
     rememberView();
     await start(restart ? linked.value : [id]);
@@ -703,6 +719,7 @@ async function choose(id: string, open = false) {
 // Stop only this browser's own watchers.
 async function stopAll() {
   if (!confirm(t('停止当前所有投屏？', 'Stop all your streams?'))) return;
+  waitingForPreview.clear();
   exitControl();
   busy.value = true;
   try {
@@ -773,7 +790,9 @@ onMounted(() => {
       if (visibleAlas.value) void instances(false, true);
     }
   }, 15000);
-  setTargets(() => (syncing.value ? [...viewers.values()].filter((v) => v.owned) : []));
+  setTargets(() => syncing.value
+    ? visibleTiles.value.filter(d => d.online).map(d => viewers.get(d.id)).filter((v): v is Viewer => !!v?.owned)
+    : []);
   document.addEventListener('scrcpygate:event', event as EventListener);
   if (window.ResizeObserver) {
     observe = new ResizeObserver((entries) => {
@@ -865,7 +884,7 @@ onBeforeUnmount(() => {
           <template v-if="canWatch">
             <button data-grid="start" :disabled="busy || !visibleTiles.length || liveIds.length === visibleTiles.length"
               :aria-label="t('全部预览', 'Start all previews')" :title="t('全部预览', 'Start all previews')" @click="start(visibleTiles.map(d => d.id))"><Play /></button>
-            <button :disabled="busy || !liveIds.length" :aria-label="t('全部停止', 'Stop all')" :title="t('全部停止', 'Stop all')" @click="stopAll"><Square /></button>
+            <button :disabled="busy || (!liveIds.length && !waitingForPreview.size)" :aria-label="t('全部停止', 'Stop all')" :title="t('全部停止', 'Stop all')" @click="stopAll"><Square /></button>
           </template>
           <button class="refresh" :disabled="loading" :title="t('刷新设备', 'Refresh devices')" :aria-label="t('刷新设备', 'Refresh devices')" @click="reload">
             <RefreshCw :class="{ spin: loading }" />
@@ -985,7 +1004,7 @@ onBeforeUnmount(() => {
               :alas-details="cardStatuses?.get(device.id)?.details"
               @stats="measurements = $event"
               :control-mode="controlMode"
-              :synced="syncing && owned.has(device.id)"
+              :synced="syncing && device.online && owned.has(device.id)"
               @toggle-auto="fullscreenAuto = !fullscreenAuto"
               @open="choose(device.id, true)"
               @alas="runtimeDevice = device.id"
