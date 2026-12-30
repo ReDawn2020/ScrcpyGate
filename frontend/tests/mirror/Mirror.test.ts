@@ -319,6 +319,46 @@ describe('mirror workbench', () => {
     page.unmount();
   });
 
+  it.each(['grid', 'split'])('fits, reorders and restores %s tiles without restarting the viewer', async mode => {
+    vi.stubGlobal('innerWidth', 1600);
+    const key = 'scrcpygate-workspace:desktop:operator';
+    localStorage.setItem(key, JSON.stringify({ mode, linked: ['a', 'b', 'c'] }));
+    const page = mountWorkbench();
+    await flushPromises();
+    const before = state.viewers.get('b')!;
+    expect(page.find('[data-grid="arrangement"]').exists()).toBe(false);
+    await page.get('[data-grid="fit"]').trigger('click');
+    await page.get('[data-grid="arrangement"]').setValue('focus');
+    const names = () => page.findAll('.tile header strong').map(el => el.text());
+    expect(page.get<HTMLElement>('.tile').element.style.gridColumn).toBe('1 / -1');
+    await page.get('[data-grid="featured"]').setValue('c');
+    expect(names()).toEqual(['Android c', 'Android b', 'Android a']);
+    await page.get('[data-grid="move"]').trigger('click');
+    await page.get('[data-place="a"]').trigger('click');
+    await page.get('[data-place="b"]').trigger('click');
+    expect(names()).toEqual(['Android c', 'Android a', 'Android b']);
+    const handle = page.get<HTMLButtonElement>('[data-place="b"]');
+    handle.element.hasPointerCapture = () => true;
+    const hit = document.elementFromPoint;
+    document.elementFromPoint = () => page.get('[data-place="c"]').element;
+    await handle.trigger('pointerup', { pointerId: 1 });
+    document.elementFromPoint = hit;
+    expect(names()).toEqual(['Android b', 'Android a', 'Android c']);
+    expect(state.viewers.get('b')).toBe(before);
+    expect(before.destroy).not.toHaveBeenCalled();
+    await page.get('[data-grid="move"]').trigger('click');
+    expect(page.find('[data-place]').exists()).toBe(false);
+    await page.get('[data-grid="arrangement"]').setValue('2');
+    expect(page.get<HTMLElement>('.tiles').element.style.gridTemplateColumns).toContain('repeat(2,');
+    expect(page.get<HTMLElement>('.tile').element.style.gridColumn).toBe('');
+    page.unmount();
+    const restored = mountWorkbench();
+    await flushPromises();
+    expect(restored.get<HTMLSelectElement>('[data-grid="arrangement"]').element.value).toBe('2');
+    expect(restored.get('.tile header strong').text()).toBe('Android b');
+    restored.unmount();
+  });
+
   it('hides all preview headers without remounting viewers or removing the restore button', async () => {
     const page = mountWorkbench();
     await flushPromises();
@@ -447,8 +487,9 @@ describe('mirror workbench', () => {
       await bar.trigger('keydown', { key: 'ArrowLeft' });
       expect(width()).toBe(241);
       await page.get('[data-grid="fit"]').trigger('click');
-      expect(width()).toBe(317);
-      expect(card().height).toBe('202px');
+      expect(page.find('.tiles.column').exists()).toBe(false);
+      expect(page.get<HTMLElement>('.tiles').element.style.gridTemplateColumns).toMatch(/^repeat\([23],/);
+      expect(page.findAll('.tiles .tile')).toHaveLength(6);
       await page.get('[data-device="f"]').trigger('click');
       await page.get('[data-device="e"]').trigger('click');
       await page.get('.zoom').setValue('20');

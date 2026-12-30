@@ -3,6 +3,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, w
 import {
   Eye,
   Grid2X2,
+  Grip,
+  Move,
   LayoutGrid,
   Link2,
   PanelLeftOpen,
@@ -31,9 +33,9 @@ import DeviceSidebar from './DeviceSidebar.vue';
 import PowerControls from './PowerControls.vue';
 import Divider from './Divider.vue';
 import ViewerTile from './ViewerTile.vue';
+import { arrange, type Arrangement } from './arrange';
 import { layoutMemory, previewZoom } from './layoutMemory';
 import {
-  fitGrid,
   pictureBox,
   linkedRowHeight,
   minTileWidth,
@@ -93,7 +95,6 @@ const automatic = computed({
   get: () => prefs.value.automatic,
   set: (value: boolean) => {
     prefs.value.automatic = value;
-    if (column.value?.full) desktop.columnWidth = undefined;
     rememberView();
   },
 });
@@ -130,7 +131,12 @@ const scope = computed(() => (session.is_admin ? '' : selected.value));
 const powerFocus = ref<{ device: string; config?: string }>();
 const activeId = computed(() => selectedConfig.value?.device_id || scope.value);
 const visibleTiles = computed(() => {
-  if (isGrid.value) return devices.value;
+  if (isGrid.value) {
+    const order = prefs.value.gridOrder;
+    if (!order.length) return devices.value;
+    const rank = new Map(order.map((id, i) => [id, i]));
+    return [...devices.value].sort((a, b) => (rank.get(a.id) ?? order.length) - (rank.get(b.id) ?? order.length));
+  }
   if (isSplit.value && session.is_admin)
     return linked.value.map((id) => devices.value.find((d) => d.id === id)).filter((d): d is MirrorDevice => !!d);
   return sessionDevice.value ? [sessionDevice.value] : [];
@@ -153,18 +159,72 @@ const aspects = computed(() => visibleTiles.value.map(d =>
 const headerLabel = computed(() => prefs.value.hideHeaders
   ? t('显示设备栏', 'Show device headers') : t('隐藏设备栏', 'Hide device headers'));
 const inset = computed(() => prefs.value.hideHeaders ? 2 : 10);
-const paging = computed(() => isSplit.value && previews.value && narrow.value && stacked.value);
+const paging = computed(() => !automatic.value && isSplit.value && previews.value && narrow.value && stacked.value);
 const gap = computed(() => narrow.value ? 8 : 12);
 const headerHeight = computed(() => viewportWidth.value <= 720 || touch ? 36 : tileHeader);
 const chrome = computed(() => prefs.value.hideHeaders ? 2 : headerHeight.value + tileSpacing);
 const paneSize = ref({ width: window.innerWidth - side.value, height: window.innerHeight });
-const autoGrid = computed(() => isGrid.value && automatic.value);
-const grid = computed(() => fitGrid(
-  bounds.value.width, bounds.value.height, aspects.value, gap.value, chrome.value, inset.value,
+const autoGrid = computed(() => previews.value && automatic.value);
+const layoutKey = computed(() => isSplit.value ? 'splitLayout' : 'gridLayout');
+const arrangement = computed({
+  get: () => prefs.value[layoutKey.value],
+  set: (value: Arrangement) => { prefs.value[layoutKey.value] = value; },
+});
+const grid = computed(() => arrange(
+  bounds.value.width, bounds.value.height, aspects.value, arrangement.value, gap.value, chrome.value, inset.value,
 ));
+const editing = ref(false);
+const picking = ref('');
+const hovering = ref('');
+function finishMoving() {
+  editing.value = false;
+  picking.value = hovering.value = '';
+}
+watch([mode, automatic, arrangement], finishMoving);
+watch(visibleTiles, tiles => {
+  if (tiles.length < 2) finishMoving();
+  else if (!tiles.some(d => d.id === picking.value)) picking.value = hovering.value = '';
+});
+function swap(from: string, to: string) {
+  const ids = visibleTiles.value.map(d => d.id);
+  const a = ids.indexOf(from), b = ids.indexOf(to);
+  picking.value = hovering.value = '';
+  if (a < 0 || b < 0 || a === b) return;
+  [ids[a], ids[b]] = [ids[b], ids[a]];
+  if (isGrid.value) prefs.value.gridOrder = ids;
+  else linked.value = ids;
+  rememberView();
+}
+function toggleMoving() {
+  if (editing.value) return finishMoving();
+  for (const v of viewers.values()) v.cancelInput?.();
+  editing.value = true;
+}
+function pick(id: string) {
+  if (picking.value) swap(picking.value, id);
+  else picking.value = id;
+}
+function dropTarget(event: PointerEvent) {
+  const button = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-place]');
+  return button && workspace.value?.contains(button) ? button.dataset.place || '' : '';
+}
+function beginMove(event: PointerEvent) {
+  if (event.isPrimary && event.button === 0) (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+}
+function trackMove(event: PointerEvent) {
+  if ((event.currentTarget as HTMLElement).hasPointerCapture(event.pointerId)) hovering.value = dropTarget(event);
+}
+function endMove(event: PointerEvent, id: string) {
+  const button = event.currentTarget as HTMLElement;
+  if (!button.hasPointerCapture(event.pointerId)) return;
+  const target = dropTarget(event);
+  hovering.value = '';
+  if (target && target !== id) swap(id, target);
+  else if (target) pick(id);
+}
 // Use the same four-row stop even when only part of the column is occupied.
 const column = computed(() => {
-  if (!isSplit.value || stacked.value) return;
+  if (!isSplit.value || stacked.value || autoGrid.value) return;
   const count = aspects.value.length;
   const maxRows = !automatic.value && zoom.value === previewZoom.min ? 5 : 4;
   const ratio = count ? Math.max(...aspects.value) : 16 / 9;
@@ -180,10 +240,8 @@ const boxes = computed(() => {
     const height = fit.height + Math.max(0, width - fit.width) / fit.ratio;
     return aspects.value.map(() => ({ width, height }));
   }
-  const { width, height } = bounds.value;
-  const limit = isSplit.value && automatic.value ? linkedRowHeight(height, aspects.value.length, gap.value) : Infinity;
   return aspects.value.map(ratio =>
-    pictureBox(width, ratio, automatic.value ? 0 : zoom.value, chrome.value, inset.value, limit));
+    pictureBox(bounds.value.width, ratio, zoom.value, chrome.value, inset.value));
 });
 const tileStyles = computed(() => {
   if (!previews.value) return;
@@ -193,23 +251,23 @@ const tileStyles = computed(() => {
     const firstFour = boxes.value.slice(0, 4).reduce((sum, box) => sum + box.height, 3 * gap.value);
     return { ...common, maxHeight: firstFour + 'px' };
   }
-  const { widths, height } = grid.value;
-  const rows = aspects.value.map((ratio, i) => (widths[i % widths.length] - inset.value) / ratio);
-  const tracks = [];
-  for (let i = 0; i < rows.length; i += widths.length) {
-    const picture = height || Math.max(...rows.slice(i, i + widths.length));
-    tracks.push(Math.floor(picture + chrome.value) + 'px');
-  }
+  const { columns, rows, gap: spacing, top } = grid.value;
   return {
     ...common,
-    gridTemplateRows: tracks.join(' '),
-    gridTemplateColumns: widths.map(w => Math.floor(w) + 'px').join(' '),
+    gap: spacing + 'px',
+    gridTemplateRows: top
+      ? top + 'px repeat(' + (rows - 1) + ', minmax(0, 1fr))'
+      : 'repeat(' + rows + ', minmax(0, 1fr))',
+    gridTemplateColumns: 'repeat(' + columns + ', minmax(0, 1fr))',
   };
 });
 const cards = computed(() => visibleTiles.value.map((device, index) => {
   const box = boxes.value[index];
-  const width = box?.width ?? (paging.value ? bounds.value.width : grid.value.widths[index % grid.value.widths.length]);
-  return { device, narrow: width < 200, style: box ? { width: box.width + 'px', height: box.height + 'px' } : undefined };
+  const large = autoGrid.value && !!grid.value.top && index === 0;
+  const width = box?.width ?? (paging.value || large ? bounds.value.width : grid.value.cell);
+  const style = box ? { width: box.width + 'px', height: box.height + 'px' }
+    : large ? { gridColumn: '1 / -1' } : undefined;
+  return { device, narrow: width < 200, style };
 }));
 
 // The handle stays inside the viewport even when ALAS is completely folded.
@@ -234,6 +292,7 @@ const suggestedSplit = computed(() => {
     const box = pictureBox(width - 8, ratio, automatic.value ? 0 : zoom.value, chrome.value, inset.value);
     return Math.max(splitMin.value, Math.min(height - 164, box.height + 8));
   }
+  if (autoGrid.value) return Math.round(width * 0.48);
   if (column.value?.full) return splitMin.value;
   if (!previews.value) return Math.round(width * 0.46);
   if (!aspects.value.length) return Math.round(width * 0.32);
@@ -611,7 +670,8 @@ async function choose(id: string, open = false) {
       return;
     }
     if (!canWatch.value) return;
-    if (!d.online || linked.value.length >= 12) {
+    // Layout slots are independent of the 12 active stream limit in start().
+    if (!d.online || linked.value.length >= 16) {
       toast(d.online ? t('预览数量已达上限', 'Preview limit reached') : deviceStatus(d));
       return;
     }
@@ -755,6 +815,20 @@ onBeforeUnmount(() => {
           <button :aria-pressed="automatic" :title="t('自动排列', 'Auto fit')" :aria-label="t('自动排列', 'Auto fit')" data-grid="fit" @click="automatic = !automatic">
             <Grid2X2 /><span>{{ t('自动排列', 'Auto fit') }}</span>
           </button>
+          <select v-if="automatic" v-model="arrangement" data-grid="arrangement" :aria-label="t('排列布局', 'Preview layout')">
+            <option value="auto">{{ t('自适应', 'Best fit') }}</option>
+            <option v-for="n in 4" :key="n" :value="n">{{ t('等分 · ' + n + ' 列', 'Equal · ' + n + ' cols') }}{{ visibleTiles.length >= n ? ' × ' + Math.ceil(visibleTiles.length / n) : '' }}</option>
+            <option value="focus">{{ visibleTiles.length > 1 ? t('上大下小 · 1大' + (visibleTiles.length - 1) + '小', 'Featured · 1 + ' + (visibleTiles.length - 1)) : t('上大下小', 'Featured') }}</option>
+          </select>
+          <select v-if="automatic && arrangement === 'focus' && visibleTiles.length > 1"
+            class="featured-select" data-grid="featured" :aria-label="t('放大窗口', 'Featured device')"
+            :value="visibleTiles[0].id" @change="swap(visibleTiles[0].id, ($event.target as HTMLSelectElement).value)">
+            <option v-for="d in visibleTiles" :key="d.id" :value="d.id">{{ d.name }}</option>
+          </select>
+          <button v-if="visibleTiles.length > 1" data-grid="move" :aria-pressed="editing" @click="toggleMoving"
+            :aria-label="t('调整窗口', 'Move previews')" :title="t('拖动窗口或依次点选两个窗口交换位置', 'Drag or pick two previews to swap')">
+            <Move /><span>{{ editing ? t('完成', 'Done') : t('调整窗口', 'Move') }}</span>
+          </button>
           <button data-grid="headers" :aria-pressed="prefs.hideHeaders" :title="headerLabel" :aria-label="headerLabel"
             @click="toggleHeaders">
             <PanelTopOpen v-if="prefs.hideHeaders" /><PanelTopClose v-else />
@@ -869,19 +943,19 @@ onBeforeUnmount(() => {
     <section class="content flex min-w-0 grow flex-col">
       <div v-if="failure || configError" class="error m-3" role="alert">{{ failure || configError }}</div>
       <div ref="panes" class="panes" :class="{ stacked }">
-        <section v-show="mode !== 'alas'" ref="workspace" class="workspace" :class="{ split: isSplit, previews, paging }">
+        <section v-show="mode !== 'alas'" ref="workspace" class="workspace" :class="{ split: isSplit, previews, paging, fitted: autoGrid }" @keydown.esc="finishMoving">
           <div
             v-if="visibleTiles.length"
             class="tiles"
-            :class="{ flow: previews && !autoGrid, column: isSplit && previews && !paging, carousel: paging }"
+            :class="{ flow: previews && !autoGrid, column: isSplit && previews && !paging && !autoGrid, carousel: paging }"
             :style="tileStyles"
           >
             <ViewerTile
-              v-for="{ device, style, narrow: tight } in cards"
+              v-for="({ device, style, narrow: tight }, index) in cards"
               :key="device.id + ':' + (previews ? fps : 0)"
               :device="device"
               :grid="previews"
-              :hide-header="prefs.hideHeaders"
+              :hide-header="prefs.hideHeaders || (autoGrid && grid.compact)"
               :style="style"
               :narrow="tight"
               :fps="fps"
@@ -904,7 +978,15 @@ onBeforeUnmount(() => {
               @state="states.set(device.id, $event)"
               @ratio="ratios.set(device.id, $event)"
               @disposed="dispose(device.id)"
-            />
+            >
+              <button v-if="editing" class="position-handle" :data-place="device.id"
+                :class="{ destination: hovering === device.id }" :aria-pressed="picking === device.id"
+                :aria-label="t('移动窗口', 'Move preview') + ' ' + (index + 1) + ' · ' + device.name"
+                @pointerdown.stop="beginMove" @pointermove.stop="trackMove" @pointerup.stop="endMove($event, device.id)"
+                @pointercancel="hovering = ''" @click.stop="!$event.detail && pick(device.id)">
+                <Grip /><span>{{ index + 1 }} · {{ device.name }}</span>
+              </button>
+            </ViewerTile>
           </div>
           <div v-else-if="!loading" class="empty-state">
             <Monitor />
@@ -1131,7 +1213,7 @@ onBeforeUnmount(() => {
   .shade { display: block; position: fixed; inset: 0; background: #11111866; z-index: 20; }
   .bar { min-height: 50px; flex-wrap: wrap; gap: 3px; padding: 4px 8px; }
   .identity { gap: 5px; }
-  .app-icon, .account span, .sizing > :not(button), .sizing button span, .admin-link { display: none; }
+  .app-icon, .account span, .sizing > :not(button, [data-grid]), .sizing button span, .admin-link { display: none; }
   .account { border: none; padding: 5px; }
   .account b { width: 26px; height: 26px; }
   .utilities { gap: 2px; }
@@ -1188,6 +1270,32 @@ onBeforeUnmount(() => {
   padding: 10px 18px 16px;
 }
 .workspace.previews { padding: 12px; }
+.workspace.fitted { overflow: hidden; }
+.workspace.fitted .tiles > .tile { min-width: 0; min-height: 0; }
+.grouped .featured-select { max-width: 128px; }
+.position-handle {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px;
+  background: #0b173a80;
+  color: white;
+  border-radius: inherit;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  overflow: hidden;
+}
+.position-handle span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.position-handle:active { cursor: grabbing; }
+.position-handle:is(.destination, [aria-pressed=true], :focus-visible) {
+  background: #1357bd80;
+  box-shadow: inset 0 0 0 3px var(--blue);
+}
 .workspace.split {
   flex: 0 0 var(--split);
 }
