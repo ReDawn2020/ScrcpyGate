@@ -54,7 +54,7 @@ Local password login stays enabled. Existing accounts can [link an OIDC identity
 | ![Resolution, frame rate and bitrate controls](docs/assets/screenshots/en-US-quality.webp) | ![Toolbar and status bar settings by role](docs/assets/screenshots/en-US-mirror-admin.webp) |
 
 - **Watch together and take turns.** Grant view and control permissions separately for each device and set account expiry dates. Other viewers stay connected while one person interacts.
-- **Monitor several devices.** Administrators can arrange [multiple windows (Chinese)](docs/deployment/multiview.zh.md) and request control per device.
+- **Monitor several devices.** Administrators can arrange [multiple windows (Chinese)](docs/deployment/multiview.zh.md) and request control per device. On phones, tap **Layout** in the preview toolbar for orientation, arrangement, frame rate and zoom.
 - **Match quality to your connection.** Pick a [target up to 100 Mbps](docs/deployment/configuration.md#video-bitrate-limits) and a fullscreen preference. A still screen can stream well below the configured frame rate cap.
 - **Follow automation tasks.** Connect [ALAS++](#connect-alas) to check task status and open its native panel from the workbench.
 
