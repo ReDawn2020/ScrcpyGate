@@ -3,8 +3,10 @@ package api
 import (
 	json "encoding/json/v2"
 	"net/http"
+	"strings"
 
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/alas"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/device"
 )
 
 // A viewing grant, an unbound admin fallback or an ALAS-only assignment is
@@ -40,6 +42,12 @@ func (s *Server) devicePower(w http.ResponseWriter, r *http.Request) {
 			return ""
 		}
 		addr, reason := adbEndpoint(raw)
+		// Only a manually assigned device may use TinyDroid's exact local
+		// serial. DevicePower also verifies the ALAS peer and emulator type.
+		if reason == "loopback" && raw == addr && strings.HasPrefix(raw, "127.0.0.1:") &&
+			!strings.HasPrefix(raw, "127.0.0.1:0") && device.LocalADBServer(s.cfg) {
+			return addr
+		}
 		if reason != "" {
 			return ""
 		}

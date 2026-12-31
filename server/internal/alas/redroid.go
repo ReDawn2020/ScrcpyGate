@@ -7,9 +7,9 @@ import (
 	"time"
 )
 
-var redroidID = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var devicePowerID = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// DevicePower resolves one already configured ReDroid on a private, authenticated
+// DevicePower resolves one configured ReDroid or TinyDroid on a private, authenticated
 // socket. Only the running flag leaves this package. Never retry a mutation.
 func (c Client) DevicePower(ctx context.Context, name, address, action string, allowed func() bool) (bool, int) {
 	if !RedawnName(name) || address == "" || (action != "check" && action != "start" && action != "stop") {
@@ -20,11 +20,16 @@ func (c Client) DevicePower(ctx context.Context, name, address, action string, a
 	}
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	conn, err := c.OpenPanel(ctx)
+	var peer probeInfo
+	conn, err := c.openRedawn(ctx, Payload{}, &peer)
 	if err != nil {
 		return false, redawnStatus(err)
 	}
 	defer conn.CloseNow()
+	local := strings.HasPrefix(address, "127.0.0.1:")
+	if local && !peer.local {
+		return false, 403
+	}
 	call := func(method string, p Payload) (any, error) { return redawnRequest(ctx, conn, method, p, allowed) }
 	result, err := call("instances.list", nil)
 	if err != nil {
@@ -51,8 +56,8 @@ func (c Client) DevicePower(ctx context.Context, name, address, action string, a
 	if !matched {
 		return false, 409
 	}
-	// redroid.probe can fill missing settings. Require a complete explicit
-	// binding first, including the saved container identity, even for checks.
+	// A probe can fill missing settings. Require a complete explicit binding
+	// first, including the saved device identity, even for checks.
 	params := Payload{"instance": name}
 	result, err = call("config.get", params)
 	if err != nil {
@@ -64,10 +69,22 @@ func (c Client) DevicePower(ctx context.Context, name, address, action string, a
 	emu, _ := settings["Emulator"].(Payload)
 	info, _ := settings["EmulatorInfo"].(Payload)
 	if doc["instance"] != name || !strings.EqualFold(textField(emu, "Serial"), address) ||
-		info["Emulator"] != "ReDroid" || textField(info, "name") == "" || textField(info, "path") == "" {
+		textField(info, "name") == "" || textField(info, "path") == "" {
 		return false, 409
 	}
-	result, err = call("redroid.probe", params)
+	var backend string
+	switch info["Emulator"] {
+	case "ReDroid":
+		if local {
+			return false, 403
+		}
+		backend = "redroid"
+	case "TinyDroid":
+		backend = "tinydroid"
+	default:
+		return false, 409
+	}
+	result, err = call(backend+".probe", params)
 	if err != nil {
 		return false, redawnStatus(err)
 	}
@@ -75,7 +92,7 @@ func (c Client) DevicePower(ctx context.Context, name, address, action string, a
 	target, _ := probe["target"].(Payload)
 	id, serial := textField(target, "id"), textField(target, "serial")
 	running, valid := target["running"].(bool)
-	if !valid || probe["changed"] != false || !redroidID.MatchString(id) || !strings.EqualFold(serial, address) ||
+	if !valid || probe["changed"] != false || !devicePowerID.MatchString(id) || !strings.EqualFold(serial, address) ||
 		target["name"] != info["name"] || target["path"] != info["path"] {
 		return false, 409
 	}
@@ -86,7 +103,7 @@ func (c Client) DevicePower(ctx context.Context, name, address, action string, a
 		return running, 200
 	}
 	defer c.InvalidateInstances()
-	result, err = call("redroid.control", Payload{"instance": name, "action": action, "id": id, "serial": serial})
+	result, err = call(backend+".control", Payload{"instance": name, "action": action, "id": id, "serial": serial})
 	if err != nil {
 		return false, redawnStatus(err)
 	}

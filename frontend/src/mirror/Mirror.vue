@@ -117,7 +117,7 @@ const busy = ref(false),
   targetDraft = ref<Set<string>>();
 const syncing = computed(() => targets.value.size >= 2);
 const syncNotice = computed(() => devices.value.some(d => targets.value.has(d.id) && d.videoSource === 'framebus')
-  ? t('FrameBus 仅同步触控和按键', 'FrameBus syncs only touch and keys')
+  ? t('仅支持文本输入的 FrameBus 设备会同步文本', 'Only text-capable FrameBus devices receive synced text')
   : t('操作和粘贴内容将同步', 'Input and pasted text are shared'));
 const targetNames = computed(() => devices.value.filter(d => targets.value.has(d.id)).map(d => d.name));
 const syncLabel = computed(() => syncing.value

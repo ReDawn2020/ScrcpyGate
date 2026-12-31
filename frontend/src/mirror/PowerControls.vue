@@ -81,7 +81,7 @@ async function operate(kind: 'device' | 'alas') {
     if (stamp !== generation) return;
     verified.value = undefined;
     toast(err instanceof ApiError && err.status === 409
-      ? t('请先停止占用设备的任务，并核对 ALAS 的 ReDroid 绑定。', 'Stop active tasks and check the ReDroid binding in ALAS.')
+      ? t('请先停止占用设备的任务，并核对 ALAS 中的 ReDroid 或 TinyDroid 绑定。', 'Stop active tasks and check the ReDroid or TinyDroid binding in ALAS.')
       : errorText(err), 'error');
   } finally {
     // Do not re-enable an old action while the refreshed status is in flight.

@@ -56,6 +56,12 @@ func Valid(address, name string) bool {
 	return e == nil && n > 0
 }
 
+// LocalADBServer reports whether loopback serials identify devices on this host.
+func LocalADBServer(c *config.Config) bool {
+	_, local := adbServerAddress(c.String("ADB_SERVER_SOCKET", os.Getenv("ADB_SERVER_SOCKET")))
+	return local
+}
+
 // newADB prefers the deployment override and then the system or bundled binary.
 func newADB(c *config.Config, root string) ADB {
 	path := c.String("ADB_PATH", "")
