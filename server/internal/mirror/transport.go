@@ -85,6 +85,9 @@ func (s *Source) Send(payload []byte) error {
 		if f.closed {
 			return unavailable
 		}
+		if s.Options.FrameBus && len(payload) > 0 && (payload[0] == 1 || payload[0] == 9) {
+			return f.text(payload)
+		}
 		if s.Options.FrameBus && len(payload) == 2 && payload[0] == 4 {
 			// Back-or-screen-on has no direct equivalent. Send KEYCODE_BACK.
 			key := [14]byte{0, payload[1], 0, 0, 0, 4}

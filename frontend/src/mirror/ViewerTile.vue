@@ -239,7 +239,8 @@ const readings = computed(() => {
 
 // A lease granted on another device must never enable this tile.
 function disabled(id: string) {
-  if (direct.value && ['keyboard', 'text_input', 'alt_keyboard', 'notification_panel', 'settings_panel', 'collapse_panels'].includes(id)) return true;
+  if (direct.value && ['notification_panel', 'settings_panel', 'collapse_panels'].includes(id)) return true;
+  if (direct.value && stats.value.framebusText !== true && ['keyboard', 'text_input', 'alt_keyboard'].includes(id)) return true;
   if (id === 'watch') return !live.value && !props.device.online;
   if (id === 'acquire') return !owned.value && (!allowed.value || !playing.value);
   if (['more', 'fullscreen', 'rotate', 'reset_view', '@alas', 'auto_control'].includes(id)) return false;
@@ -468,7 +469,7 @@ async function run(id: string) {
 
 /** 从当前设备发送一次，由同一条输入路径分发给选中的同步目标。 */
 function sendText(text: string) {
-  if (!direct.value && owned.value && playing.value) viewer.value?.text(text);
+  if (!disabled('text_input')) viewer.value?.text(text);
   textOpen.value = false;
 }
 

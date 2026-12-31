@@ -611,6 +611,28 @@ describe('Viewer lifecycle and input', () => {
     expect([up.getUint8(1), up.getUint16(18), up.getUint16(20)]).toEqual([1, 720, 1280]);
   });
 
+  it('sends FrameBus text only with a negotiated control grant and forgets it on release', async () => {
+    vi.stubGlobal('WebSocket', FakeSocket);
+    const { viewer } = setup();
+    await play(viewer, 'framebus');
+    for (const supported of [true, false]) {
+      const acquired = viewer.acquire();
+      const control = sockets.at(-1)!;
+      control.open();
+      control.message(JSON.stringify({ type: 'control_lock', ok: true, framebus_text: supported }));
+      await acquired;
+      control.message(JSON.stringify({ type: 'control_lock', ok: true })); // keepalive
+      viewer.text('中😀');
+      viewer.text('Z');
+      viewer.text('a\0b');
+      const packets = control.sent.filter((p): p is ArrayBuffer => p instanceof ArrayBuffer);
+      expect(packets.map(p => new DataView(p).getUint8(0))).toEqual(supported ? [9, 1] : []);
+      if (supported) expect(new TextDecoder().decode(packets[0].slice(14))).toBe('中😀');
+      viewer.release();
+    }
+    viewer.destroy();
+  });
+
   it('filters unsupported local and synchronized commands without releasing direct controls', async () => {
     vi.stubGlobal('WebSocket', FakeSocket);
     const devices = [setup().viewer, setup().viewer];

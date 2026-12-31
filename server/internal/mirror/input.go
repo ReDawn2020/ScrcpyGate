@@ -1,6 +1,7 @@
 package mirror
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net"
@@ -21,6 +22,8 @@ const (
 	inpReleaseAll = 8
 	inpKeepAlive  = 9
 	inpGetSize    = 10
+	inpTextProbe  = 11
+	inpTextWrite  = 12
 )
 
 // Source.writer owns the connection and all input state. A gesture that
@@ -30,6 +33,7 @@ type frameInput struct {
 	conn          net.Conn
 	retry, last   time.Time
 	closed        bool
+	textOK        bool
 	width, height uint16
 	fingers       map[uint64]byte
 	keys          map[uint32]bool
@@ -41,6 +45,7 @@ func (f *frameInput) held() bool {
 }
 
 func (f *frameInput) reset() {
+	f.textOK = false
 	if f.conn != nil {
 		f.conn.Close()
 		f.conn = nil
@@ -89,9 +94,13 @@ func readInput(c net.Conn, b []byte) bool {
 // A missing reply is ambiguous. Discard held state, close to cancel on
 // Android, and never replay that request or its trailing MOVE/UP packets.
 func (f *frameInput) request(p [8]byte) error {
+	return f.exchange(p[:])
+}
+
+func (f *frameInput) exchange(p []byte) error {
 	var reply [1]byte
 	if f.conn.SetDeadline(time.Now().Add(inputDeadline)) == nil {
-		if n, e := f.conn.Write(p[:]); e == nil && n == len(p) && readInput(f.conn, reply[:]) && reply[0] == 0 {
+		if n, e := f.conn.Write(p); e == nil && n == len(p) && readInput(f.conn, reply[:]) && reply[0] == 0 {
 			f.last = time.Now()
 			return nil
 		}
@@ -101,6 +110,62 @@ func (f *frameInput) request(p [8]byte) error {
 		f.retry = time.Time{}
 	}
 	return unavailable
+}
+
+// Text support belongs to this specific INP1 connection. An unsupported
+// extension must not delay the next ordinary key or touch on older hosts.
+func (f *frameInput) textReady() bool {
+	if f.textOK {
+		return true
+	}
+	if f.closed || !f.ready() {
+		return false
+	}
+	var tag [4]byte
+	if f.request([8]byte{inpTextProbe}) != nil || !readInput(f.conn, tag[:]) || string(tag[:]) != "TXT1" {
+		f.reset()
+		f.retry = time.Time{}
+		return false
+	}
+	f.textOK = true
+	return true
+}
+
+// FrameText is queried only after an authenticated WebSocket control grant.
+func (s *Session) FrameText() bool {
+	s.mu.Lock()
+	src := s.source
+	s.mu.Unlock()
+	if src == nil || !src.Options.FrameBus || src.input == nil {
+		return false
+	}
+	src.writer.Lock()
+	defer src.writer.Unlock()
+	// A renewed grant should not interrupt an ongoing legacy gesture.
+	return src.input.textOK || !src.input.held() && src.input.textReady()
+}
+
+// Translate the two existing text packet forms to a write-only UTF-8 event.
+// A clipboard update without paste is not a request to insert text.
+func (f *frameInput) text(p []byte) error {
+	if !ValidControl(p) {
+		return unavailable
+	}
+	body := p[5:]
+	if p[0] == 9 {
+		if p[9] != 1 {
+			return unavailable
+		}
+		body = p[14:]
+	}
+	if len(body) == 0 || len(body) > 4096 || bytes.IndexByte(body, 0) >= 0 || !f.textReady() {
+		return unavailable
+	}
+	msg := make([]byte, 8+len(body))
+	msg[0] = inpTextWrite
+	be.PutUint32(msg[4:], uint32(len(body)))
+	copy(msg[8:], body)
+	return f.exchange(msg)
 }
 
 func inputCoordinate(raw []byte, from, to uint16) uint16 {
@@ -212,7 +277,7 @@ func (f *frameInput) release(s *Source) {
 	}
 }
 
-// Android drops an idle session after 30 seconds and a held input after 5.
+// A TinyDroid pipe may expire after 15 idle seconds, older hosts after 30.
 // Close idle sockets proactively and keep a long press alive until release.
 func (s *Source) inputLoop(ctx context.Context) {
 	ticker := time.NewTicker(2 * time.Second)
@@ -230,7 +295,7 @@ func (s *Source) inputLoop(ctx context.Context) {
 			s.writer.Lock()
 			if f.held() {
 				f.request([8]byte{inpKeepAlive})
-			} else if f.conn != nil && time.Since(f.last) > 20*time.Second {
+			} else if f.conn != nil && (time.Since(f.last) > 20*time.Second || f.textOK && time.Since(f.last) > 10*time.Second) {
 				f.close()
 			}
 			s.writer.Unlock()

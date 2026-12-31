@@ -379,6 +379,9 @@ func (s *Server) controlMessage(u *request, id, client string, in incoming, m me
 		result := s.lease(id, u.Name, client, op, m.OnlyFree, nil)
 		if result["ok"] == true {
 			s.announceLock(id)
+			if session != nil && session.FrameText() {
+				result["framebus_text"] = true
+			}
 		}
 		if s.events != nil {
 			s.events.Write(audit.Event{User: u.Name, Role: u.Role, IP: u.ip, Action: "control_" + op, Route: "/ws/devices/{device_id}/control", Method: "WS", Status: map[bool]int{true: 200, false: 403}[result["ok"] == true]})

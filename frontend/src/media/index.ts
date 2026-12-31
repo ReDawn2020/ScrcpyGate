@@ -83,12 +83,17 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
   let generation = 0;
   let protocol = 'pending';
   let frameBus = false;
-  // INP1 accepts keys, touch and Back. Reject paste, panel commands and
-  // native wheel packets before sending locally or to a synchronized viewer.
+  let framebusText = false;
+  // Each synchronized target checks its own grant and negotiated capabilities.
   function supportsInput(data: ArrayBuffer) {
     if (!frameBus) return true;
     const type = new Uint8Array(data)[0];
     if (type === 2 || type === 4) return true;
+    if (type === 1 || type === 9) {
+      const offset = type === 1 ? 5 : 14;
+      return framebusText && data.byteLength > offset && (type === 1 || new Uint8Array(data)[9] === 1) &&
+        !new Uint8Array(data, offset).includes(0);
+    }
     if (type !== 0 || data.byteLength !== 14) return false;
     const view = new DataView(data);
     const code = view.getUint32(2);
@@ -495,7 +500,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
         bindControl();
         frameBus = message.video_upstream === 'framebus';
         protocol = String(message.video_transport || 'legacy-annexb');
-        options.onStats?.({ protocol, session: message.session, upstream: message.video_upstream, rtcFallback: message.rtc_fallback_reason });
+        options.onStats?.({ protocol, session: message.session, upstream: message.video_upstream, framebusText, rtcFallback: message.rtc_fallback_reason });
         options.onState('starting');
         nextReset = 0;
         useNative = !options.grid && !!options.mountCanvas && protocol === 'raw-v2' && message.video_codec === 'h264' && nativePlayback();
@@ -671,6 +676,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
   function release() {
     const socket = controlSocket;
     const held = owned;
+    framebusText = false;
     finish?.(false);
     setOwned(false);
     controlSocket = null;
@@ -711,7 +717,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     };
     socket.onmessage = (event) => {
       if (socket !== controlSocket) return;
-      let message: { type: string; ok?: boolean; owner?: string };
+      let message: { type: string; ok?: boolean; owner?: string; framebus_text?: boolean };
       try {
         message = JSON.parse(event.data);
       } catch {
@@ -719,6 +725,10 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       }
       if (message.type === 'control_lock') {
         const grant = message.ok === true;
+        if (!owned || 'framebus_text' in message) {
+          framebusText = grant && message.framebus_text === true;
+          if (frameBus) options.onStats?.({ framebusText });
+        }
         setOwned(grant, message.owner || undefined);
         finish?.(grant);
         if (!grant) release();
@@ -807,10 +817,10 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       clearing = false;
     },
     keyboard() {
-      if (!frameBus) keyboard?.open();
+      if (!frameBus || framebusText) keyboard?.open();
     },
     text(value) {
-      if (!owned || !value || frameBus) return;
+      if (!owned || !value || (frameBus && (!framebusText || value.includes('\0')))) return;
       const encoder = new TextEncoder();
       let chunk = '';
       let size = 0;

@@ -190,6 +190,140 @@ func TestFrameInputLostAckDoesNotReplay(t *testing.T) {
 	}
 }
 
+func TestFrameTextWrite(t *testing.T) {
+	for _, tc := range []struct {
+		name, capability string
+		reply            int
+	}{{"utf8", "\x00TXT1", 0}, {"unsupported", "\x01", 0}, {"wrong tag", "\x00TXT2", 0},
+		{"lost ack", "\x00TXT1", -1}, {"rejected", "\x00TXT1", 4}} {
+		t.Run(tc.name, func(t *testing.T) {
+			local, peer := net.Pipe()
+			defer local.Close()
+			defer peer.Close()
+			peer.SetDeadline(time.Now().Add(3 * time.Second))
+			scrcpy := new(controlBuffer)
+			dials := 0
+			s := &Source{Options: Options{FrameBus: true}, Control: scrcpy, input: &frameInput{dial: func() (net.Conn, error) {
+				dials++
+				return local, nil
+			}}}
+			session := &Session{source: s}
+			done := make(chan []byte, 1)
+			go func() {
+				defer peer.Close()
+				var p [8]byte
+				var data []byte
+				defer func() { done <- data }()
+				io.WriteString(peer, "INP1")
+				for {
+					if _, err := io.ReadFull(peer, p[:]); err != nil {
+						return
+					}
+					data = append(data, p[:]...)
+					switch p[0] {
+					case 10:
+						peer.Write([]byte{0, 5, 0, 2, 208})
+					case 11:
+						io.WriteString(peer, tc.capability)
+					case 12:
+						size := be.Uint32(p[4:])
+						if size == 0 || size > 4096 {
+							return
+						}
+						b := make([]byte, size)
+						if _, err := io.ReadFull(peer, b); err != nil {
+							return
+						}
+						data = append(data, b...)
+						if tc.reply < 0 {
+							return
+						}
+						peer.Write([]byte{byte(tc.reply)})
+					default:
+						return
+					}
+				}
+			}()
+			paste := append([]byte{9, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 7}, []byte("中😀")...)
+			if session.Send(paste, func() bool { return false }) == nil || dials != 0 {
+				t.Fatal("unauthorized negotiation")
+			}
+			for _, bad := range [][]byte{{1, 0, 0, 0, 0}, {1, 0, 0, 0, 1, 0}, {1, 0, 0, 0, 1, 255}, {9, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 'x'}} {
+				if session.Send(bad, func() bool { return true }) == nil || dials != 0 {
+					t.Fatal("invalid text reached input channel")
+				}
+			}
+			if tc.capability == "\x00TXT1" && !session.FrameText() {
+				t.Fatal("TXT1 capability missing from direct control grant")
+			}
+			err := session.Send(paste, func() bool { return true })
+			ok := tc.capability == "\x00TXT1" && tc.reply == 0
+			if (err == nil) != ok {
+				t.Fatal("unexpected write result", err)
+			}
+			want := []byte{10, 0, 0, 0, 0, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0}
+			if tc.capability == "\x00TXT1" {
+				want = append(want, 12, 0, 0, 0, 0, 0, 0, 7)
+				want = append(want, []byte("中😀")...)
+			}
+			if ok {
+				sendInputs(t, s, []byte{1, 0, 0, 0, 1, 'Z'})
+				want = append(want, 12, 0, 0, 0, 0, 0, 0, 1, 'Z')
+				full := bytes.Repeat([]byte("🙂"), 1024)
+				sendInputs(t, s, append([]byte{9, 0, 0, 0, 0, 0, 0, 0, 2, 1, 0, 0, 16, 0}, full...))
+				want = append(want, 12, 0, 0, 0, 0, 0, 16, 0)
+				want = append(want, full...)
+				oversized := append([]byte{9, 0, 0, 0, 0, 0, 0, 0, 3, 1, 0, 0, 16, 1}, full...)
+				if session.Send(append(oversized, 'x'), func() bool { return true }) == nil {
+					t.Fatal("accepted oversized text")
+				}
+			}
+			local.Close()
+			if got := <-done; !bytes.Equal(got, want) || scrcpy.data.Len() != 0 || dials != 1 {
+				t.Fatal("wrong or replayed text", got, dials)
+			}
+		})
+	}
+}
+
+func TestFrameTextLeavesScrcpyAlone(t *testing.T) {
+	src, c, req := inputPeer(t, "INP1", [4]byte{5, 0, 2, 208}, 0)
+	if (&Session{source: src}).FrameText() {
+		t.Fatal("scrcpy should not negotiate TXT1")
+	}
+	packet := []byte{1, 0, 0, 0, 2, 'o', 'k'}
+	sendInputs(t, src, packet)
+	checkInputWire(t, req, nil)
+	if !bytes.Equal(c.data.Bytes(), packet) {
+		t.Fatal("scrcpy text was redirected")
+	}
+}
+
+func TestFrameTextAfterIdleWithShiftDown(t *testing.T) {
+	local, peer := net.Pipe()
+	defer local.Close()
+	defer peer.Close()
+	s := &Source{Options: Options{FrameBus: true}, input: &frameInput{conn: local, keys: map[uint32]bool{59: true}}}
+	// A modifier reopened INP1 after the idle timeout. Negotiate on this
+	// connection before inserting the first character, without releasing Shift.
+	go func() {
+		var probe [8]byte
+		if _, err := io.ReadFull(peer, probe[:]); err != nil || probe != [8]byte{11} {
+			return
+		}
+		io.WriteString(peer, "\x00TXT1")
+		var msg [9]byte
+		if _, err := io.ReadFull(peer, msg[:]); err != nil || msg != [9]byte{12, 7: 1, 'Z'} {
+			return
+		}
+		peer.Write([]byte{0})
+	}()
+	sendInputs(t, s, []byte{1, 0, 0, 0, 1, 'Z'})
+	if !s.input.keys[59] {
+		t.Fatal("lost Shift")
+	}
+}
+
 func TestFrameInputKeepsHoldsAndClosesWithCapture(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, c, req := inputPeer(t, "INP1", [4]byte{5, 0, 2, 208}, 0)

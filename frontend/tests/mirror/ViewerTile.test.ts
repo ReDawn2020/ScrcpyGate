@@ -36,6 +36,24 @@ it('separates transport and decoder failures and resets them on a fresh handshak
   tile.unmount();
 });
 
+it('enables the existing text dialog only for a negotiated FrameBus controller', async () => {
+  const tile = mountTile();
+  await tile.setProps({ actions: ['text_input'] });
+  media.options.onState('playing');
+  media.options.onControl(true);
+  media.options.onStats!({ upstream: 'framebus', framebusText: false });
+  await nextTick();
+  expect(tile.get('[data-action="text_input"]').attributes('disabled')).toBeDefined();
+  media.options.onStats!({ framebusText: true });
+  await nextTick();
+  await tile.get('[data-action="text_input"]').trigger('click');
+  await tile.get('textarea').setValue('中文');
+  await tile.get('form').trigger('submit');
+  expect(media.text).toHaveBeenLastCalledWith('中文');
+  media.text.mockClear();
+  tile.unmount();
+});
+
 it('saves only explicit snippets per account, confirms group recipients and clears drafts on lease loss', async () => {
   localStorage.clear();
   session.username = 'first';
