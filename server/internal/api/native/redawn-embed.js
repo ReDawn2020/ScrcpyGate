@@ -92,8 +92,12 @@
     notify();
   });
   const readyObserver = new MutationObserver(() => {
+    // At 950px and below ReDawnUI replaces desktop tabs with a picker.
+    // Its trigger exists during bootstrap; only a resolved instance has a status icon.
     if (!document.querySelector(
-      '.instance-tab.current, #main-content [role="alert"], .instance-setup [role="alert"], [data-gate-notice], ' +
+      '.instance-tab.current, .instance-picker-trigger > i[aria-hidden="true"], ' +
+      '#main-content [data-apu-component="overview"], #main-content [role="alert"], ' +
+      '.instance-setup [role="alert"], [data-gate-notice], ' +
       '.modern-global-shell .settings-page, .instance-setup .setup-form, .login-page, #root > .welcome')) return;
     readyObserver.disconnect();
     root.dataset.alasReady = 'true';

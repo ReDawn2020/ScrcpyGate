@@ -27,9 +27,13 @@ function panel(admin, lang) {
     addEventListener() {}, head: {append() {}},
     createElement(tag) { return Object.assign(new EventTarget(), {tag, dataset: {}, setAttribute() {}}); },
     body: {replaceChildren(notice, action) { Object.assign(result, {notice, action}); ready(); }},
-    querySelector(selector) { return selector.includes('[data-gate-notice]') && result.notice.dataset.gateNotice === ''; }
+    querySelector(selector) {
+      return selector.split(', ').some(part => result.mounted?.includes(part)) ||
+        (selector.includes('[data-gate-notice]') && result.notice?.dataset.gateNotice === '');
+    }
   };
   vm.runInNewContext(source, {window, document, history, location, MutationObserver, URL});
+  result.render = (...mounted) => { result.mounted = mounted; ready(); };
   result.close = (code, url = endpoint) => {
     const socket = new window.WebSocket(new URL(url));
     // The native bundle installs its retry handler after constructing the socket.
@@ -38,6 +42,19 @@ function panel(admin, lang) {
   };
   return result;
 }
+
+test('wide and compact ReDawnUI signal readiness only after an instance is selected', () => {
+  for (const admin of [true, false]) {
+    for (const marker of ['.instance-tab.current', '.instance-picker-trigger > i[aria-hidden="true"]',
+                          '#main-content [data-apu-component="overview"]']) {
+      const p = panel(admin, 'zh-CN');
+      p.render('#root', '.app-shell', '#main-content', '.instance-picker', '.instance-picker-trigger');
+      assert.deepEqual(p.messages, []);
+      p.render(marker);
+      assert.deepEqual(p.messages, ['scrcpygate:alas-ready'], marker);
+    }
+  }
+});
 
 test('4502 pauses retries, signals ready and offers a manual refresh without close details', () => {
   for (const admin of [false, true]) {
