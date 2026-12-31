@@ -352,8 +352,8 @@ onMounted(() => {
           </span>
           <span v-else-if="field.name === 'framebus_video'" class="muted">
             {{ draft.framebus_video
-              ? t('从原生 FrameBus 取帧，由板端硬编码后通过 WebSocket 播放。支持触控和按键，直连失败时不会自动启动 scrcpy。',
-                  'Captures FrameBus frames and streams hardware-encoded video over WebSocket. Supports touch and keys. No automatic scrcpy fallback.')
+              ? t('从原生 FrameBus 取帧，在本机编码为 H.264 后通过 WebSocket 播放。支持触控和按键，直连失败时不会自动启动 scrcpy。',
+                  'Encodes FrameBus frames locally as H.264 and streams over WebSocket. Supports touch and keys. No automatic scrcpy fallback.')
               : t('通过 ADB 启动 scrcpy 视频服务。', 'Starts scrcpy video over ADB.') }}
             {{ t('保存后，原有观看端全部退出再开始投屏即可切换。', 'After saving, stop all viewers and start a new stream to switch.') }}
           </span>

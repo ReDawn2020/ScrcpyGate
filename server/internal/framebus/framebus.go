@@ -1,4 +1,4 @@
-// Package framebus connects explicitly mapped devices to their local R16b sockets.
+// Package framebus connects explicitly mapped devices to local FrameBus endpoints.
 package framebus
 
 import (
@@ -6,13 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"image"
-	"net"
-	"os"
 	"path"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/config"
 )
@@ -21,21 +19,48 @@ var errProtocol = errors.New("invalid FrameBus response")
 
 // Directory never constructs a filesystem path from a browser supplied identifier.
 func Directory(c *config.Config, address string) string {
-	if runtime.GOOS != "linux" || c == nil {
+	if (runtime.GOOS != "linux" && runtime.GOOS != "windows") || c == nil {
 		return ""
 	}
 	return mapping(c, address)
 }
 
-// VideoEnabled only selects a direct video source for an explicitly mapped local device.
+// VideoAvailable enables the source selector only for mapped, supported devices.
+func VideoAvailable(c *config.Config, address string) bool {
+	return Directory(c, address) != "" && encoderAvailable()
+}
+
 func VideoEnabled(c *config.Config, address string) bool {
-	return Directory(c, address) != "" && videoSelected(c, address)
+	return VideoAvailable(c, address) && videoSelected(c, address)
 }
 
 func videoSelected(c *config.Config, address string) bool {
 	var defaults []string
 	listed := json.Unmarshal([]byte(c.String("FRAMEBUS_VIDEO_DEVICES", "[]")), &defaults) == nil && slices.Contains(defaults, address)
 	return c.Bool("framebus_video", listed)
+}
+
+func directoryKey(dir string) string {
+	if strings.ContainsRune(dir, 0) {
+		return ""
+	}
+	if runtime.GOOS == "windows" {
+		// Require a drive-qualified local path. Reject UNC, device namespaces,
+		// alternate data streams and Win32 aliases such as trailing dots.
+		if len(dir) <= 3 || dir[1:3] != `:\` || !filepath.IsAbs(dir) || !filepath.IsLocal(dir[3:]) || filepath.Clean(dir) != dir {
+			return ""
+		}
+		for part := range strings.SplitSeq(dir[3:], `\`) {
+			if strings.HasSuffix(part, ".") || strings.HasSuffix(part, " ") {
+				return ""
+			}
+		}
+		return strings.ToUpper(dir)
+	}
+	if !path.IsAbs(dir) || dir == "/" || path.Clean(dir) != dir {
+		return ""
+	}
+	return dir
 }
 
 func mapping(c *config.Config, address string) string {
@@ -56,38 +81,19 @@ func mapping(c *config.Config, address string) string {
 		k, e := dec.Token()
 		key, ok := k.(string)
 		var dir string
-		if e != nil || !ok || key == "" || seen[key] || dec.Decode(&dir) != nil || !path.IsAbs(dir) || dir == "/" || path.Clean(dir) != dir || strings.ContainsRune(dir, 0) || paths[dir] {
+		if e != nil || !ok || key == "" || seen[key] || dec.Decode(&dir) != nil {
 			return ""
 		}
-		seen[key], paths[dir] = true, true
+		kdir := directoryKey(dir)
+		if kdir == "" || paths[kdir] {
+			return ""
+		}
+		seen[key], paths[kdir] = true, true
 		if key == address {
 			result = dir
 		}
 	}
 	return result
-}
-
-// VideoReady checks the fixed socket without starting an encoder for an idle page.
-// Dial still verifies the peer credentials before accepting video.
-func VideoReady(dir string) bool {
-	if dir == "" {
-		return false
-	}
-	fi, err := os.Lstat(path.Join(dir, "video.sock"))
-	return err == nil && fi.Mode()&os.ModeSocket != 0
-}
-
-// Dial is shared by the input, video and capture channels.
-func Dial(name string, timeout time.Duration) (net.Conn, error) {
-	conn, err := net.DialTimeout("unix", name, timeout)
-	if err != nil {
-		return nil, err
-	}
-	if err = checkPeer(conn.(*net.UnixConn)); err != nil {
-		conn.Close()
-		return nil, err
-	}
-	return conn, nil
 }
 
 func header(b [56]byte) (int, int, uint32, error) {

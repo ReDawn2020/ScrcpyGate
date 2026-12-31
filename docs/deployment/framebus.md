@@ -1,6 +1,51 @@
 # 用 FrameBus 接入 Gate 和 ALAS
 
-适用于 Minimal R16b 的横屏 1280×720 实例。Android、使用 FrameBus 的 ALAS 进程和板端编码服务需要共用同一个 Linux 内核。远程浏览器只需访问 Gate。Windows 客户端无法通过 ADB 端口取得 Linux 共享内存描述符。
+Gate 可从同机 TinyDroid 的 Windows 命名管道或 Linux 本地套接字读取截图并发送触控和按键。远程浏览器只需访问 Gate。ADB 端口不会转发 FrameBus 共享内存。
+
+## 文本输入
+
+在 FrameBus 直连模式下，浏览器取得设备控制权后，Gate 通过 INP1 查询文本写入能力。只有设备确认支持 `TXT1`，工作台的「文本输入」和键盘功能才会启用。把光标放在设备内的输入框中再发送。同步控制时，每台目标设备须分别获得控制权并支持相应输入方式。
+
+Gate 只转发用户主动输入的文本，不读取设备剪贴板。每条写入消息包含 1 至 4096 字节的 UTF-8 文本，不允许空字符。浏览器按完整字符拆分长文本。连接中断或回执丢失时，Gate 不重发已提交的消息。未支持此扩展的设备保留原有触控和按键功能，scrcpy 模式沿用自己的文本通道。
+
+## Windows 上的 TinyDroid
+
+让 Windows 版 Gate 和 TinyDroid 在同一登录会话中运行。确认 TinyDroid 已在专用目录生成 `framebus.win`。启动 Gate 前，在同一个 PowerShell 窗口设置设备地址与该目录的对应关系。以下地址和路径需要改为本机的实际值。
+
+```powershell
+$env:FRAMEBUS_DEVICES = '{"127.0.0.1:5555":"C:\\TinyDroid\\demo\\framebus"}'
+```
+
+地址必须与 Gate 的设备地址完全相同。每台设备使用独立的本地绝对路径，不要使用网络共享、链接或联接。限制目录写入权限，以免其他用户替换标记。Gate 只接受同一登录会话的本地管道和只读的 1280×720 RGB888 共享画面。
+
+Gate 默认仍使用 scrcpy 视频。仅设置目录映射即可在工作台预览或截图，触控和按键优先使用 INP1。在 scrcpy 模式下，建立原生输入连接前如果 INP1 不可用，可沿用 scrcpy。已发出的操作若缺少回执不会重发。
+
+### 可选的 Windows 原生视频
+
+TinyDroid 无法运行 scrcpy 服务时，可用本机 FFmpeg 将 FB02 画面编码为 H.264。使用带 `libx264` 的可信 `ffmpeg.exe`，将其放在仅管理员或部署账号可写的本地目录。Gate 只使用配置的绝对路径，不搜索 PATH，也不下载编码器。启动 Gate 前，接着上面的目录映射设置以下变量。
+
+```powershell
+$env:FRAMEBUS_FFMPEG = 'C:\Tools\FFmpeg\bin\ffmpeg.exe'
+$env:FRAMEBUS_VIDEO_DEVICES = '["127.0.0.1:5555"]'
+```
+
+也可只设置编码器路径，由管理员在画质页选择对应设备，将「投屏来源」改为「FrameBus 直连」。设备设置优先于环境变量。所有观看端退出后再开始投屏，切换才会生效。
+
+首次观看时 Gate 打开一条持久的截图管道并启动编码器，同一设备的观看端共享一路视频。另一条管道仍可截图。直连上限为 1280×720、30 fps，浏览器通过 WebSocket 接收视频，输入使用 INP1。编码器定期发送含 SPS、PPS 的关键帧，解码器恢复时等待下个关键帧。直连异常不会自动启动 scrcpy。停止投屏后 Gate 关闭管道并回收编码器进程。
+
+在仓库的 `server` 目录中，设置上述 `FRAMEBUS_FFMPEG` 后可运行以下检查。第一条使用合成画面。后两行使用一个已经运行的 TinyDroid 实例，通过临时 Gate 数据库和已鉴权的本机 WebSocket 验证视频及同时截图，不注入输入。
+
+```powershell
+go test -mod=readonly -v -count=1 ./internal/framebus -run '^TestWindowsEncodedVideo$'
+$env:FRAMEBUS_TEST_DIR = 'C:\TinyDroid\demo\framebus'
+go test -mod=readonly -v -count=1 ./internal/api -run '^TestLiveVideoSources$/^framebus$'
+```
+
+## Linux 部署
+
+Linux 版 Gate 仍要求套接字对端的 UID 为 0，并检查共享内存封印。TinyDroid 可由 root 创建监听套接字后通过套接字激活交给普通用户进程。直接连接普通用户创建的监听套接字会被拒绝。
+
+以下板端部署示例适用于 Minimal R16b 的横屏 1280×720 实例。Android、使用 FrameBus 的 ALAS 进程和板端编码服务需要共用同一个 Linux 内核。
 
 ## 选择投屏来源
 
@@ -9,7 +54,7 @@
 | scrcpy | 通过 ADB 启动 Android 端 scrcpy，保留原有传输设置 | 未映射设备沿用 scrcpy，已映射设备优先用原生触控和按键 | 普通安卓设备，或需要文本、剪贴板等操作 |
 | FrameBus 直连 | 通过 FB02 读取 RGB888，RK3588 MPP 硬编码 H.264，Gate 通过 WebSocket 的 raw-v2 流交给浏览器解码 | INP1 触控、多指、长按、按键和右键返回，纵向滚轮转成滑动 | 支持原生 FrameBus 的本地容器 |
 
-直连模式不会上传 scrcpy 服务端或编码器探测包。视频故障时应检查宿主服务，或手动切回 scrcpy。直连模式暂不支持 WebRTC、剪贴板、直接文本注入和部分系统面板命令。该版本的最大输出为 1280×720、30 fps，画质档位可降低尺寸、帧率和码率。同一设备的观看端共享流，最后一个观看端退出并触发 Gate 的空闲回收后才停止编码。
+直连模式不会上传 scrcpy 服务端或编码器探测包。视频故障时应检查宿主服务，或手动切回 scrcpy。直连模式暂不支持 WebRTC、剪贴板同步和部分系统面板命令。该版本的最大输出为 1280×720、30 fps，画质档位可降低尺寸、帧率和码率。同一设备的观看端共享流，最后一个观看端退出并触发 Gate 的空闲回收后才停止编码。
 
 ## 板端服务
 

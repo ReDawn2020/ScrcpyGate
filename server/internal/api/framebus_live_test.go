@@ -1,3 +1,5 @@
+//go:build linux || windows
+
 package api
 
 import (
@@ -12,13 +14,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/framebus"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
 
-// TestLiveVideoSources uses a disposable Gate DB. Direct mode needs a mounted
-// directory. The independent scrcpy test needs an explicitly selected ADB target
-// and launches the normal temporary scrcpy server. Neither test sends input.
+// TestLiveVideoSources uses a disposable Gate DB. Direct mode needs a local
+// bus directory and on Windows a trusted FFmpeg. The independent scrcpy test
+// needs an explicitly selected ADB target and launches the normal temporary
+// scrcpy server. Neither test sends input.
 func TestLiveVideoSources(t *testing.T) {
 	for _, source := range []string{"framebus", "scrcpy"} {
 		t.Run(source, func(t *testing.T) {
@@ -41,6 +45,9 @@ func TestLiveVideoSources(t *testing.T) {
 			}
 			s, db := fixture(t)
 			if direct {
+				if !framebus.VideoEnabled(s.cfg, serial) {
+					t.Fatal("invalid bus directory or missing FRAMEBUS_FFMPEG on Windows")
+				}
 				s.devices.ADB.Run = func(context.Context, ...string) (string, error) {
 					t.Error("direct mode started ADB")
 					return "", os.ErrPermission
@@ -102,6 +109,7 @@ func TestLiveVideoSources(t *testing.T) {
 				if err != nil || pic.Width != 1280 || pic.Height != 720 {
 					t.Fatal("capture during video", err, pic)
 				}
+				t.Log("captured a 1280x720 PNG during streaming")
 			}
 		})
 	}

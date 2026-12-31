@@ -12,6 +12,19 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// Dial is shared by the input, video and capture channels.
+func Dial(name string, timeout time.Duration) (net.Conn, error) {
+	conn, err := net.DialTimeout("unix", name, timeout)
+	if err != nil {
+		return nil, err
+	}
+	if err = checkPeer(conn.(*net.UnixConn)); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
 func checkPeer(c *net.UnixConn) error {
 	raw, err := c.SyscallConn()
 	if err != nil {

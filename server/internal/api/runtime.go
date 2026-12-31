@@ -91,7 +91,7 @@ func (s *Server) runtimeEditor(w http.ResponseWriter, r *http.Request) {
 			source = "env"
 		}
 		list = append([]config.Field{{Name: "webrtc", Area: "quality", Kind: "bool", Group: "encoder", ZH: "WebRTC 视频（5.1 · raw）", EN: "WebRTC video (5.1 · raw)", Source: source, Global: &global, Default: rtc.Enabled(s.cfg, target)}}, list...)
-		if framebus.Directory(s.cfg, target) != "" {
+		if framebus.VideoAvailable(s.cfg, target) {
 			list = append([]config.Field{{Name: "framebus_video", Area: "quality", Kind: "bool", Group: "encoder", ZH: "投屏来源", EN: "Video source", Source: "env", Default: framebus.VideoEnabled(s.cfg, target)}}, list...)
 		}
 	}

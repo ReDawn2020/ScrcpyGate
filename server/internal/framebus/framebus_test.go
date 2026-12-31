@@ -2,6 +2,7 @@ package framebus
 
 import (
 	"encoding/binary"
+	"fmt"
 	"runtime"
 	"testing"
 
@@ -19,11 +20,12 @@ func TestExactMapping(t *testing.T) {
 	if mapping(c, "ad12:5555") != "" {
 		t.Fatal("invalid mixed map")
 	}
-	t.Setenv("FRAMEBUS_DEVICES", `{"ad12:5555":"/run/framebus/ad12"}`)
-	if got := mapping(c, "ad12:5555"); got != "/run/framebus/ad12" {
+	dir := t.TempDir()
+	t.Setenv("FRAMEBUS_DEVICES", fmt.Sprintf(`{"ad12:5555":%q}`, dir))
+	if got := mapping(c, "ad12:5555"); got != dir {
 		t.Fatalf("got %q", got)
 	}
-	t.Setenv("FRAMEBUS_DEVICES", `{"ad12:5555":"/run/framebus/ad12","x":3}`)
+	t.Setenv("FRAMEBUS_DEVICES", fmt.Sprintf(`{"ad12:5555":%q,"x":3}`, dir))
 	if mapping(c, "ad12:5555") != "" {
 		t.Fatal("invalid map must not select a device")
 	}
