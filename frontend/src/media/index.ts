@@ -237,7 +237,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       if (epoch !== playerEpoch || socket !== videoSocket || rtcActive) return;
       video.muted = video.autoplay = video.playsInline = true;
       loaded = () => {
-        if (epoch === playerEpoch && video.readyState >= 2) reportFrameOnce();
+        if (epoch === playerEpoch && video.readyState >= 2 && (protocol === 'legacy-annexb' || !awaitingKeyframe)) reportFrameOnce();
       };
       video.addEventListener('loadeddata', loaded);
       // Flush once MSE opens, including a stream received entirely during import.
@@ -248,7 +248,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
           legacy.length = legacyBytes = 0;
         } else if (lastSequence !== null && !startup.flush(player, video)) {
           requestKeyframe();
-        } else if (video.readyState >= 2) reportFrameOnce();
+        } else if (!awaitingKeyframe && video.readyState >= 2) reportFrameOnce();
       };
       player = new JMuxer({
         node: video, mode: 'video', flushingTime: 0, fps: options.fps || 30,
@@ -420,7 +420,9 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     } else {
       bindInput(surface);
       controlHeartbeat = window.setInterval(
-        () => sendToSocket(controlSocket, JSON.stringify({ type: 'control_keepalive' })),
+        () => {
+          if (!sendToSocket(controlSocket, JSON.stringify({ type: 'control_keepalive' }))) interrupted(false);
+        },
         30_000,
       );
     }
@@ -583,6 +585,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     retryCount = 0;
     options.onState('playing');
     options.onFrame?.();
+    resumeControl();
   }
 
   /** 启动受 token 约束的视频会话，并绑定本轮 WebSocket 回调。 */
@@ -625,7 +628,8 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     };
     socket.onclose = (event) => {
       if (videoSocket !== socket || destroyed) return;
-      viewer.release();
+      if ([1000, 4401, 4403, 4404, 4410, 4412].includes(event.code)) release();
+      else interrupted(true);
       closeVideo();
       viewerToken = '';
       if (event.code === 4412 || event.code === 1000) {
@@ -645,6 +649,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
   function retry() {
     const delays = [1000, 3000, 7000, 15_000, 30_000, 60_000];
     if (retryCount >= delays.length) {
+      cancelRecovery();
       options.onState('error', t('视频连接多次失败，请重试', 'Could not reconnect. Please retry.'));
       return;
     }
@@ -659,6 +664,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       .catch((error) => {
         if (starting !== job || destroyed) return;
         if (retryCount && error instanceof ApiError && (!error.status || error.status >= 500)) return retry();
+        cancelRecovery();
         options.onState('error', errorText(error));
       })
       .finally(() => {
@@ -673,8 +679,45 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     if (viewerId) sendToSocket(controlSocket, JSON.stringify({ type: 'bind_viewer', id: viewerId }));
   }
 
-  // Terminate a pending request and release input before giving up the lease.
+  // A transport loss may resume only a previously granted lease on this same viewer.
+  // Never queue input, copy takeover intent, or rejoin a synchronized group.
+  let recoverUntil = 0;
+  let recoveryTimer = 0;
+  let recoveryAttempt = 0;
+
+  function cancelRecovery() {
+    window.clearTimeout(recoveryTimer);
+    recoverUntil = recoveryTimer = recoveryAttempt = 0;
+  }
+
+  function resumeControl() {
+    if (!recoverUntil || recoveryTimer || destroyed || owned || pending || !viewerId || !surface || !frameReported) return;
+    const delay = [200, 800, 2000][recoveryAttempt];
+    if (delay === undefined || Date.now() + delay >= recoverUntil) return cancelRecovery();
+    recoveryTimer = window.setTimeout(() => {
+      recoveryTimer = 0;
+      if (Date.now() >= recoverUntil) return cancelRecovery();
+      if (!viewerId || !surface || !frameReported || videoSocket?.readyState !== WebSocket.OPEN) return;
+      recoveryAttempt++;
+      void acquire(false, true);
+    }, delay);
+  }
+
+  function interrupted(videoLost: boolean) {
+    if (owned) recoverUntil = Date.now() + 30_000;
+    window.clearTimeout(recoveryTimer);
+    recoveryTimer = 0;
+    disconnectControl();
+    if (!videoLost) resumeControl();
+  }
+
   function release() {
+    cancelRecovery();
+    disconnectControl();
+  }
+
+  // Terminate a pending request and release input before giving up the lease.
+  function disconnectControl() {
     const socket = controlSocket;
     const held = owned;
     framebusText = false;
@@ -726,6 +769,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       }
       if (message.type === 'control_lock') {
         const grant = message.ok === true;
+        cancelRecovery();
         if (!owned || 'framebus_text' in message) {
           framebusText = grant && message.framebus_text === true;
           if (frameBus) options.onStats?.({ framebusText });
@@ -742,8 +786,12 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
         }
       } else if (['control_released', 'control_error', 'error'].includes(message.type)) release();
     };
-    socket.onclose = socket.onerror = () => {
-      if (socket === controlSocket) release();
+    // Let close supply the server's reason. Authorization and deliberate closes are terminal.
+    socket.onerror = () => socket.close();
+    socket.onclose = (event) => {
+      if (socket !== controlSocket) return;
+      if ([1006, 1011, 1012, 1013].includes(event.code)) interrupted(false);
+      else release();
     };
     return pending;
   }
@@ -784,12 +832,15 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
         /* Closing the socket also releases an active viewer. */
       });
     },
-    acquire,
+    acquire(force, onlyIfFree) {
+      cancelRecovery();
+      return acquire(force, onlyIfFree);
+    },
     release,
     send(data) {
       if (!owned || !surface || !supportsInput(data)) return false;
       const sent = sendToSocket(controlSocket, data);
-      if (!sent && !clearing) release();
+      if (!sent && !clearing) interrupted(false);
       if (sent) {
         watches.get(viewer)?.control(true);
         const targets = synchronizedTargets();
