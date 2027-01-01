@@ -4,6 +4,7 @@ import { Download, RefreshCw, RotateCcw, Save, Upload, Wrench } from '@lucide/vu
 import { request, saveFile } from '../api';
 import { errorText, t, toast } from '../app';
 import Runtime from './Runtime.vue';
+import Rds from './Rds.vue';
 import Dialog from '../components/Dialog.vue';
 
 interface Settings {
@@ -16,6 +17,7 @@ interface Settings {
 interface Snapshot {
   settings: Settings;
   webEnabled?: boolean;
+  rdsSupported?: boolean;
   version: string;
   timezone: string;
   serverTime: number;
@@ -189,6 +191,7 @@ onMounted(() => {
         <button type="button" class="btn danger" :disabled="busy" @click="setWeb(false)">{{ t('确认关闭', 'Turn off') }}</button>
       </template>
     </Dialog>
+    <Rds v-if="data?.rdsSupported" />
     <Runtime area="site" />
     <form v-if="data" class="card retention" @submit.prevent="save">
       <h2>{{ t('记录保留', 'Record retention') }}</h2>
