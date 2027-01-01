@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
-import { session } from '../../src/app';
+import { locale, session } from '../../src/app';
 import { request } from '../../src/api';
 import type { Viewer, ViewerOptions } from '../../src/media';
 
@@ -761,7 +761,13 @@ describe('mirror workbench', () => {
   it('lists unbound instances from one admin overview and limits ordinary users to their assignments', async () => {
     const admin = mountWorkbench();
     await flushPromises();
-    expect(admin.get('[data-config="Demo"]').text()).toContain('Daily');
+    const task = admin.get('[data-config="Demo"] small');
+    expect(task.text()).toBe('每日任务');
+    expect(task.attributes('title')).toBe('每日任务');
+    locale.value = 'en-US';
+    await flushPromises();
+    expect(task.text()).toBe('Daily');
+    locale.value = 'zh-CN';
     expect(admin.find('[data-config="Unbound"]').exists()).toBe(true);
     admin.unmount();
     vi.clearAllMocks();

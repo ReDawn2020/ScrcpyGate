@@ -4,6 +4,7 @@ import { Bot, CalendarDays, ChevronDown, MonitorSmartphone, PanelLeftClose, Plus
 import { dateTime, errorText, session, t, toast } from '../app';
 import { request } from '../api';
 import OrderList from './OrderList.vue';
+import { alasTask } from '../alasTask';
 import { alasStatus, deviceStatus, type MirrorDevice, type Instance, type Layout } from './model';
 
 const props = defineProps<{
@@ -115,7 +116,7 @@ watch(() => props.alas, (visible) => {
           <button class="row" :data-config="id" :disabled="configs[id].missing" :aria-pressed="current === id" @click="$emit('instance', configs[id])">
             <span class="icon"><Bot /></span>
             <strong :title="id">{{ id }}</strong>
-            <small :title="configs[id].task || configs[id].device_name">{{ configs[id].task || t('无任务', 'No task') }}</small>
+            <small :title="alasTask(configs[id].task) || configs[id].device_name">{{ alasTask(configs[id].task) || t('无任务', 'No task') }}</small>
             <span class="state" :data-state="configs[id].missing ? 'missing' : configs[id].status" :title="dateTime(configs[id].checked_at)">
               {{ alasStatus(configs[id].missing ? 'missing' : configs[id].status) }}
             </span>

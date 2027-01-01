@@ -14,6 +14,7 @@ import {
 import { request } from '../api';
 import { bindingConflict, configDevice, removeBinding as unlink, saveBinding as writeBinding, type Binding, grantNotice } from './grants';
 import { errorText, t, toast } from '../app';
+import { alasTask } from '../alasTask';
 import Dialog from '../components/Dialog.vue';
 import AlasEditor from './AlasEditor.vue';
 import AlasConnection from './AlasConnection.vue';
@@ -689,7 +690,7 @@ onBeforeUnmount(() => {
           </div>
           <div>
             <span>{{ t('当前任务', 'Current task') }}</span>
-            <strong>{{ configState?.task || '—' }}</strong>
+            <strong>{{ alasTask(configState?.task) || '—' }}</strong>
           </div>
           <div>
             <span>{{ t('运行权限', 'Run access') }}</span>

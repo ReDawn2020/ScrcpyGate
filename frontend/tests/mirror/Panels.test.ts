@@ -3,7 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 
 const state = vi.hoisted(() => ({
   calls: [] as Array<{ path: string; options?: Record<string, unknown> }>,
-  alasStatus: {} as { status: string; can_run: boolean; can_edit: boolean },
+  alasStatus: {} as { status: string; can_run: boolean; can_edit: boolean; task?: string },
   resolveStatus: undefined as
     ((config: string) => Promise<{ status: string; can_run: boolean; can_edit: boolean }>) | undefined,
   deniedConfig: '',
@@ -113,6 +113,15 @@ describe('mirror panels', () => {
     expect(wrapper.emitted('refresh')).toHaveLength(1);
     expect(state.calls.filter((call) => call.path === '/api/alas/status')).toHaveLength(1);
     expect(wrapper.text()).toContain('运行中');
+    wrapper.unmount();
+  });
+
+  it('shows the Chinese name of the running ALAS task without translating the profile', async () => {
+    state.alasStatus = { status: 'running', task: 'IslandProduction', can_run: true, can_edit: false };
+    const wrapper = mount(AlasPanel, { props: { deviceId: 'device-a', config: 'Exercise' } });
+    await flushPromises();
+    expect(wrapper.text()).toContain('岛屿生产');
+    expect(wrapper.text()).toContain('Exercise');
     wrapper.unmount();
   });
 

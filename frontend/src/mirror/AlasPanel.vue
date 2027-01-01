@@ -4,6 +4,7 @@ import { Bot, PanelsTopLeft, Play, RefreshCw, Square } from '@lucide/vue';
 import { request } from '../api';
 import { errorText, t, toast } from '../app';
 import { alasStatus } from './model';
+import { alasTask } from '../alasTask';
 import Dialog from '../components/Dialog.vue';
 import AlasEditor from '../resources/AlasEditor.vue';
 
@@ -162,7 +163,7 @@ onBeforeUnmount(() => revision++);
         <span class="config-name" v-else>{{ selected }}</span>
         <span v-if="status.status" class="status" :data-state="status.status">
           {{ alasStatus(status.status) }}
-          <small v-if="status.task">· {{ status.task }}</small>
+          <small v-if="status.task">· {{ alasTask(status.task) }}</small>
         </span>
       </div>
       <p v-if="status.error" class="error" role="alert">{{ status.error }}</p>
