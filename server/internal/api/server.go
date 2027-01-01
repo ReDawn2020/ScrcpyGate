@@ -25,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -48,6 +49,7 @@ type Server struct {
 	relayMu      sync.Mutex
 	relayWake    chan struct{}
 	settingsMu   sync.Mutex
+	webDisabled  atomic.Bool
 	live         hub
 	logs         logFiles
 	gateway      gateway
@@ -108,6 +110,7 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 	s.mirrors.OnViewers = func(id string, count int) {
 		s.broadcastDevice(id, M{"device_id": s.db.PublicID(id), "viewer_count": count}, "viewer_count")
 	}
+	s.loadWebDistribution()
 	s.Use(s.boundary)
 	for _, path := range []string{"/healthz", "/alas/access-status"} {
 		s.Get(path, func(w http.ResponseWriter, r *http.Request) { reply(w, 200, M{"ok": true}) })
@@ -168,6 +171,7 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 		r.Get("/api/admin/settings", s.siteSettings)
 		r.Get("/api/admin/settings/export", s.siteSettings)
 		r.Put("/api/admin/settings", s.siteSettings)
+		r.Put("/api/admin/settings/web", s.setWebDistribution)
 		for _, op := range []string{"reset", "import", "maintenance", "restart"} {
 			r.Post("/api/admin/settings/"+op, s.siteSettings)
 		}
@@ -426,6 +430,10 @@ func (s *Server) boundary(next http.Handler) http.Handler {
 		if !s.live.network.Load().allows(peer) {
 			s.deniedAccess(r, ip.String(), 403, "deny_network")
 			fail(w, 403, "network_access_denied")
+			return
+		}
+		if s.webDisabled.Load() && !s.dataRoute(r) {
+			w.WriteHeader(http.StatusNotFound)
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/static/assets/") {

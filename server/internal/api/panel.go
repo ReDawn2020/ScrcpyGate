@@ -198,7 +198,7 @@ func (s *Server) panelProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	// Installed UIs already contain the native distribution. Only return the
 	// selected grant, after the normal session, assignment and task checks.
-	if name == "" && r.Method == "GET" && r.Header.Get("Accept") == "application/json" && s.gateway.origin == "" {
+	if s.clientPanelGrant(r) {
 		if !valid() {
 			fail(w, 403, "panel access revoked")
 			return
