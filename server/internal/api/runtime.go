@@ -92,6 +92,7 @@ func (s *Server) runtimeEditor(w http.ResponseWriter, r *http.Request) {
 		}
 		list = append([]config.Field{{Name: "webrtc", Area: "quality", Kind: "bool", Group: "encoder", ZH: "WebRTC 视频（5.1 · raw）", EN: "WebRTC video (5.1 · raw)", Source: source, Global: &global, Default: rtc.Enabled(s.cfg, target)}}, list...)
 		if framebus.VideoAvailable(s.cfg, target) {
+			list = append([]config.Field{{Name: "framebus_video_codec", Area: "quality", Kind: "str", Group: "encoder", ZH: "FrameBus 编码（VP8/VP9 实验）", EN: "FrameBus codec (experimental VP8/VP9)", Source: "default", Default: "h264", Rule: []any{"h264", "vp8", "vp9"}}}, list...)
 			list = append([]config.Field{{Name: "framebus_video", Area: "quality", Kind: "bool", Group: "encoder", ZH: "投屏来源", EN: "Video source", Source: "env", Default: framebus.VideoEnabled(s.cfg, target)}}, list...)
 		}
 	}
@@ -126,7 +127,8 @@ func (s *Server) runtimeEditor(w http.ResponseWriter, r *http.Request) {
 			fail(w, 409, "settings changed")
 			return
 		}
-		if draft.Values["webrtc"] == true && values["webrtc"] != true && (!rtc.Enabled(s.cfg.Encoder(`{"webrtc":true}`), target) || !rtc.Installed(s.cfg, s.root)) {
+		installed := rtc.Installed(s.cfg, s.root) || (framebus.VideoAvailable(s.cfg, target) && rtc.LocalInstalled(s.cfg, s.root))
+		if draft.Values["webrtc"] == true && values["webrtc"] != true && (!rtc.Enabled(s.cfg.Encoder(`{"webrtc":true}`), target) || !installed) {
 			fail(w, 422, "WebRTC unavailable for device")
 			return
 		}

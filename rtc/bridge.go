@@ -35,6 +35,7 @@ type hub struct {
 	pictures     []*frame // One contiguous decode chain shared by new viewers.
 	pictureBytes int
 	lastPicture  time.Time
+	codec        string
 }
 
 // Signal the stream owner outside the media and RTCP read paths.
@@ -76,7 +77,9 @@ func (h *hub) publish(f *frame) {
 		case <-h.syncNeeded:
 		default:
 		}
-		h.config.prepare(f.Data)
+		if h.codec == "" || h.codec == "h264" {
+			h.config.prepare(f.Data)
+		}
 		clear(h.pictures)
 		h.pictures = h.pictures[:0]
 		h.pictureBytes = 0
@@ -96,7 +99,9 @@ func (h *hub) publish(f *frame) {
 		}
 	}
 	h.mu.Unlock()
-	h.mirror.put(f)
+	if h.mirror != nil {
+		h.mirror.put(f)
+	}
 }
 
 // Activate only after DTLS is ready. A single cached IDR is already the current picture.
@@ -144,6 +149,12 @@ func (h *hub) offer(ctx context.Context, m message) {
 	v := &viewer{pc: pc, cancel: cancel, box: newMailbox()}
 	h.mu.Lock()
 	capability := h.config.capability()
+	if h.codec == "vp8" {
+		capability = webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeVP8, ClockRate: 90000}
+	}
+	if h.codec == "vp9" {
+		capability = webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeVP9, ClockRate: 90000, SDPFmtpLine: "profile-id=0"}
+	}
 	v.box.onLoss = h.requestKey
 	h.viewers[m.Peer] = v
 	h.mu.Unlock()
@@ -211,7 +222,7 @@ func (h *hub) answer(vctx context.Context, m message, v *viewer, capability webr
 		if !h.activate(m.Peer, v) {
 			return
 		}
-		var writer packetWriter
+		writer := packetWriter{codec: h.codec}
 		var clock directClock
 		// Compress only the startup timestamps so the live track does not inherit the idle gap.
 		send := func(f *frame, timestamp uint32) bool {
@@ -330,6 +341,9 @@ func mirrorStream(ctx context.Context, ln net.Listener, token string, box *mailb
 }
 
 func runBridge(ctx context.Context, cancel context.CancelFunc, mux ice.UDPMux, start message, in <-chan message) error {
+	if start.Local {
+		return runLocalBridge(ctx, cancel, mux, start, in)
+	}
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return err

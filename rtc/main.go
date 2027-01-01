@@ -17,6 +17,8 @@ import (
 )
 
 type message struct {
+	Codec      string `json:"codec,omitempty"`
+	Local      bool   `json:"local,omitempty"`
 	Stream     string `json:"stream,omitempty"`
 	Token      string `json:"token,omitempty"`
 	LAN        string `json:"lan,omitempty"`

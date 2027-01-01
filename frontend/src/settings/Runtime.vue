@@ -288,7 +288,7 @@ onMounted(() => {
             class="switch"
             role="switch"
             type="checkbox"
-            :disabled="busy || (field.name === 'SG_RTC_ENABLED' && data.ws_only) || (field.name === 'webrtc' && draft.framebus_video === true)"
+            :disabled="busy || (field.name === 'SG_RTC_ENABLED' && data.ws_only)"
             @change="change(field)"
           />
           <textarea
@@ -352,16 +352,17 @@ onMounted(() => {
           </span>
           <span v-else-if="field.name === 'framebus_video'" class="muted">
             {{ draft.framebus_video
-              ? t('从原生 FrameBus 取帧，在本机编码为 H.264 后通过 WebSocket 播放。支持触控和按键，直连失败时不会自动启动 scrcpy。',
-                  'Encodes FrameBus frames locally as H.264 and streams over WebSocket. Supports touch and keys. No automatic scrcpy fallback.')
+              ? t('从原生 FrameBus 取帧并在本机编码，支持 WebSocket 和可选 WebRTC。支持触控和按键，直连失败时不会自动启动 scrcpy。',
+                  'Encodes FrameBus frames locally for WebSocket or optional WebRTC. Supports touch and keys. No automatic scrcpy fallback.')
               : t('通过 ADB 启动 scrcpy 视频服务。', 'Starts scrcpy video over ADB.') }}
             {{ t('保存后，原有观看端全部退出再开始投屏即可切换。', 'After saving, stop all viewers and start a new stream to switch.') }}
           </span>
+          <span v-else-if="field.name === 'framebus_video_codec'" class="muted">
+            {{ t('默认 H.264；VP8、VP9 为实验选项，仅用于 FrameBus，使用宿主 FFmpeg 软件编码。WebSocket 播放需要 HTTPS 和 WebCodecs；不支持时请切回 H.264。所有观看端退出后重新投屏生效。',
+                 'H.264 is the default. Experimental VP8/VP9 requires FrameBus and host FFmpeg software encoding. WebSocket playback requires HTTPS and WebCodecs. Switch back to H.264 if unsupported. Restart all viewers to apply.') }}
+          </span>
           <span v-else-if="field.name === 'webrtc'" class="muted">
-            <template v-if="draft.framebus_video">
-              {{ t('此选项仅在 scrcpy 模式下生效。', 'This option applies only to scrcpy.') }}
-            </template>
-            <template v-else-if="field.global_enabled === false">
+            <template v-if="field.global_enabled === false">
               {{ t('全局已禁用 WebRTC，新连接使用 WebSocket。', 'WebRTC is disabled globally. New connections use WebSocket.') }}
             </template>
             <template v-else-if="draft.webrtc">

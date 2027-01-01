@@ -74,9 +74,12 @@ func dialVideo(dir string, timeout time.Duration) (net.Conn, error) {
 		defer stop()
 		watchdog := time.AfterFunc(5*time.Second, stop)
 		defer watchdog.Stop()
-		var size, fps, rate int
-		if _, err := fmt.Fscanf(io.LimitReader(peer, 64), "FBV1 %d %d %d\n", &size, &fps, &rate); err != nil ||
-			size < 16 || size > 1280 || fps < 1 || fps > 30 || rate < 1 || rate > 1_000_000_000 {
+		line, err := bufio.NewReader(io.LimitReader(peer, 64)).ReadString('\n')
+		if err != nil {
+			return
+		}
+		codec, size, fps, rate, err := parseVideoRequest(line)
+		if err != nil {
 			return
 		}
 		if capture.SetDeadline(time.Now().Add(3*time.Second)) != nil {
@@ -96,6 +99,13 @@ func dialVideo(dir string, timeout time.Duration) (net.Conn, error) {
 			"-b:v", strconv.Itoa(rate), "-maxrate", strconv.Itoa(rate), "-bufsize", strconv.Itoa(rate),
 			"-g", strconv.Itoa(max(1, fps/2)), "-x264-params", "aud=1:repeat-headers=1:scenecut=0",
 			"-flush_packets", "1", "-f", "h264", "pipe:1")
+		if codec != "h264" {
+			args, e := vpxEncoderArgs(codec, w, h, fps, rate)
+			if e != nil {
+				return
+			}
+			cmd = exec.CommandContext(ctx, exe, args...)
+		}
 		cmd.Dir = filepath.Dir(exe)
 		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 		cmd.Env = []string{"SystemRoot=" + os.Getenv("SystemRoot")}
@@ -143,7 +153,11 @@ func dialVideo(dir string, timeout time.Duration) (net.Conn, error) {
 				}
 			}
 		})
-		writeVideo(peer, out, w, h, fps, watchdog)
+		if codec == "h264" {
+			writeVideo(peer, out, w, h, fps, watchdog)
+		} else {
+			_ = writeIVFVideo(peer, out, codec, w, h, fps, func() { watchdog.Reset(5 * time.Second) })
+		}
 		stop()
 		workers.Wait()
 		cmd.Wait()

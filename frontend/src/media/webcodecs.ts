@@ -1,4 +1,5 @@
 import { RawStartupQueue, type RawPacket } from './raw-v2';
+import { webCodec, type VideoCodec } from './codec';
 
 /** 从 Annex B 的 SPS 读取 profile、约束位与 level，兼容两种起始码。 */
 function codecName(bytes: Uint8Array) {
@@ -15,6 +16,7 @@ export function openDecoder(
   onError: (reason: string, frames: RawPacket[]) => void,
   requestKeyframe: () => void,
   suspendInput: () => void,
+  videoCodec: VideoCodec = 'h264',
 ) {
   const context = canvas.getContext('2d', { alpha: false, desynchronized: true });
   const startup = new RawStartupQueue();
@@ -174,7 +176,7 @@ export function openDecoder(
     if (!drawn) startup.keep(packet);
     if (decoder) return decode(packet);
     if (deadline || !packet.keyframe) return;
-    const codec = codecName(packet.payload);
+    const codec = videoCodec === 'h264' ? codecName(packet.payload) : webCodec(videoCodec);
     if (!codec || !context) return failed('configuration');
     deadline = window.setTimeout(() => failed('first_frame_timeout'), 2000);
     void configure(codec, version);

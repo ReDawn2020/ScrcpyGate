@@ -47,6 +47,7 @@ type Stream struct {
 	Video       net.Conn
 	Sync        chan struct{}
 	once        sync.Once
+	local       *localFrames
 }
 
 // Enabled keeps a device opt-in subordinate to both deployment switches.
@@ -134,6 +135,11 @@ func (h *Hub) open(ctx context.Context, c *config.Config, host string) (*Stream,
 // Close releases just one capture, draining the shared gateway after the last reference.
 func (s *Stream) Close() {
 	s.once.Do(func() {
+		if s.local != nil {
+			close(s.local.closed)
+			s.local.conn.Close()
+			<-s.local.done
+		}
 		if s.Video != nil {
 			s.Video.Close()
 		}

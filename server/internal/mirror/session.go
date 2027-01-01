@@ -219,7 +219,7 @@ func (s *Session) launch(d device.Device, o Options) error {
 		m.readers.Go(func() { s.monitorRate(src) })
 	}
 	m.readers.Go(func() {
-		err := ReadStream(src.Video, src.Options.Mode, func(f Frame) { s.publish(src, f) })
+		err := ReadCodecStream(src.Video, src.Options.Mode, src.Options.EffectiveCodec(), func(f Frame) { s.publish(src, f) })
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.source == src {
@@ -460,7 +460,7 @@ func (s *Session) change(d device.Device, o Options, user, client string, force 
 		result["effective"] = s.options
 		return result
 	}
-	sourceChanged := s.options.FrameBus != o.FrameBus
+	sourceChanged := s.options.FrameBus != o.FrameBus || s.options.EffectiveCodec() != o.EffectiveCodec()
 	if sourceChanged {
 		// A different upstream changes both the video hello and input capabilities.
 		for _, viewer := range s.viewers {
@@ -570,6 +570,12 @@ func (s *Session) Bridge() (*rtc.Stream, uint64, string) {
 	return s.source.RTC, s.epoch, s.source.Fallback
 }
 
+func (s *Session) VideoCodec() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.options.EffectiveCodec()
+}
+
 // Playing suspends only this viewer’s WS queue once its browser confirms live WebRTC playback.
 func (s *Session) Playing(v *Viewer, stream *rtc.Stream, on bool) {
 	s.mu.Lock()
@@ -651,6 +657,9 @@ func (s *Session) publish(src *Source, f Frame) {
 	data := f.Encode()
 	if len(data) == 0 {
 		return
+	}
+	if src.Options.FrameBus && src.RTC != nil {
+		src.RTC.Push(f.Data, f.PTS, f.Key)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -34,6 +34,15 @@ func VideoEnabled(c *config.Config, address string) bool {
 	return VideoAvailable(c, address) && videoSelected(c, address)
 }
 
+// VideoCodec is device-scoped; absent settings preserve the original H.264 path.
+func VideoCodec(c *config.Config) string {
+	codec := c.String("framebus_video_codec", "h264")
+	if codec == "vp8" || codec == "vp9" {
+		return codec
+	}
+	return "h264"
+}
+
 func videoSelected(c *config.Config, address string) bool {
 	var defaults []string
 	listed := json.Unmarshal([]byte(c.String("FRAMEBUS_VIDEO_DEVICES", "[]")), &defaults) == nil && slices.Contains(defaults, address)

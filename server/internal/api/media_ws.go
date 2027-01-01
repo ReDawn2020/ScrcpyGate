@@ -149,7 +149,7 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 		stopped = v.Done
 		snap := s.snapshot(d.ID, session)
 		hello["session"] = snap
-		hello["video_codec"] = "h264"
+		hello["video_codec"] = session.VideoCodec()
 		hello["video_upstream"] = "adb-forward"
 		if s.devices.ADB.Dial != nil {
 			hello["video_upstream"] = "adb-direct"

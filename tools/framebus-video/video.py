@@ -1,4 +1,4 @@
-"""R16b 1280x720 FB02 to Gate FBV1. Each live viewer owns one MPP process."""
+"""FB02 to Gate FBV1/H.264 or experimental FBV2/VP8/VP9."""
 import argparse
 import array
 import ctypes as ct
@@ -183,9 +183,12 @@ def packets(unit, pts):
         yield pts, unit
         return
     # MPP emits SPS, PPS, optional SEI, then the IDR slices.
-    if types[:2] != [7, 8]:
+    prefix = 3 if types[:3] == [9, 7, 8] else 2
+    if types[:2] != [7, 8] and prefix != 3:
         raise ValueError("missing SPS/PPS")
-    cut = starts[2] - 3
+    if len(starts) <= prefix:
+        raise ValueError("missing IDR")
+    cut = starts[prefix] - 3
     if unit[cut - 1] == 0:
         cut -= 1
     yield CONFIG, unit[:cut]
@@ -199,19 +202,152 @@ def request(client):
         client.settimeout(deadline - time.monotonic())
         line.extend(receive(client, 1))
     match = re.fullmatch(rb"FBV1 ([0-9]+) ([0-9]+) ([0-9]+)\n", line)
+    codec = 'h264'
+    if not match:
+        match = re.fullmatch(rb"FBV2 (vp8|vp9) ([0-9]+) ([0-9]+) ([0-9]+)\n", line)
+        if match:
+            codec = match[1].decode()
     if not match:
         raise ValueError("invalid request")
-    w, fps, bitrate = map(int, match.groups())
+    w, fps, bitrate = map(int, match.groups()[-3:])
     if not (114 <= w <= WIDTH and 1 <= fps <= 30 and 10000 <= bitrate <= 100000000):
         raise ValueError("unsupported video options")
     w &= ~1
     h = 2 * round(w * HEIGHT / WIDTH / 2)
     client.settimeout(2)
-    return w, h, fps, bitrate
+    return codec, w, h, fps, bitrate
+
+
+def ffmpeg_command(executable, codec, w, h, fps, bitrate):
+    command = [executable, '-hide_banner', '-loglevel', 'error', '-nostdin',
+               '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{WIDTH}x{HEIGHT}',
+               '-r', str(fps), '-probesize', '32', '-analyzeduration', '0', '-i', 'pipe:0',
+               '-an', '-vf', f'scale={w}:{h}:flags=fast_bilinear,format=yuv420p',
+               '-threads', '2', '-b:v', str(bitrate), '-g', str(max(1, fps // 2))]
+    if codec == 'h264':
+        command += ['-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency',
+                    '-bf', '0', '-x264-params', 'aud=1:repeat-headers=1:scenecut=0', '-f', 'h264']
+    else:
+        command += ['-c:v', 'libvpx-vp9' if codec == 'vp9' else 'libvpx',
+                    '-deadline', 'realtime', '-cpu-used', '8', '-lag-in-frames', '0',
+                    '-auto-alt-ref', '0', '-error-resilient', '1']
+        if codec == 'vp9':
+            command += ['-row-mt', '1']
+        command += ['-f', 'ivf']
+    return command + ['-flush_packets', '1', 'pipe:1']
+
+
+def ivf_units(io, codec, w, h):
+    header = receive(io, 32)
+    magic = b'VP80' if codec == 'vp8' else b'VP90'
+    if (header[:8] != b'DKIF\0\0\x20\0' or header[8:12] != magic or
+            struct.unpack_from('<HH', header, 12) != (w, h)):
+        raise ValueError('invalid IVF header')
+    while True:
+        size, _ = struct.unpack('<IQ', receive(io, 12))
+        if not 0 < size <= 8 << 20:
+            raise ValueError('invalid IVF frame size')
+        unit = receive(io, size)
+        # Profile 0 only, no show-existing frames (auto-alt-ref is disabled).
+        if codec == 'vp8':
+            key = not unit[0] & 1
+            if len(unit) < 3 or (key and (len(unit) < 10 or unit[3:6] != b'\x9d\x01\x2a' or
+                    (int.from_bytes(unit[6:8], 'little') & 0x3fff,
+                     int.from_bytes(unit[8:10], 'little') & 0x3fff) != (w, h))):
+                raise ValueError('invalid VP8 frame')
+        else:
+            if unit[0] & 0xf8 != 0x80:
+                raise ValueError('invalid VP9 profile/frame')
+            key = not unit[0] & 4
+            if key and (len(unit) < 9 or unit[1:4] != b'\x49\x83\x42'):
+                raise ValueError('invalid VP9 keyframe')
+        yield key, unit
+
+
+def annexb_units(io):
+    aud, buffer = b'\0\0\0\1\x09', bytearray()
+    while True:
+        chunk = io.recv(65536)
+        if not chunk:
+            if buffer:
+                yield buffer
+            return
+        buffer.extend(chunk)
+        if len(buffer) > 8 << 20 or (len(buffer) >= 5 and not buffer.startswith(aud)):
+            raise ValueError('invalid H.264 access unit')
+        while True:
+            end = buffer.find(aud, len(aud))
+            if end < 0:
+                break
+            yield bytes(buffer[:end])
+            del buffer[:end]
+
+
+def stream_ffmpeg(client, args, codec, w, h, fps, bitrate):
+    if not args.ffmpeg:
+        raise ValueError('VP8/VP9 or software H.264 requires --ffmpeg /absolute/path')
+    command = ffmpeg_command(args.ffmpeg, codec, w, h, fps, bitrate)
+    done = threading.Event()
+    with encoder(command) as io:
+        def produce():
+            frames = continuous_capture(args.capture)
+            try:
+                due = time.monotonic()
+                for rgb in frames:
+                    if done.is_set() or STOP.is_set():
+                        break
+                    io.sendall(memoryview(rgb)[:WIDTH * HEIGHT * 3])
+                    due = max(due, time.monotonic()) + 1 / fps
+                    if done.wait(max(0, due - time.monotonic())):
+                        break
+            except (OSError, EOFError, ValueError):
+                pass
+            finally:
+                frames.close()
+                done.set()
+                with suppress(OSError):
+                    io.shutdown(socket.SHUT_RDWR)
+
+        def control():
+            try:
+                while not done.is_set() and not STOP.is_set():
+                    ready, _, _ = select.select([client], [], [], 0.25)
+                    if ready:
+                        data = client.recv(256)
+                        if not data or data.strip(b'K'):
+                            break
+                        # A fixed half-second GOP bounds keyframe recovery.
+            except OSError:
+                pass
+            finally:
+                done.set()
+                with suppress(OSError):
+                    io.shutdown(socket.SHUT_RDWR)
+
+        threads = [threading.Thread(target=produce), threading.Thread(target=control)]
+        for thread in threads:
+            thread.start()
+        try:
+            magic = 0x80000000 if codec == 'h264' else int.from_bytes(b'VP80' if codec == 'vp8' else b'VP90', 'big')
+            client.sendall(struct.pack('!III', magic, w, h))
+            units = ((None, unit) for unit in annexb_units(io)) if codec == 'h264' else ivf_units(io, codec, w, h)
+            for index, (key, unit) in enumerate(units):
+                pts = index * 1_000_000 // fps
+                for flags, payload in packets(unit, pts) if codec == 'h264' else [(pts | (KEY if key else 0), unit)]:
+                    client.sendall(struct.pack('!QI', flags, len(payload)))
+                    client.sendall(payload)
+        finally:
+            done.set()
+            with suppress(OSError):
+                io.shutdown(socket.SHUT_RDWR)
+            for thread in threads:
+                thread.join(timeout=2)
 
 
 def stream(client, args):
-    w, h, fps, bitrate = request(client)
+    codec, w, h, fps, bitrate = request(client)
+    if codec != 'h264' or not args.encoder:
+        return stream_ffmpeg(client, args, codec, w, h, fps, bitrate)
     command = [args.encoder, *map(str, (w, h, fps, bitrate))]
     frames = continuous_capture(args.capture)
     try:
@@ -268,10 +404,19 @@ def handle(client, args):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--capture", required=True)
-    parser.add_argument("--encoder", required=True)
+    parser.add_argument("--encoder", help="Absolute MPP H.264 encoder path (RK3588)")
+    parser.add_argument("--ffmpeg", help="Absolute FFmpeg path with libvpx/libvpx-vp9; also libx264 for software H.264")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--uid", type=int, default=100)
     args = parser.parse_args()
+    if not args.encoder and not args.ffmpeg:
+        parser.error('requires --encoder or --ffmpeg')
+    for executable in (args.encoder, args.ffmpeg):
+        if executable:
+            binary = Path(executable)
+            info = binary.stat()
+            if not binary.is_absolute() or not binary.is_file() or info.st_uid or info.st_mode & 0o022:
+                parser.error('encoder executables must be absolute, root-owned and not writable by other users')
     path = args.output
     parent = path.parent.stat()
     if (os.geteuid() != 0 or args.uid <= 0 or path.parent.is_symlink() or parent.st_uid

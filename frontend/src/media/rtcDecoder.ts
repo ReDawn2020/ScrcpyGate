@@ -1,4 +1,5 @@
 import { openDecoder } from './webcodecs';
+import type { VideoCodec } from './codec';
 
 interface EncodedFrame {
   epoch: number;
@@ -22,12 +23,13 @@ export function openRtcDecoder(
   fallback: (reason: string) => void,
   suspend: () => void,
   legacy?: AbortSignal,
+  codec: VideoCodec = 'h264',
 ) {
   const worker = legacy ? undefined : new Worker(new URL('./rtc.worker.ts', import.meta.url), { type: 'module' });
   let stopped = false;
   let epoch = 0, sequence = 0, ticks = 0;
   let lastTimestamp: number | undefined;
-  const decoder = openDecoder(canvas, draw, fallback, request, suspend);
+  const decoder = openDecoder(canvas, draw, fallback, request, suspend, codec);
 
   /** 只向当前接收器请求新关键帧，不重建信令连接。 */
   function request() {

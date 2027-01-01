@@ -1,4 +1,5 @@
 import { openRtcDecoder } from './rtcDecoder';
+import { receiverCodecs, type VideoCodec } from './codec';
 
 interface Sample {
   id: string;
@@ -133,10 +134,8 @@ export function decodeHealth() {
 }
 
 // Negotiate a single receive-only H.264 stream. Keep MSE visible until decoding succeeds.
-export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
-  const codecs = window.RTCRtpReceiver?.getCapabilities?.('video')?.codecs.filter(
-    (c) => c.mimeType.toLowerCase() === 'video/h264' && /packetization-mode=1/.test(c.sdpFmtpLine || ''),
-  );
+export function openReceiver(probe: HTMLVideoElement, hooks: Hooks, codec: VideoCodec = 'h264') {
+  const codecs = receiverCodecs(codec, window.RTCRtpReceiver?.getCapabilities?.('video')?.codecs ?? []);
   if (!codecs?.length || !window.RTCPeerConnection) {
     hooks.fallback('unsupported');
     return;
@@ -354,7 +353,7 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
         directReady = true;
         if (!playing) present();
         else if (recovery) resumeFrame();
-      }, useVideo, () => { if (playing) suspend(); }, legacy?.signal);
+      }, useVideo, () => { if (playing) suspend(); }, legacy?.signal, codec);
     } catch {
       useVideo('transform');
     }

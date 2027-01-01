@@ -419,8 +419,11 @@ func (c *directClock) stamp(ts uint32, now time.Time) uint32 {
 }
 
 type packetWriter struct {
-	pay codecs.H264Payloader
-	seq rtp.Sequencer
+	pay   codecs.H264Payloader
+	seq   rtp.Sequencer
+	codec string
+	vp8   codecs.VP8Payloader
+	vp9   codecs.VP9Payloader
 }
 
 // Limit bursts inside a large picture, with no queue across pictures. Use
@@ -437,7 +440,16 @@ func (w *packetWriter) write(track *webrtc.TrackLocalStaticRTP, f *frame, budget
 	if w.seq == nil {
 		w.seq = rtp.NewRandomSequencer()
 	}
-	parts := w.pay.Payload(rtpPayloadMTU, f.Data)
+	var parts [][]byte
+	switch w.codec {
+	case "vp8":
+		w.vp8.EnablePictureID = true
+		parts = w.vp8.Payload(rtpPayloadMTU, f.Data)
+	case "vp9":
+		parts = w.vp9.Payload(rtpPayloadMTU, f.Data)
+	default:
+		parts = w.pay.Payload(rtpPayloadMTU, f.Data)
+	}
 	start := time.Now()
 	var previous time.Duration
 	for i, p := range parts {

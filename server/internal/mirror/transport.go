@@ -30,7 +30,16 @@ type Options struct {
 	Adaptive bool   `json:"adaptive"`
 	Auto     bool   `json:"-"`
 	FrameBus bool   `json:"-"`
+	Codec    string `json:"video_codec,omitempty"`
 }
+
+func (o Options) EffectiveCodec() string {
+	if o.Codec == "" {
+		return "h264"
+	}
+	return o.Codec
+}
+
 type Source struct {
 	Video, Control net.Conn
 	Options        Options
@@ -299,10 +308,40 @@ func Open(ctx context.Context, c *config.Config, root string, adb device.ADB, d 
 		if err != nil {
 			return nil, unavailable
 		}
-		return startFrameVideo(ctx, conn, dir, opts)
+		localCtx, cancel := context.WithCancel(ctx)
+		src, err := startFrameVideo(localCtx, conn, dir, opts)
+		if err != nil {
+			cancel()
+			return nil, err
+		}
+		if hub != nil && rtc.Enabled(c, d.Address) && rtc.LocalInstalled(c, root) {
+			stream, e := hub.PrepareLocal(localCtx, c, root, opts.EffectiveCodec())
+			if e == nil {
+				src.RTC = stream
+				go func() {
+					for {
+						select {
+						case <-localCtx.Done():
+							return
+						case <-stream.Sync:
+							src.RequestSyncFrame()
+						}
+					}
+				}()
+			}
+		}
+		closeSource := src.Close
+		src.Close = sync.OnceFunc(func() {
+			cancel()
+			if src.RTC != nil {
+				src.RTC.Close()
+			}
+			closeSource()
+		})
+		return src, nil
 	}
 	// A stale direct-mode request must never start a scrcpy server.
-	if opts.FrameBus {
+	if opts.FrameBus || opts.EffectiveCodec() != "h264" {
 		return nil, unavailable
 	}
 	name, bitrate, mode := codec.Resolve(opts.Bitrate, c.String("SCRCPY_BITRATE_MODE", "auto"))

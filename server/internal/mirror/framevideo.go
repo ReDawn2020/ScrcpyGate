@@ -54,7 +54,16 @@ func startFrameVideo(parent context.Context, conn net.Conn, dir string, o Option
 		stop()
 		return nil, unavailable
 	}
-	if _, err := fmt.Fprintf(video, "FBV1 %d %d %d\n", o.Size, o.FPS, o.Bitrate); err != nil {
+	request := fmt.Sprintf("FBV1 %d %d %d\n", o.Size, o.FPS, o.Bitrate)
+	codec := o.EffectiveCodec()
+	if codec != "h264" {
+		if codec != "vp8" && codec != "vp9" {
+			stop()
+			return nil, invalidStream
+		}
+		request = fmt.Sprintf("FBV2 %s %d %d %d\n", codec, o.Size, o.FPS, o.Bitrate)
+	}
+	if _, err := fmt.Fprint(video, request); err != nil {
 		stop()
 		return nil, unavailable
 	}
@@ -64,7 +73,14 @@ func startFrameVideo(parent context.Context, conn net.Conn, dir string, o Option
 		return nil, unavailable
 	}
 	w, h := be.Uint32(header[4:]), be.Uint32(header[8:])
-	if be.Uint32(header) != 0x80000000 || w == 0 || h == 0 || w > 8192 || h > 8192 || uint64(w)*uint64(h) > 16<<20 {
+	expected := uint32(0x80000000)
+	if codec == "vp8" {
+		expected = 0x56503830
+	}
+	if codec == "vp9" {
+		expected = 0x56503930
+	}
+	if be.Uint32(header) != expected || w == 0 || h == 0 || w > 8192 || h > 8192 || uint64(w)*uint64(h) > 16<<20 {
 		stop()
 		return nil, invalidStream
 	}

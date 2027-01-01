@@ -1,0 +1,31 @@
+[Unit]
+Description=Gate FrameBus software video encoder
+After=local-fs.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+ExecStart=/usr/bin/python3 -I /srv/redroid/ad12-amd64-slim64/runtime/video.py --capture /srv/redroid/ad12-amd64-slim64/framebus/capture.sock --ffmpeg /usr/bin/ffmpeg --output /srv/redroid/ad12-amd64-slim64/gate-framebus/video.sock --uid 100
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=8
+KillMode=mixed
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/srv/redroid/ad12-amd64-slim64/gate-framebus
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+RestrictSUIDSGID=true
+CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER
+TasksMax=96
+MemoryMax=512M
+LimitNOFILE=128
+
+[Install]
+WantedBy=multi-user.target

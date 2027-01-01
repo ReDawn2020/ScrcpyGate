@@ -28,9 +28,11 @@ func (p *peer) bind(session *mirror.Session, requested bool, hello M) {
 		hello["video_upstream"] = "framebus"
 		hello["control_upstream"] = "framebus"
 		p.epoch = epoch
-		return
+		if stream == nil {
+			return
+		}
 	}
-	if stream != nil {
+	if stream != nil && reason != "framebus" {
 		hello["video_upstream"] = "webrtc-helper"
 	}
 	if !requested {

@@ -13,7 +13,7 @@ function packet(sequence: number, keyframe = true): RawPacket {
 }
 
 // Hold outputs so that shutdown, late callbacks and slow first frames are deterministic.
-function setup(supported = true) {
+function setup(supported = true, codec: 'h264' | 'vp8' | 'vp9' = 'h264') {
   vi.useFakeTimers();
   const canvas = document.createElement('canvas');
   const drawImage = vi.fn(), onDraw = vi.fn(), fallback = vi.fn(), reset = vi.fn();
@@ -34,13 +34,22 @@ function setup(supported = true) {
     decodeQueueSize = 0;
   });
   const suspend = vi.fn();
-  const player = openDecoder(canvas, onDraw, fallback, reset, suspend);
+  const player = openDecoder(canvas, onDraw, fallback, reset, suspend, codec);
   return { player, canvas, drawImage, onDraw, fallback, reset, suspend, configurations, chunks, callbacks };
 }
 
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it.each(['vp8', 'vp9'] as const)('configures %s from negotiation without reading an H.264 SPS', async codec => {
+  const { player, configurations, chunks } = setup(true, codec);
+  player.feed({ ...packet(1), payload: Uint8Array.of(codec === 'vp8' ? 0x10 : 0x82, 0) });
+  await vi.advanceTimersByTimeAsync(1);
+  expect(configurations[0].codec).toBe(codec === 'vp8' ? 'vp8' : 'vp09.00.31.08');
+  expect(chunks[0].type).toBe('key');
+  player.close();
 });
 
 it('keeps a large configured keyframe and the next delta while checking support', async () => {

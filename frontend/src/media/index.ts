@@ -6,6 +6,7 @@ import { attachPointer, remapInput, type Screen } from './pointer';
 import { attachKeyboard } from './keyboard';
 import { joinWatch } from './watch';
 import { openReceiver, presented } from './rtc';
+import type { VideoCodec } from './codec';
 
 export type ViewerState = 'starting' | 'playing' | 'retrying' | 'idle' | 'error';
 export interface ViewerOptions {
@@ -75,6 +76,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
   let player: JMuxerPlayer | null = null;
   let decoder: ReturnType<typeof openDecoder> | undefined;
   let useNative = false;
+  let videoCodec: VideoCodec = 'h264';
   let receivedFrames = 0;
   let cadenceToken = 0;
   let nextReset = 0, resetTimer = 0;
@@ -183,6 +185,11 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     disposePlayer();
     useNative = false;
     options.onStats?.({ protocol, fallback: reason });
+    if (videoCodec !== 'h264') {
+      options.onNotice(t(`${videoCodec.toUpperCase()} 需要支持 WebCodecs 的 HTTPS 浏览器；可在运行设置中切回 H.264。`,
+        `${videoCodec.toUpperCase()} requires WebCodecs over HTTPS. Switch to H.264 in runtime settings if unsupported.`));
+      return;
+    }
     for (const frame of frames) startup.keep(frame);
     if (!frames.length) requestKeyframe();
     void startMuxer();
@@ -202,7 +209,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
         options.onStats?.({ protocol, player: 'webcodecs', width: canvas.width, height: canvas.height });
         reportFrameOnce(canvas);
       }
-    }, useMuxer, requestKeyframe, suspendInput);
+    }, useMuxer, requestKeyframe, suspendInput, videoCodec);
     const frames = startup.take();
     if (!frames.length && !awaitingKeyframe) requestKeyframe();
     for (const frame of frames) decoder?.feed(frame);
@@ -229,6 +236,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
 
   /** 只为兼容播放加载模块，已经被替换的连接不能重新挂载 MSE。 */
   async function startMuxer() {
+    if (videoCodec !== 'h264') return useMuxer('unsupported_codec', []);
     if (player || !videoSocket) return;
     const socket = videoSocket;
     const epoch = ++playerEpoch;
@@ -320,7 +328,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       fallback: (reason) => {
         if (socket === videoSocket && epoch === rtcEpoch) fallbackRtc(reason);
       },
-    });
+    }, videoCodec);
   }
 
   /** 关闭当前视频 socket、RTC peer 和 MSE 解码器。 */
@@ -503,10 +511,16 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
         bindControl();
         frameBus = message.video_upstream === 'framebus';
         protocol = String(message.video_transport || 'legacy-annexb');
+        if (message.video_codec && !['h264', 'vp8', 'vp9'].includes(String(message.video_codec))) {
+          options.onNotice(t('服务端返回了不支持的视频格式', 'The server returned an unsupported video codec'));
+          videoSocket.close(4000, 'unsupported codec');
+          return;
+        }
+        videoCodec = (message.video_codec || 'h264') as VideoCodec;
         options.onStats?.({ protocol, session: message.session, upstream: message.video_upstream, framebusText, rtcFallback: message.rtc_fallback_reason });
         options.onState('starting');
         nextReset = 0;
-        useNative = !options.grid && !!options.mountCanvas && protocol === 'raw-v2' && message.video_codec === 'h264' && nativePlayback();
+        useNative = !!message.video_codec && (!options.grid || videoCodec !== 'h264') && !!options.mountCanvas && protocol === 'raw-v2' && nativePlayback();
         if (protocol === 'raw-v2' || protocol === 'legacy-annexb') void startPlayback();
         if (message.rtc === true) void startRtc(Number(message.rtc_epoch || 0));
       } else if (message.type === 'rtc_ready') {

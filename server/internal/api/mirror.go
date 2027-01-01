@@ -59,6 +59,7 @@ func (s *Server) captureOptions(d device.Device, o mirror.Options) mirror.Option
 	cfg := s.devices.Encoder(d.ID)
 	if framebus.VideoEnabled(cfg, d.Address) {
 		o = o.ForFrameBus()
+		o.Codec = framebus.VideoCodec(cfg)
 		o.Bitrate = min(o.Bitrate, s.bitrateCeiling(cfg))
 	}
 	return o
@@ -76,7 +77,10 @@ func (s *Server) openCapture(ctx context.Context, d device.Device, o mirror.Opti
 		return nil, errors.New("video source changed")
 	}
 	if o.FrameBus {
-		return mirror.Open(ctx, cfg, s.root, device.ADB{}, d, nil, o, nil)
+		if o.EffectiveCodec() != framebus.VideoCodec(cfg) {
+			return nil, errors.New("video codec changed")
+		}
+		return mirror.Open(ctx, cfg, s.root, device.ADB{}, d, nil, o, &s.rtcHub)
 	}
 	st := s.devices.CheckCapture(ctx, d.ID)
 	if !st.OK {
