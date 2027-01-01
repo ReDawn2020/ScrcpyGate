@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestTinyDroidStop(t *testing.T) {
+func TestReDroidStop(t *testing.T) {
 	id := strings.Repeat("ab", 32)
 	var stops atomic.Int32
 	c := nativeFixture(t, "local fixture", func(method string, p Payload) any {
@@ -18,11 +18,11 @@ func TestTinyDroidStop(t *testing.T) {
 		case "config.get":
 			return Payload{"instance": "Demo", "values": Payload{"Alas": Payload{
 				"Emulator":     Payload{"Serial": "box:5555"},
-				"EmulatorInfo": Payload{"Emulator": "TinyDroid", "name": "demo", "path": "local"},
+				"EmulatorInfo": Payload{"Emulator": "ReDroid", "name": "demo", "path": "local"},
 			}}}
-		case "tinydroid.probe":
+		case "redroid.probe":
 			return Payload{"changed": false, "target": target, "power_only": true}
-		case "tinydroid.control":
+		case "redroid.control":
 			if len(p) != 5 || p["power_only"] != true || p["instance"] != "Demo" || p["id"] != id || p["serial"] != "box:5555" || p["action"] != "stop" {
 				t.Error("wrong stop target")
 			}

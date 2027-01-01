@@ -9,27 +9,22 @@ import (
 
 var devicePowerID = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// DevicePower resolves one configured ReDroid or TinyDroid on a private, authenticated
+// DevicePower resolves one configured ReDroid on a private, authenticated
 // socket. Only the running flag leaves this package. Never retry a mutation.
 func (c Client) DevicePower(ctx context.Context, name, address, action string, allowed func() bool) (bool, int) {
 	if !RedawnName(name) || address == "" || (action != "check" && action != "start" && action != "stop") {
 		return false, 400
 	}
-	if allowed == nil || !allowed() {
+	if allowed == nil || !allowed() || strings.HasPrefix(address, "127.0.0.1:") {
 		return false, 403
 	}
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	var peer probeInfo
-	conn, err := c.openRedawn(ctx, Payload{}, &peer)
+	conn, err := c.OpenPanel(ctx)
 	if err != nil {
 		return false, redawnStatus(err)
 	}
 	defer conn.CloseNow()
-	local := strings.HasPrefix(address, "127.0.0.1:")
-	if local && !peer.local {
-		return false, 403
-	}
 	call := func(method string, p Payload) (any, error) { return redawnRequest(ctx, conn, method, p, allowed) }
 	result, err := call("instances.list", nil)
 	if err != nil {
@@ -62,22 +57,10 @@ func (c Client) DevicePower(ctx context.Context, name, address, action string, a
 	emu, _ := settings["Emulator"].(Payload)
 	info, _ := settings["EmulatorInfo"].(Payload)
 	if doc["instance"] != name || !strings.EqualFold(textField(emu, "Serial"), address) ||
-		textField(info, "name") == "" || textField(info, "path") == "" {
+		info["Emulator"] != "ReDroid" || textField(info, "name") == "" || textField(info, "path") == "" {
 		return false, 409
 	}
-	var backend string
-	switch info["Emulator"] {
-	case "ReDroid":
-		if local {
-			return false, 403
-		}
-		backend = "redroid"
-	case "TinyDroid":
-		backend = "tinydroid"
-	default:
-		return false, 409
-	}
-	result, err = call(backend+".probe", params)
+	result, err = call("redroid.probe", params)
 	if err != nil {
 		return false, redawnStatus(err)
 	}
@@ -101,7 +84,7 @@ func (c Client) DevicePower(ctx context.Context, name, address, action string, a
 	if probe["power_only"] == true {
 		command["power_only"] = true
 	}
-	result, err = call(backend+".control", command)
+	result, err = call("redroid.control", command)
 	if err != nil {
 		return false, redawnStatus(err)
 	}

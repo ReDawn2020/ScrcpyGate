@@ -81,7 +81,7 @@ async function operate(kind: 'device' | 'alas') {
     if (stamp !== generation) return;
     verified.value = undefined;
     toast(err instanceof ApiError && err.status === 409
-      ? t('设备正忙或绑定已变化，请核对 ALAS 中的 ReDroid 或 TinyDroid 绑定后再试。', 'The device is busy or its binding changed. Check the ReDroid or TinyDroid binding in ALAS and retry.')
+      ? t('设备正忙或绑定已变化，请核对 ALAS 中的 ReDroid 绑定后再试。', 'The device is busy or its binding changed. Check the ReDroid binding in ALAS and retry.')
       : errorText(err), 'error');
   } finally {
     // Do not re-enable an old action while the refreshed status is in flight.

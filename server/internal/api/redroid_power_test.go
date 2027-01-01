@@ -6,15 +6,7 @@ import (
 	"testing"
 )
 
-func TestRedroidPower(t *testing.T) {
-	testDevicePower(t, "ReDroid", "redroid")
-}
-
-func TestTinyDroidPower(t *testing.T) {
-	testDevicePower(t, "TinyDroid", "tinydroid")
-}
-
-func TestTinyDroidBoundLoopback(t *testing.T) {
+func TestRedroidPowerRejectsLoopback(t *testing.T) {
 	s, db := fixture(t)
 	admin, key := adminSession(t, s)
 	const serial = "127.0.0.1:15555"
@@ -22,53 +14,19 @@ func TestTinyDroidBoundLoopback(t *testing.T) {
 		INSERT INTO device_alas_configs(device_id,config_name,config_key,updated_at) VALUES('local','Demo','demo',0)`); err != nil {
 		t.Fatal(err)
 	}
-	var tiny atomic.Bool
-	var starts atomic.Int32
-	id := strings.Repeat("de", 32)
 	setupRedawn(t, s, func(method string, p M) any {
-		target := M{"serial": serial, "id": id, "running": false, "path": "/local/demo", "name": "TinyDroid-1"}
-		switch method {
-		case "instances.list":
-			return []M{{"name": "Demo", "status": "stopped", "serial": serial}}
-		case "config.get":
-			kind := "ReDroid"
-			if tiny.Load() {
-				kind = "TinyDroid"
-			}
-			return M{"instance": "Demo", "values": M{"Alas": M{"Emulator": M{"Serial": serial}, "EmulatorInfo": M{"Emulator": kind, "name": "TinyDroid-1", "path": "/local/demo"}}}}
-		case "tinydroid.probe":
-		case "tinydroid.control":
-			if p["id"] != id || p["serial"] != serial || p["action"] != "start" {
-				t.Error("wrong local target")
-			}
-			starts.Add(1)
-			target["running"] = true
-		default:
-			t.Error("unexpected loopback method", method)
-		}
-		return M{"target": target, "changed": false}
+		t.Error("unexpected loopback method", method)
+		return nil
 	})
-	post := func(want int) {
-		t.Helper()
-		body := `{"device_id":"` + db.PublicID("local") + `","config_name":"Demo","action":"start"}`
-		w := call(s, "POST", "/api/alas/device-power", body, admin, key)
-		if w.Code != want || strings.Contains(w.Body.String(), serial) || strings.Contains(w.Body.String(), id) {
-			t.Fatal(w.Code, w.Body)
-		}
-	}
-	t.Setenv("ADB_SERVER_SOCKET", "")
-	post(403) // A loopback ReDroid binding is still ambiguous.
-	tiny.Store(true)
-	t.Setenv("ADB_SERVER_SOCKET", "tcp:remote.example:5037")
-	post(403)
 	t.Setenv("ADB_SERVER_SOCKET", "tcp:127.0.0.1:5037")
-	post(200)
-	if starts.Load() != 1 {
-		t.Fatal("expected one local start")
+	body := `{"device_id":"` + db.PublicID("local") + `","config_name":"Demo","action":"start"}`
+	w := call(s, "POST", "/api/alas/device-power", body, admin, key)
+	if w.Code != 403 || strings.Contains(w.Body.String(), serial) {
+		t.Fatal(w.Code, w.Body)
 	}
 }
 
-func testDevicePower(t *testing.T, emulator, methodPrefix string) {
+func TestRedroidPower(t *testing.T) {
 	s, db := fixture(t)
 	admin, key := adminSession(t, s)
 	user, csrf := addViewer(t, s)
@@ -98,12 +56,12 @@ func testDevicePower(t *testing.T, emulator, methodPrefix string) {
 			if incomplete.Load() {
 				path = ""
 			}
-			kind := emulator
+			kind := "ReDroid"
 			if unknown.Load() {
-				kind = "tinydroid"
+				kind = "auto"
 			}
 			return M{"instance": "Demo", "values": M{"Alas": M{"Emulator": M{"Serial": "box:5555"}, "EmulatorInfo": M{"Emulator": kind, "name": "box", "path": path}}}}
-		case methodPrefix + ".probe":
+		case "redroid.probe":
 			if len(p) != 1 || p["instance"] != "Demo" {
 				t.Error("unexpected probe arguments")
 			}
@@ -113,9 +71,9 @@ func testDevicePower(t *testing.T, emulator, methodPrefix string) {
 					t.Error(err)
 				}
 			}
-		case methodPrefix + ".control":
+		case "redroid.control":
 			commands.Add(1)
-			if p["id"] != id || p["serial"] != "box:5555" || p["action"] != "start" || p["instance"] != "Demo" {
+			if len(p) != 4 || p["id"] != id || p["serial"] != "box:5555" || p["action"] != "start" || p["instance"] != "Demo" {
 				t.Error("unexpected target")
 			}
 			target["running"] = true

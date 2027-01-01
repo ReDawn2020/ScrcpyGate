@@ -236,12 +236,12 @@ func TestRedawnPanelFeatureGates(t *testing.T) {
 	response(`{"ships":[]}`)
 }
 
-func TestRedawnPanelTinyDroidPermissions(t *testing.T) {
+func TestRedawnPanelDeviceAndLoginScanPermissions(t *testing.T) {
 	const scan = `{"instance":"alas","task":"LoginScan"}`
 	for _, admin := range []bool{false, true} {
 		p := alas.NewPanel("alas", "tablet", "", true, true, admin)
 		_, request, _ := redawnRPCFixture(t, p, nil, nil)
-		for _, method := range []string{"tinydroid.probe", "tinydroid.control", "redroid.probe", "redroid.control"} {
+		for _, method := range []string{"redroid.probe", "redroid.control"} {
 			request(method, `{"instance":"alas"}`, false)
 		}
 		request("tasks.run", scan, admin)
