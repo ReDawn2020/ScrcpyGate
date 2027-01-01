@@ -4,6 +4,7 @@ import { Download, RefreshCw, RotateCcw, Save, Upload, Wrench } from '@lucide/vu
 import { request, saveFile } from '../api';
 import { errorText, t, toast } from '../app';
 import Runtime from './Runtime.vue';
+import Dialog from '../components/Dialog.vue';
 
 interface Settings {
   accessLogEnabled: boolean;
@@ -14,6 +15,7 @@ interface Settings {
 }
 interface Snapshot {
   settings: Settings;
+  webEnabled?: boolean;
   version: string;
   timezone: string;
   serverTime: number;
@@ -22,6 +24,7 @@ const data = ref<Snapshot>();
 const original = ref('');
 const busy = ref(false);
 const failure = ref('');
+const confirmWebOff = ref(false);
 const importing = ref<HTMLInputElement>();
 const dirty = () => !!data.value && JSON.stringify(data.value.settings) !== original.value;
 
@@ -32,6 +35,27 @@ async function load() {
   try {
     data.value = await request<Snapshot>('/api/admin/settings');
     original.value = JSON.stringify(data.value.settings);
+  } catch (e) {
+    failure.value = errorText(e);
+  } finally {
+    busy.value = false;
+  }
+}
+
+// Apply this switch independently so a stale retention form cannot restore web access.
+async function setWeb(enabled: boolean) {
+  if (busy.value || !data.value || typeof data.value.webEnabled !== 'boolean') return;
+  busy.value = true;
+  failure.value = '';
+  confirmWebOff.value = false;
+  try {
+    const result = await request<{ enabled: boolean }>('/api/admin/settings/web', {
+      method: 'PUT',
+      body: { enabled },
+    });
+    if (result.enabled !== enabled) throw new Error(t('请刷新并核实网页分发状态。', 'Refresh to check the web delivery status.'));
+    data.value.webEnabled = enabled;
+    toast(enabled ? t('网页分发已开启', 'Web delivery enabled') : t('网页分发已关闭', 'Web delivery disabled'), 'success');
   } catch (e) {
     failure.value = errorText(e);
   } finally {
@@ -139,6 +163,32 @@ onMounted(() => {
       </button>
     </header>
     <p v-if="failure" class="error" role="alert">{{ failure }}</p>
+    <section v-if="data && typeof data.webEnabled === 'boolean'" class="card web-delivery">
+      <div>
+        <h2>{{ t('网页分发', 'Web delivery') }}</h2>
+        <p id="web-description" class="muted">
+          {{ data.webEnabled
+            ? t('浏览器和客户端均可使用。关闭后，Gate 将停止提供网页和静态资源。', 'Browsers and apps can connect. Turn this off to stop serving pages and static files.')
+            : t('网页已关闭。客户端仍可登录、投屏和使用 ALAS。开启后可恢复浏览器访问。', 'Web pages are off. Sign-in, casting and ALAS still work in the apps. Turn this on to restore browser access.') }}
+        </p>
+      </div>
+      <button type="button" role="switch" class="delivery-switch" :aria-label="t('网页分发', 'Web delivery')"
+        aria-describedby="web-description" :aria-checked="data.webEnabled" :disabled="busy"
+        @click="data.webEnabled ? confirmWebOff = true : setWeb(true)">
+        {{ data.webEnabled ? t('已开启', 'On') : t('已关闭', 'Off') }}
+        <span aria-hidden="true"></span>
+      </button>
+    </section>
+    <Dialog v-if="confirmWebOff" :title="t('关闭网页分发？', 'Turn off web delivery?')" @close="confirmWebOff = false">
+      <div class="stack">
+        <p>{{ t('关闭后，浏览器将无法新开或刷新登录页、工作台、后台和 ALAS 面板。已经打开的页面可能仍能使用。', 'Browsers cannot open or reload sign-in, the workbench, administration or ALAS. Already loaded pages may still work.') }}</p>
+        <p>{{ t('请先确认能用管理员账号登录新版 SG远程或桌面客户端。需要恢复时，在客户端的“后台 → 站点设置”开启网页分发。', 'First verify admin sign-in in the updated SG远程 or desktop app. To restore access, turn on Web delivery in Administration → Site settings in the app.') }}</p>
+      </div>
+      <template #footer>
+        <button type="button" class="btn" @click="confirmWebOff = false">{{ t('取消', 'Cancel') }}</button>
+        <button type="button" class="btn danger" :disabled="busy" @click="setWeb(false)">{{ t('确认关闭', 'Turn off') }}</button>
+      </template>
+    </Dialog>
     <Runtime area="site" />
     <form v-if="data" class="card retention" @submit.prevent="save">
       <h2>{{ t('记录保留', 'Record retention') }}</h2>
@@ -231,6 +281,15 @@ onMounted(() => {
 </template>
 <style scoped>
 .page.site-settings { max-width: 1024px; }
+.web-delivery, .delivery-switch { display: flex; align-items: center; }
+.web-delivery { gap: 18px; justify-content: space-between; }
+.web-delivery p { margin-top: 6px; line-height: 1.6; }
+.delivery-switch { gap: 9px; flex: none; min-height: 44px; color: var(--muted); font-weight: var(--ui-weight); }
+.delivery-switch span { width: 38px; padding: 3px; background: var(--muted); border-radius: 20px; }
+.delivery-switch span::after { display: block; content: ''; width: 16px; height: 16px; background: white; border-radius: 50%; }
+.delivery-switch[aria-checked="true"] { color: var(--primary); }
+.delivery-switch[aria-checked="true"] span { background: var(--solid); }
+.delivery-switch[aria-checked="true"] span::after { transform: translateX(16px); }
 .retention { container-type: inline-size; }
 .retention h2 { margin-bottom: 14px; }
 .retention label {
