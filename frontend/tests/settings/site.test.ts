@@ -54,7 +54,7 @@ it('confirms stopping page delivery, cancel leaves it active and preserves unrel
   const toggle = page.get('[role="switch"][aria-label="网页分发"]');
   expect(toggle.attributes('aria-checked')).toBe('true');
   await toggle.trigger('click');
-  expect(page.get('dialog').text()).toContain('SG远程');
+  expect(page.get('dialog').text()).toContain('星港中继');
   expect(changes).toEqual([]);
   await page.get('dialog footer button').trigger('click');
   expect(changes).toEqual([]);

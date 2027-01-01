@@ -184,7 +184,7 @@ onMounted(() => {
     <Dialog v-if="confirmWebOff" :title="t('关闭网页分发？', 'Turn off web delivery?')" @close="confirmWebOff = false">
       <div class="stack">
         <p>{{ t('关闭后，浏览器将无法新开或刷新登录页、工作台、后台和 ALAS 面板。已经打开的页面可能仍能使用。', 'Browsers cannot open or reload sign-in, the workbench, administration or ALAS. Already loaded pages may still work.') }}</p>
-        <p>{{ t('请先确认能用管理员账号登录新版 SG远程或桌面客户端。需要恢复时，在客户端的“后台 → 站点设置”开启网页分发。', 'First verify admin sign-in in the updated SG远程 or desktop app. To restore access, turn on Web delivery in Administration → Site settings in the app.') }}</p>
+        <p>{{ t('请先确认能用管理员账号登录星港中继。需要恢复时，在客户端的“后台 → 站点设置”开启网页分发。', 'First verify admin sign-in in the 星港中继 app. To restore access, turn on Web delivery in Administration → Site settings in the app.') }}</p>
       </div>
       <template #footer>
         <button type="button" class="btn" @click="confirmWebOff = false">{{ t('取消', 'Cancel') }}</button>

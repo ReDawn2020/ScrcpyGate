@@ -47,6 +47,10 @@ docker compose version
 
 Local password login stays enabled. Existing accounts can [link an OIDC identity](docs/deployment/configuration.md#oidc-sign-in) and keep their device and ALAS permissions.
 
+### Web delivery
+
+Admins can turn web delivery off or back on in **Administration → Site settings**. Before turning it off, sign in to [星港中继 (StarGrove)](https://github.com/ReDawn2020/StarGrove/releases/latest) on Android or Windows with an administrator account and confirm that the control is available. You can restore web access from the same screen in the app. Device control, video and ALAS data requests still require authorization.
+
 ## Screenshots
 
 | Grid view | Device management |
