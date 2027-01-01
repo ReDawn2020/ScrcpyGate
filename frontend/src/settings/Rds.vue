@@ -95,7 +95,7 @@ onUnmounted(() => { disposed = true; version++; window.clearTimeout(timer); code
         @click="mode='external';code=''">{{ t('外部 RDC','External RDC') }}</button>
     </div>
     <p v-if="external" class="muted">{{ state?.externalAvailable
-      ? t('检测到宿主机 RDC。请在这条连接中允许 TCP 15788，无需再次注册。','Host RDC detected. Allow TCP 15788 on that connection. No new enrollment is required.')
+      ? t('检测到宿主机 RDC。开启后将复用现有连接，无需再次注册。','Host RDC detected. Gate will reuse the existing connection without registering again.')
       : t('等待宿主机 RDC。容器部署需连接宿主机的专用套接字，外部模式不会自动启动内置客户端。','Waiting for host RDC. Containers require a host socket. The built-in client will stay off.') }}</p>
     <template v-else>
       <p class="muted">{{ t('只向同组设备提供 Gate 数据和视频。登录和设备权限仍由 Gate 校验。','Only Gate data and video are available to group members. Gate checks sign-in and device permissions.') }}</p>
