@@ -11,18 +11,21 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/rdctun"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
 )
 
 const rdsCodeLimit = 4096
 
 type rdsClient struct {
-	mu              sync.Mutex // serializes admin changes, replacement and shutdown
-	helper, address string
-	rdcDir          string
-	worker          *rdsWorker
-	status          atomic.Pointer[rdsStatus]
-	closed          bool
+	mu      sync.Mutex // serializes admin changes, replacement and shutdown
+	helper  string
+	port    uint16
+	portErr error
+	rdcDir  string
+	worker  *rdsWorker
+	status  atomic.Pointer[rdsStatus]
+	closed  bool
 }
 
 type rdsStatus struct {
@@ -81,11 +84,16 @@ func (s *Server) restoreRDS() {
 				c.helper += ".exe"
 			}
 		}
-		c.address = "127.0.0.1:15788"
+		c.port, c.portErr = rdctun.GatePort()
 		c.rdcDir = os.Getenv("SG_RDC_DIR")
 	}
 	enabled, external, raw, err := s.rdsConfig()
 	if err != nil || !enabled {
+		return
+	}
+	// In socket mode only the host adapter owns a TCP listener.
+	if c.portErr != nil && (!external || c.rdcDir == "") {
+		c.failure(c.portErr.Error())
 		return
 	}
 	if external {
@@ -154,6 +162,10 @@ func (s *Server) rdsSettings(w http.ResponseWriter, r *http.Request) {
 	enabled, external, raw, err := s.rdsConfig()
 	if err != nil || c.closed {
 		fail(w, 503, "无法读取 RDS 设置。")
+		return
+	}
+	if c.portErr != nil && (action == "enable" || action == "external" && c.rdcDir == "") {
+		fail(w, 503, c.portErr.Error())
 		return
 	}
 	switch action {

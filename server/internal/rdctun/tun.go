@@ -77,6 +77,12 @@ func (ep Endpoint) Allows(raw string) bool {
 type listener struct {
 	net.Listener
 	endpoint Endpoint
+	withdraw func()
+}
+
+func (l listener) Close() error {
+	l.withdraw()
+	return l.Listener.Close()
 }
 
 func (l listener) Accept() (net.Conn, error) {
@@ -110,20 +116,29 @@ func Active(iface string) (Endpoint, bool) {
 	return Find(iface)
 }
 
-func (ep Endpoint) Listen() (net.Listener, error) {
+func (ep Endpoint) Listen(port uint16) (net.Listener, error) {
+	if port == 0 {
+		return nil, errors.New("invalid Gate port")
+	}
+	addr := netip.AddrPortFrom(ep.IP, port).String()
 	if ep.Name == "" && ep.IP == netip.MustParseAddr("127.0.0.1") {
-		return net.Listen("tcp4", "127.0.0.1:15788")
+		return net.Listen("tcp4", addr)
 	}
 	if !Valid(ep.Name, netip.PrefixFrom(ep.IP, 24)) {
 		return nil, errors.New("invalid RDC TUN")
 	}
 	var cfg net.ListenConfig
 	cfg.Control = bindDevice(ep.Name)
-	l, err := cfg.Listen(context.Background(), "tcp4", net.JoinHostPort(ep.IP.String(), "15788"))
+	l, err := cfg.Listen(context.Background(), "tcp4", addr)
 	if err != nil {
 		return nil, err
 	}
-	return listener{l, ep}, nil
+	withdraw, err := publishPort("/run/sg-rdc", l.Addr().(*net.TCPAddr).AddrPort())
+	if err != nil {
+		l.Close()
+		return nil, err
+	}
+	return listener{l, ep, withdraw}, nil
 }
 
 func Scoped(l net.Listener) bool { _, ok := l.(listener); return ok }

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -36,8 +37,8 @@ func (c *rdsClient) command(ctx context.Context, args ...string) (*exec.Cmd, err
 	return cmd, nil
 }
 
-func rdsInput(code string) []byte {
-	b, _ := json.Marshal(map[string]string{"role": "gate", "code": code})
+func rdsInput(code string, port uint16) []byte {
+	b, _ := json.Marshal(map[string]any{"role": "gate", "code": code, "GatePort": port})
 	return append(b, '\n')
 }
 
@@ -48,7 +49,7 @@ func (c *rdsClient) check(ctx context.Context, w http.ResponseWriter, code strin
 	cmd, err := c.command(ctx, "--check")
 	if err == nil {
 		defer os.RemoveAll(cmd.Dir)
-		cmd.Stdin = bytes.NewReader(rdsInput(code))
+		cmd.Stdin = bytes.NewReader(rdsInput(code, c.port))
 		out, runErr := cmd.Output()
 		var event rdsStatus
 		if json.Unmarshal(out, &event) == nil {
@@ -79,7 +80,7 @@ func (s *Server) startRDS(code, stored string) {
 		if !started {
 			cancel()
 			os.RemoveAll(cmd.Dir)
-			c.failure("无法启动 RDS，请检查服务器组件及本机端口 15788。")
+			c.failure(fmt.Sprintf("无法启动 RDS，请检查服务器组件及本机端口 %d。", c.port))
 		}
 	}()
 	stdin, err := cmd.StdinPipe()
@@ -91,7 +92,7 @@ func (s *Server) startRDS(code, stored string) {
 		stdin.Close()
 		return
 	}
-	listener, err := net.Listen("tcp4", c.address)
+	listener, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", c.port))
 	if err != nil {
 		stdin.Close()
 		stdout.Close()
@@ -112,7 +113,8 @@ func (s *Server) startRDS(code, stored string) {
 	go func() {
 		defer close(worker.done)
 		defer os.RemoveAll(cmd.Dir)
-		if _, err := stdin.Write(rdsInput(code)); err == nil {
+		port := listener.Addr().(*net.TCPAddr).AddrPort().Port()
+		if _, err := stdin.Write(rdsInput(code, port)); err == nil {
 			s.readRDS(stdout, code, stored)
 		}
 		cancel()

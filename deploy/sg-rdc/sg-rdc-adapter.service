@@ -6,6 +6,8 @@ After=rdc.service network-online.target
 Type=simple
 DynamicUser=yes
 SupplementaryGroups=sg-rdc-gate
+RuntimeDirectory=sg-rdc
+RuntimeDirectoryMode=0755
 Environment=SG_RDC_DIR=/var/lib/sg-rdc-adapter
 EnvironmentFile=-/etc/sg-rdc-adapter.conf
 ExecStart=/usr/local/bin/sg-rdc-adapter
@@ -13,7 +15,7 @@ Restart=on-failure
 RestartSec=5
 UMask=0007
 ProtectSystem=strict
-ReadWritePaths=/var/lib/sg-rdc-adapter
+ReadWritePaths=/var/lib/sg-rdc-adapter /run/sg-rdc
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

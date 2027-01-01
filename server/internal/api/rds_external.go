@@ -40,7 +40,7 @@ func removeRDCSocket(path string, original os.FileInfo) {
 
 func (c *rdsClient) externalListener(ep rdctun.Endpoint) (net.Listener, func(), error) {
 	if c.rdcDir == "" {
-		l, err := ep.Listen()
+		l, err := ep.Listen(c.port)
 		return l, func() {}, err
 	}
 	path := filepath.Join(c.rdcDir, "gate.sock")
@@ -105,7 +105,7 @@ func (s *Server) startExternalRDS() {
 		current = endpoint
 		listener, cleanup, err := c.externalListener(endpoint)
 		if err != nil {
-			c.failure("无法启动外部 RDC 入口，请检查端口或套接字权限。")
+			c.failure("无法启动外部 RDC 入口，请检查端口、端口公告目录或套接字权限。")
 			return
 		}
 		var end context.CancelFunc

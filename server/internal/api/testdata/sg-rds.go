@@ -11,12 +11,24 @@ import (
 
 func main() {
 	in := bufio.NewScanner(os.Stdin)
-	var req struct{ Role, Code string }
+	var req struct {
+		Role, Code string
+		GatePort   json.RawMessage
+	}
 	if !in.Scan() || json.Unmarshal(in.Bytes(), &req) != nil || req.Role != "gate" || os.Getenv("GATE_PRIVATE_TEST") != "" {
 		os.Exit(1)
 	}
 	if req.Code == "invalid" {
 		fmt.Println(`{"state":"error","message":"invalid"}`)
+		os.Exit(1)
+	}
+	exe, _ := os.Executable()
+	dir := filepath.Dir(exe)
+	phase := "start"
+	if len(os.Args) == 2 && os.Args[1] == "--check" {
+		phase = "check"
+	}
+	if err := os.WriteFile(filepath.Join(dir, phase+".port"), req.GatePort, 0600); err != nil {
 		os.Exit(1)
 	}
 	fmt.Println(`{"state":"validated"}`)
@@ -26,8 +38,6 @@ func main() {
 	if len(os.Args) != 1 {
 		os.Exit(1)
 	}
-	exe, _ := os.Executable()
-	dir := filepath.Dir(exe)
 	if err := os.WriteFile("private.test", []byte("temporary"), 0600); err != nil {
 		os.Exit(1)
 	}

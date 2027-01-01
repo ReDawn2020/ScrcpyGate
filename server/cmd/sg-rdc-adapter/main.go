@@ -29,12 +29,12 @@ func relay(ctx context.Context, conn net.Conn, socket string) {
 	io.Copy(conn, peer)
 }
 
-func serve(ctx context.Context, l net.Listener, socket string) {
+func serve(ctx context.Context, l net.Listener, socket string) error {
 	slots := make(chan struct{}, 128)
 	for {
 		conn, e := l.Accept()
 		if e != nil {
-			return
+			return e
 		}
 		select {
 		case slots <- struct{}{}:
@@ -61,10 +61,15 @@ func run(ctx context.Context, dir, iface string) error {
 	if !rdctun.PrivateDir(dir) {
 		return errors.New("SG_RDC_DIR must be a private directory")
 	}
+	port, err := rdctun.GatePort()
+	if err != nil {
+		return err
+	}
 	marker := filepath.Join(dir, "active")
 	socket := filepath.Join(dir, "gate.sock")
 	var current rdctun.Endpoint
 	var stop func()
+	var stopped <-chan error
 	defer func() {
 		if stop != nil {
 			stop()
@@ -80,17 +85,20 @@ func run(ctx context.Context, dir, iface string) error {
 		if stop != nil && (current != ep || !active) {
 			stop()
 			stop = nil
+			stopped = nil
 		}
 		if ok {
 			if active && stop == nil {
-				l, err := ep.Listen()
+				l, err := ep.Listen(port)
 				if err != nil {
 					return err
 				}
 				current = ep
 				session, cancel := context.WithCancel(ctx)
 				stop = func() { cancel(); l.Close() }
-				go serve(session, l, socket)
+				done := make(chan error, 1)
+				stopped = done
+				go func() { done <- serve(session, l, socket) }()
 			}
 			if err := heartbeat(dir); err != nil {
 				return err
@@ -101,6 +109,8 @@ func run(ctx context.Context, dir, iface string) error {
 		select {
 		case <-ctx.Done():
 			return nil
+		case err := <-stopped:
+			return err
 		case <-tick.C:
 		}
 	}
@@ -109,8 +119,8 @@ func run(ctx context.Context, dir, iface string) error {
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	if run(ctx, os.Getenv("SG_RDC_DIR"), os.Getenv("SG_RDC_INTERFACE")) != nil {
-		os.Stderr.WriteString("无法启动 RDC 适配器，请检查目录权限、虚拟网卡和专用端口\n")
+	if err := run(ctx, os.Getenv("SG_RDC_DIR"), os.Getenv("SG_RDC_INTERFACE")); err != nil {
+		os.Stderr.WriteString("无法启动 RDC 适配器：" + err.Error() + "\n")
 		os.Exit(1)
 	}
 }

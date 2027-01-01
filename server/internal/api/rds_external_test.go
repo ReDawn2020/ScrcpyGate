@@ -169,7 +169,7 @@ func TestRDSExternalSwitch(t *testing.T) {
 	t.Setenv("ALAS_TOKEN_ENCRYPTION_KEY", strings.Repeat("27", 32))
 	s, db := fixture(t)
 	admin, csrf := adminSession(t, s)
-	s.rds.address = "127.0.0.1:0"
+	s.rds.port = 0 // Let the OS allocate a free port for the failing worker.
 	s.rds.helper = filepath.Join(dir, "missing-helper")
 	raw, err := s.sealRDS(rdsCredential{Code: "RDS2.syntheticDevice"})
 	if err != nil || db.Save(map[string]string{"rds_invite": raw}) != nil {

@@ -49,7 +49,8 @@ func (s *Server) rdsHTTP(ctx context.Context, listener net.Listener, cancel cont
 	if listener.Addr().Network() == "unix" || rdctun.Scoped(listener) {
 		// A private adapter or a TUN-bound listener has already checked the peer.
 		handler = func(w http.ResponseWriter, r *http.Request) {
-			r.RemoteAddr = "127.0.0.1:15788"
+			// The adapter does not forward a client source port.
+			r.RemoteAddr = "127.0.0.1:0"
 			s.serveRDS(w, r)
 		}
 	}

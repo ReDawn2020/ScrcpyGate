@@ -49,6 +49,19 @@ func TestRDSSettingsAccess(t *testing.T) {
 	}
 }
 
+func TestRDSInvalidGatePort(t *testing.T) {
+	t.Setenv("SG_RDS_GATE_PORT", "65536")
+	t.Setenv("SG_RDC_DIR", "")
+	s, db := fixture(t)
+	admin, csrf := adminSession(t, s)
+	for _, action := range []string{`{"action":"enable","code":"rds_sample"}`, `{"action":"external"}`} {
+		w := call(s, "PUT", rdsPath, action, admin, csrf)
+		if w.Code != 503 || !strings.Contains(w.Body.String(), "SG_RDS_GATE_PORT") || db.Setting("rds_enabled", "") == "true" || s.rds.worker != nil {
+			t.Fatal("invalid port was not rejected before activation", w.Code, w.Body)
+		}
+	}
+}
+
 func TestRDSBoundary(t *testing.T) {
 	t.Setenv("TRUST_PROXY", "true")
 	t.Setenv("TRUSTED_PROXY_IPS", "127.0.0.1")
@@ -131,6 +144,14 @@ func TestRDSRequiresSetupCode(t *testing.T) {
 }
 
 func TestRDSLifecycle(t *testing.T) {
+	reserved, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := reserved.Addr().String()
+	_, port, _ := net.SplitHostPort(addr)
+	t.Setenv("SG_RDS_GATE_PORT", port)
+	defer reserved.Close()
 	t.Setenv("GATE_PRIVATE_TEST", "must-not-inherit")
 	t.Setenv("ALAS_TOKEN_ENCRYPTION_KEY", strings.Repeat("17", 32))
 	s, db := fixture(t)
@@ -147,7 +168,6 @@ func TestRDSLifecycle(t *testing.T) {
 	t.Cleanup(again.Close)
 	for _, server := range []*Server{s, again} {
 		server.rds.helper = exe
-		server.rds.address = "127.0.0.1:0"
 	}
 	request := func(body string, want int) M {
 		t.Helper()
@@ -189,8 +209,15 @@ func TestRDSLifecycle(t *testing.T) {
 			}
 		}
 	}
+	reserved.Close()
 	request(`{"action":"enable","code":"rds_sample"}`, 200)
 	wait("approval")
+	for _, phase := range []string{"check", "start"} {
+		data, err := os.ReadFile(filepath.Join(dir, phase+".port"))
+		if err != nil || string(data) != port {
+			t.Fatalf("%s: sg-rds received GatePort %q, want number %s (%v)", phase, data, port, err)
+		}
+	}
 	if raw := db.Setting("rds_invite", ""); !strings.HasPrefix(raw, "d1:") || strings.Contains(raw, "rds_sample") || strings.Contains(raw, "RDS2.syntheticDevice") {
 		t.Fatal("device code not sealed")
 	}
@@ -218,7 +245,9 @@ func TestRDSLifecycle(t *testing.T) {
 		t.Fatal(m)
 	}
 	stops(1)
-	addr := s.rds.worker.listener.Addr().String()
+	if got := s.rds.worker.listener.Addr().String(); got != addr {
+		t.Fatalf("listener after restart: got %s, want %s", got, addr)
+	}
 	client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
 	req, _ := http.NewRequest("GET", "http://"+addr+"/api/access-status?client=probe", nil)
 	req.Host = "127.33.44.55:40421"
