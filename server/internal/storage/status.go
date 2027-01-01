@@ -60,6 +60,7 @@ func (s *Store) rotationStatus() (map[string]any, error) {
 	items := []credential{
 		{values[redawnPasswordSetting], "v1:", "redawn_unreadable"},
 		{values["push_onepush_config"], "p1:", "push_unreadable"},
+		{values["rds_invite"], "d1:", "rds_unreadable"},
 	}
 	for k, raw := range values {
 		if strings.HasPrefix(k, "alas_relay_backup:") {

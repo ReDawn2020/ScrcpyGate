@@ -15,7 +15,7 @@ import (
 const keyEnv = "ALAS_TOKEN_ENCRYPTION_KEY"
 const redawnPasswordSetting = "alas_redawn_password"
 
-var purpose = map[string]string{"v1:": "scrcpygate:alas-token:v1", "p1:": "scrcpygate:push-config:v1", "r1:": "scrcpygate:alas-relay:v1"}
+var purpose = map[string]string{"v1:": "scrcpygate:alas-token:v1", "p1:": "scrcpygate:push-config:v1", "r1:": "scrcpygate:alas-relay:v1", "d1:": "scrcpygate:rds-invite:v1"}
 var errKey = errors.New("invalid or missing ALAS encryption key")
 
 // keyPath preserves the location of the deployment's on-disk key across upgrades.
@@ -44,7 +44,7 @@ func (s *Store) Provision() error {
 		return e
 	}
 	var count int
-	if e := s.QueryRow("SELECT count(*) FROM settings WHERE (key IN ('push_onepush_config',?) OR key GLOB 'alas_relay_backup:*') AND value<>''", redawnPasswordSetting).Scan(&count); e != nil {
+	if e := s.QueryRow("SELECT count(*) FROM settings WHERE (key IN ('push_onepush_config','rds_invite',?) OR key GLOB 'alas_relay_backup:*') AND value<>''", redawnPasswordSetting).Scan(&count); e != nil {
 		return e
 	}
 	if count != 0 || filepath.Clean(s.keyPath()) != filepath.Join(s.Dir, ".alas-token-encryption-key") {
@@ -136,7 +136,7 @@ func (s *Store) unseal(prefix, value string) (string, bool, error) {
 func encryptedSettings(db interface {
 	Query(string, ...any) (*sql.Rows, error)
 }) (map[string]string, error) {
-	rows, err := db.Query("SELECT key,value FROM settings WHERE value<>'' AND (key IN (?,'push_onepush_config') OR key GLOB 'alas_relay_backup:*')", redawnPasswordSetting)
+	rows, err := db.Query("SELECT key,value FROM settings WHERE value<>'' AND (key IN (?,'push_onepush_config','rds_invite') OR key GLOB 'alas_relay_backup:*')", redawnPasswordSetting)
 	if err != nil {
 		return nil, err
 	}
@@ -171,6 +171,8 @@ func (s *Store) RotateCredentials() error {
 		switch key {
 		case redawnPasswordSetting:
 			prefix = "v1:"
+		case "rds_invite":
+			prefix = "d1:"
 		case "push_onepush_config":
 			prefix = "p1:"
 		}

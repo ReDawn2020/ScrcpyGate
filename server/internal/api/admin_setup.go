@@ -12,18 +12,22 @@ import (
 // Only a direct local request can omit the setup code. Never use the proxy-derived client IP.
 func setupCodeRequired(r *http.Request) bool {
 	peer, err := netip.ParseAddrPort(r.RemoteAddr)
-	if err != nil || !peer.Addr().Unmap().IsLoopback() {
+	if err != nil || !peer.Addr().Unmap().IsLoopback() || isRDS(r) || hasForwardingHeaders(r) {
 		return true
 	}
+	host := (&url.URL{Host: r.Host}).Hostname()
+	ip, _ := netip.ParseAddr(host)
+	return !strings.EqualFold(host, "localhost") && !ip.Unmap().IsLoopback()
+}
+
+func hasForwardingHeaders(r *http.Request) bool {
 	for key := range r.Header {
 		key = strings.ToLower(key)
 		if key == "forwarded" || strings.HasPrefix(key, "x-forwarded-") || key == "x-real-ip" || key == "via" || key == "cf-connecting-ip" || key == "true-client-ip" {
 			return true
 		}
 	}
-	host := (&url.URL{Host: r.Host}).Hostname()
-	ip, _ := netip.ParseAddr(host)
-	return !strings.EqualFold(host, "localhost") && !ip.Unmap().IsLoopback()
+	return false
 }
 
 func (s *Server) setupAdmin(w http.ResponseWriter, r *http.Request, name, password, code string) bool {

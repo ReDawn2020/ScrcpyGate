@@ -50,6 +50,7 @@ type Server struct {
 	relayWake    chan struct{}
 	settingsMu   sync.Mutex
 	webDisabled  atomic.Bool
+	rds          rdsClient
 	live         hub
 	logs         logFiles
 	gateway      gateway
@@ -120,6 +121,9 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 		switch mode := r.URL.Query().Get("client"); mode {
 		case "probe":
 			data["gate"] = 1
+			if isRDS(r) {
+				w.Header().Set("X-SG-Gate", "1")
+			}
 		case "1", "route":
 			data["gate"] = 1
 			if mode == "1" {
@@ -172,6 +176,8 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 		r.Get("/api/admin/settings/export", s.siteSettings)
 		r.Put("/api/admin/settings", s.siteSettings)
 		r.Put("/api/admin/settings/web", s.setWebDistribution)
+		r.Get("/api/admin/settings/rds", s.rdsSettings)
+		r.Put("/api/admin/settings/rds", s.rdsSettings)
 		for _, op := range []string{"reset", "import", "maintenance", "restart"} {
 			r.Post("/api/admin/settings/"+op, s.siteSettings)
 		}
@@ -268,6 +274,7 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 		r.Put("/api/admin/login-guard", s.policy)
 		r.Post("/api/admin/login-guard/unlock", s.policy)
 	})
+	s.restoreRDS()
 	return s, nil
 }
 
@@ -327,6 +334,9 @@ func (s *Server) source(r *http.Request) (networkPeer, bool) {
 	host, _, _ := net.SplitHostPort(r.RemoteAddr)
 	ip, _ := netip.ParseAddr(host)
 	peer := networkPeer{ip: ip.Unmap(), https: r.TLS != nil}
+	if isRDS(r) {
+		return peer, peer.ip.IsLoopback()
+	}
 	nets := s.cfg.String("TRUSTED_PROXY_IPS", "127.0.0.1,::1")
 	if !s.cfg.Bool("TRUST_PROXY", false) || !containsIP(nets, peer.ip) {
 		for _, h := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-IP"} {
@@ -379,7 +389,7 @@ func (s *Server) boundary(next http.Handler) http.Handler {
 		scheme := peer.scheme()
 		requestOrigin := canonicalOrigin(scheme, r.Host)
 		isGateway := s.gateway.host != "" && strings.TrimPrefix(requestOrigin, scheme+"://") == s.gateway.host
-		allowed := isGateway
+		allowed := isGateway || isRDS(r)
 		for _, v := range s.hostRules() {
 			v = strings.TrimSpace(v)
 			if v == host || strings.EqualFold((&url.URL{Host: v}).Hostname(), host) {
