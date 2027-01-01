@@ -77,6 +77,8 @@ async function initialize() {
       location.replace('/mirror');
       return;
     }
+    if (window.RedawnClient)
+      window.RedawnClient.admin = !!(session.is_admin && session.is_active && !session.must_change_password);
     ready.value = true;
     if (session.must_change_password) return;
     disconnect ??= startPresence();
@@ -97,6 +99,7 @@ async function initialize() {
 
 // Drop all operational views before the tab is persisted or its session is revoked.
 function hide() {
+  if (window.RedawnClient) window.RedawnClient.admin = false;
   active = false;
   disconnect?.();
   disconnect = undefined;

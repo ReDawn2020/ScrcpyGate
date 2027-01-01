@@ -16,7 +16,8 @@ const links = computed(() => {
   if (props.config) query.set('config', props.config);
   if (props.deviceId) query.set('device_id', props.deviceId);
   const path = '/alas/embed/';
-  const embedded = query.size ? `${path}?${query}` : path;
+  const document = window.RedawnClient?.panel ? '/alas/embed/proxy/client.html' : path;
+  const embedded = query.toString() ? `${document}?${query}` : document;
   query.set('standalone', '1');
   return { embedded, standalone: `${path}?${query}` };
 });
@@ -47,7 +48,8 @@ function reload() {
 // native readiness, isolated-origin messaging and retries for its own child.
 function inspectShell(event: Event) {
   if (!frame.value || event.target !== frame.value) return;
-  const valid = event.type === 'load' && frame.value.contentDocument?.querySelector('iframe#alasFrame');
+  const marker = window.RedawnClient?.panel ? '#root[data-local-panel]' : 'iframe#alasFrame';
+  const valid = event.type === 'load' && frame.value.contentDocument?.querySelector(marker);
   state.value = valid ? 'ready' : 'failed';
 }
 </script>

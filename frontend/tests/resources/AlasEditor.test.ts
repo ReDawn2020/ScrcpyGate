@@ -50,6 +50,16 @@ describe('ReDawnUI shell', () => {
     wrapper.unmount();
   });
 
+  it('selects only the local panel document when the Gate advertises scoped JSON', () => {
+    vi.stubGlobal('RedawnClient', { panel: true });
+    // Android WebView 110 has URLSearchParams, but no size property.
+    vi.spyOn(URLSearchParams.prototype, 'size', 'get').mockReturnValue(undefined as unknown as number);
+    const editor = mount(AlasEditor, { props: { config: 'Farm &X', deviceId: 'tablet' } });
+    expect(editor.get('iframe').attributes('src')).toBe('/alas/embed/proxy/client.html?config=Farm+%26X&device_id=tablet');
+    expect(editor.get('a').attributes('href')).toBe('/alas/embed/?config=Farm+%26X&device_id=tablet&standalone=1');
+    editor.unmount();
+  });
+
   it('rejects a non-shell response, retries and times out a hung shell', async () => {
     vi.useFakeTimers();
     const wrapper = mount(AlasEditor, { props: { config: 'alpha', deviceId: 'a' } });

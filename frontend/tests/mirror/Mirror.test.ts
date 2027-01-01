@@ -427,6 +427,36 @@ describe('mirror workbench', () => {
     }
   });
 
+  it('defaults each new phone account to landscape without overwriting an explicit choice', async () => {
+    vi.stubGlobal('RedawnClient', { panel: true, landscape: true });
+    vi.stubGlobal('innerWidth', 720);
+    const page = mountWorkbench();
+    await flushPromises();
+    const direction = page.get<HTMLSelectElement>('select.direction');
+    expect(direction.element.value).toBe('landscape');
+    await direction.setValue('portrait');
+    page.unmount();
+    const again = mountWorkbench();
+    await flushPromises();
+    expect(again.get<HTMLSelectElement>('select.direction').element.value).toBe('portrait');
+    again.unmount();
+  });
+
+  it('releases local-client video while an instance fills the screen', async () => {
+    vi.stubGlobal('RedawnClient', { panel: true });
+    const page = mountWorkbench();
+    await flushPromises();
+    await page.get('[data-device="a"]').trigger('click');
+    await flushPromises();
+    const viewer = state.viewers.get('a')!;
+    expect(viewer.start).toHaveBeenCalledOnce();
+    await page.get('[data-config="Demo"]').trigger('click');
+    await flushPromises();
+    expect(viewer.stop).toHaveBeenCalledOnce();
+    expect(page.find('.edit-area').exists()).toBe(true);
+    page.unmount();
+  });
+
   it('remembers ALAS zoom separately and removes the toolbar outside the editor', async () => {
     localStorage.setItem('scrcpygate-alas-scale:operator', 'bad');
     const page = mountWorkbench();

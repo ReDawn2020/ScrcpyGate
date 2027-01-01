@@ -34,6 +34,7 @@ export interface Site {
 declare global {
   interface Window {
     ScrcpyGateConfig?: Site;
+    RedawnClient?: { panel: boolean; admin?: boolean; landscape?: boolean };
   }
 }
 export const site: Site = window.ScrcpyGateConfig ?? {

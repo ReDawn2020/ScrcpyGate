@@ -157,7 +157,7 @@ const compactSync = computed(() => narrow.value || (isSplit.value && viewportWid
 const touch = window.matchMedia?.('(pointer: coarse)').matches;
 const directionKey = computed(() => previews.value ? 'gridDirection' : 'singleDirection');
 const orientation = computed({
-  get: () => prefs.value[directionKey.value] || (narrow.value || touch ? 'portrait' : 'auto'),
+  get: () => prefs.value[directionKey.value] || (window.RedawnClient?.landscape ? 'landscape' : narrow.value || touch ? 'portrait' : 'auto'),
   set(value: Orientation) {
     prefs.value[directionKey.value] = value;
     rememberView();
@@ -747,6 +747,22 @@ async function choose(id: string, open = false) {
   if (d.online) await start([id]);
 }
 
+// A bundled client can hide the workbench behind its native settings or the ALAS editor.
+// Release only this client's streams. Keep the split view and server tasks intact.
+function releaseHiddenVideo() {
+  if (!window.RedawnClient) return;
+  waitingForPreview.clear();
+  exitControl();
+  for (const [id, viewer] of viewers) {
+    if (!['idle', 'error'].includes(states.value.get(id) || 'idle'))
+      void viewer.stop().catch((error) => toast(errorText(error), 'error'));
+  }
+}
+watch(mode, next => { if (next === 'alas') releaseHiddenVideo(); });
+function visibility() {
+  if (document.hidden) releaseHiddenVideo();
+}
+
 // Stop only this browser's own watchers.
 async function stopAll() {
   if (!confirm(t('停止当前所有投屏？', 'Stop all your streams?'))) return;
@@ -826,6 +842,10 @@ onMounted(() => {
     .map(d => viewers.get(d.id))
     .filter((v): v is Viewer => !!v?.owned));
   document.addEventListener('scrcpygate:event', event as EventListener);
+  if (window.RedawnClient) {
+    document.addEventListener('visibilitychange', visibility);
+    document.addEventListener('redawn:hide', releaseHiddenVideo);
+  }
   if (window.ResizeObserver) {
     observe = new ResizeObserver((entries) => {
       for (const { target, contentRect } of entries) {
@@ -845,6 +865,8 @@ onBeforeUnmount(() => {
   catalogGeneration++;
   clearInterval(timer);
   document.removeEventListener('scrcpygate:event', event as EventListener);
+  document.removeEventListener('visibilitychange', visibility);
+  document.removeEventListener('redawn:hide', releaseHiddenVideo);
   observe?.disconnect();
   sync();
   setTargets(() => []);
