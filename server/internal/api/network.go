@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json/v2"
 	"errors"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -196,6 +197,38 @@ func (s *Server) hostRules() []string {
 		base = public.Host
 	}
 	return strings.Split("localhost,127.0.0.1,::1,scrcpygate,web-scrcpy,"+s.cfg.String("ALLOWED_HOSTS", "")+","+base, ",")
+}
+
+// Prefer a live, explicitly allowed address when DHCP has replaced the RTC hint.
+// A container may not see the host's NIC. Never guess from Docker or VPN subnets.
+func (s *Server) clientLAN() string {
+	configured, _ := netip.ParseAddr(s.cfg.String("SG_RTC_LAN_IP", ""))
+	if !configured.Is4() || !configured.IsPrivate() {
+		return ""
+	}
+	allowed := make(map[netip.Addr]bool)
+	for _, rule := range s.hostRules() {
+		ip, err := netip.ParseAddr((&url.URL{Host: strings.TrimSpace(rule)}).Hostname())
+		if err == nil && ip.Is4() && ip.IsPrivate() {
+			allowed[ip] = true
+		}
+	}
+	addrs, _ := net.InterfaceAddrs()
+	var live netip.Addr
+	for _, addr := range addrs {
+		prefix, err := netip.ParsePrefix(addr.String())
+		if err != nil || !allowed[prefix.Addr()] {
+			continue
+		}
+		if prefix.Addr() == configured || (live.IsValid() && live != prefix.Addr()) {
+			return configured.String()
+		}
+		live = prefix.Addr()
+	}
+	if live.IsValid() {
+		return live.String()
+	}
+	return configured.String()
 }
 
 func (s *Server) originRules() []string {

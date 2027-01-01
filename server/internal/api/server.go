@@ -109,9 +109,29 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 		s.broadcastDevice(id, M{"device_id": s.db.PublicID(id), "viewer_count": count}, "viewer_count")
 	}
 	s.Use(s.boundary)
-	for _, path := range []string{"/healthz", "/api/access-status", "/alas/access-status"} {
+	for _, path := range []string{"/healthz", "/alas/access-status"} {
 		s.Get(path, func(w http.ResponseWriter, r *http.Request) { reply(w, 200, M{"ok": true}) })
 	}
+	s.Get("/api/access-status", func(w http.ResponseWriter, r *http.Request) {
+		data := M{"ok": true}
+		switch mode := r.URL.Query().Get("client"); mode {
+		case "probe":
+			data["gate"] = 1
+		case "1", "route":
+			data["gate"] = 1
+			if mode == "1" {
+				data["site"] = pages.Site(r)
+				// A separately hosted panel must retain its one-time handoff and context cookie.
+				data["panel"] = s.gateway.origin == ""
+			}
+			if u := current(r); u.Role == "admin" && u.Active() && !u.MustChange {
+				if ip := s.clientLAN(); ip != "" {
+					data["lan_ip"] = ip
+				}
+			}
+		}
+		reply(w, 200, data)
+	})
 	for _, path := range web.Routes {
 		s.Get(path, func(w http.ResponseWriter, r *http.Request) {
 			u := current(r)

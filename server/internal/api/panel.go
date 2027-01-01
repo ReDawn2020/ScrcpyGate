@@ -196,6 +196,18 @@ func (s *Server) panelProxy(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/alas/embed/proxy/?"+p.Query().Encode(), http.StatusTemporaryRedirect)
 		return
 	}
+	// Installed UIs already contain the native distribution. Only return the
+	// selected grant, after the normal session, assignment and task checks.
+	if name == "" && r.Method == "GET" && r.Header.Get("Accept") == "application/json" && s.gateway.origin == "" {
+		if !valid() {
+			fail(w, 403, "panel access revoked")
+			return
+		}
+		u.action = "alas_embed_open"
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		reply(w, 200, redawnScope(p, rules))
+		return
+	}
 	transport, e := v.client.Transport(r.Context())
 	if e != nil {
 		fail(w, 502, "ALAS unreachable")
