@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none';">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ReDawn Gate</title>
+<style>
+:root{color-scheme:light;--paper:#f3f6fb;--ink:#17243b;--caption:#657590;--base:#fff;--stroke:#dfe6ef;--inset:#f4f7fb;--focus:#245de9;--yes:#06775c;--alert:#99621d}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;color:var(--ink);background:var(--paper);font:14px/1.5 system-ui,sans-serif;-webkit-user-select:none}
+svg{display:block;flex:none}svg.i{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;width:19px;height:19px}
+button,input{font:inherit;color:inherit}button{cursor:pointer;display:flex;gap:6px;align-items:center;justify-content:center;background:none;border:none;padding:0;min-height:38px;font-weight:550}
+button:active{opacity:.66}button:focus-visible{outline:2px solid var(--focus)}[hidden]{display:none!important}
+main{max-width:550px;padding:16px 19px 24px;margin:auto}
+header,.row,footer,.pref{display:flex;align-items:center;gap:8px}
+header{margin:0 1px 17px}h1,h2,p{margin:0}h1{font-size:21px;letter-spacing:-.65px;font-weight:700}
+h2{font-size:15px;font-weight:650}.version{font-size:11px;color:var(--caption);align-self:center;font-weight:550;margin-left:1px}
+#restore,#back{margin-left:auto;font-size:13px;color:var(--caption);padding:0 2px}
+#back{margin:0;width:25px;color:var(--ink)}
+#hero{position:relative;border-radius:22px;background:linear-gradient(118deg,#123da8 0%,#245ee7 52%,#398aff 100%);padding:19px 21px 21px;overflow:hidden;color:white;box-shadow:0 7px 14px -8px #194cb54f}
+#hero svg.art{position:absolute;right:-5px;top:50%;transform:translateY(-50%);width:46%;height:170px;pointer-events:none}
+#hero .row,#route,#details{position:relative}
+#hero .row{color:#ecf4ff;gap:7px;font-size:12px;font-weight:550}
+#dot{background:#ffcf89;border-radius:100%;width:7px;height:7px;box-shadow:0 0 0 4px #ffffff1a}
+#hero[data-ok=yes] #dot{background:#69ffd0}
+#route{font-size:27px;font-weight:700;line-height:1.3;margin:8px 0 5px;letter-spacing:-.4px}
+#details{font-size:12px;color:#e0ebff;max-width:64%}
+#mode{background:var(--stroke);display:flex;padding:4px;gap:3px;border-radius:14px;min-height:48px;margin:18px 0 15px}
+#mode button{flex:1;color:var(--caption);border-radius:10px;font-size:14px;white-space:nowrap;min-height:39px}
+#mode [aria-pressed=true]{color:var(--focus);background:var(--base);box-shadow:0 1px 4px #08225718}
+.card{padding:0 17px;background:var(--base);border:1px solid var(--stroke);border-radius:20px;box-shadow:0 3px 12px -9px #0e23541f}
+.field{padding:15px 0}.field+.field,.pref{border-top:1px solid var(--stroke)}
+.field .i{color:var(--focus)}.field small{margin-left:auto;font-size:12px;color:var(--caption)}.field small.good{color:var(--yes)}
+label{font-weight:600}.field input{font-weight:450;-webkit-user-select:text;outline:none;display:block;border:1px solid transparent;padding:0 10px;border-radius:10px;background:var(--inset);width:100%;height:44px;margin-top:9px;letter-spacing:-.2px;font-size:14px}
+.field input:focus{border-color:var(--focus);background:var(--base)}
+input::placeholder{color:var(--caption)}
+.note{font-size:12px;font-weight:400;color:var(--caption);margin-top:7px}
+.pref{position:relative;min-height:54px;font-weight:500;cursor:pointer}
+.pref input{margin-left:auto;appearance:none;background:#9aaac2;border-radius:50px;width:42px;height:25px;margin-right:0;border:0;padding:3px}
+.pref input:checked{background:var(--focus)}
+.pref input:before{content:'';display:block;border-radius:100%;width:19px;height:19px;background:#fff;box-shadow:0 1px 4px #17213d30}
+.pref input:checked:before{transform:translateX(17px)}
+.tip{display:flex;gap:7px;color:var(--caption);font-size:12px;align-items:flex-start;line-height:1.62;margin:12px 4px 0}
+.tip .i{width:15px;height:15px;margin-top:2px}
+#risk{color:var(--alert)}#error{margin:12px 5px 0;color:#d45431;font-size:13px}
+footer{gap:11px;margin-top:18px}
+footer button{min-height:51px;border-radius:15px;font-size:15px}
+#connect{background:#245de9;color:#fff;flex:1;box-shadow:0 5px 10px -5px #184cd34f}
+#test{padding:0 17px;background:var(--base);color:var(--focus);border:1px solid var(--stroke)}
+#forget{margin:13px auto 0;color:var(--caption);font-size:12px;min-height:30px}
+@media(max-width:360px){main{padding:12px}#hero{padding:16px 17px}.card{padding:0 13px}.field input{font-size:13px}header{margin-bottom:12px}#route{font-size:24px}}
+ .switches{display:flex;gap:9%;border-top:1px solid var(--stroke)}
+.switches .pref{border:0;flex:1;gap:7px;font-size:13px;white-space:nowrap}
+@media(max-height:735px){main{padding:10px 16px 16px}header{margin-bottom:10px}#mode{margin:12px 0}#hero{padding:14px 18px}.field{padding:10px 0}.pref{min-height:47px}.note{margin-top:4px}.tip{margin-top:8px}footer{margin-top:12px}.field input{height:40px;margin-top:6px}}
+@media(orientation:landscape) and (min-width:550px){
+  body{display:flex;align-items:center;min-height:100vh}
+  main{width:100%;max-width:960px;display:grid;grid-template-columns:minmax(0,42fr) minmax(0,58fr);grid-template-rows:auto auto auto auto 1fr;gap:0 20px;padding:12px clamp(17px,3.6vw,34px) 11px}
+  header{grid-column:1/-1;margin:0 1px 12px}header>svg{width:30px;height:30px}h1{font-size:19px}
+  .left{grid-column:1}.right{grid-row:2/6;grid-column:2}
+  #mode{margin:12px 0 0;padding:3px;min-height:41px}#mode button{min-height:35px;font-size:13px}
+  #hero{padding:18px}#hero svg.art{width:44%;right:-5px}#route{font-size:23px}#details{font-size:11px;max-width:68%}
+  .card{padding:0 14px}.field{padding:10px 0}.field input{margin-top:6px;height:38px;font-size:14px}
+  .note{margin-top:4px;font-size:11px}.pref{min-height:44px}
+  .tip{margin-top:7px;font-size:11.5px}.tip .i{width:14px;height:14px}
+  footer{margin-top:13px;gap:9px;align-self:start}footer button{min-height:44px;font-size:14px}#test{padding:0 11px}
+  #forget{margin:6px auto 0;font-size:12px}
+}
+@media(orientation:landscape) and (max-height:400px){
+  main{padding-top:7px;padding-bottom:7px}header{margin-bottom:7px}.field{padding:7px 0}.field input{height:36px}
+  .tip{margin-top:5px;line-height:1.48}.note{font-size:11px}.pref{min-height:41px}
+}
+@media(orientation:landscape) and (max-height:335px){
+  .note{display:none}#hero{padding:12px 16px}#mode{margin-top:8px}footer{margin-top:8px}#forget{margin-top:0}
+}
+@media(orientation:landscape) and (max-width:675px){main{gap:0 13px}#hero{padding-left:13px}#hero svg.art{width:40%}#details{font-size:10px}#route{font-size:20px}.card{padding:0 10px}.field input{font-size:13px;padding:0 6px}.pref{font-size:12px}#test svg{display:none}#connect svg{display:none}}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--paper:#101620;--ink:#ebf2ff;--caption:#a0afc6;--base:#1c2534;--stroke:#293547;--inset:#131c29;--focus:#8ab4ff;--yes:#63d8b0;--alert:#edbb76}.pref input:checked{background:#326ef3}}
+@media(min-width:840px) and (min-height:540px){
+ .desktop main{max-width:1020px;grid-template-columns:minmax(0,41fr) minmax(0,59fr);gap:0 30px}
+ .desktop header{margin-bottom:24px}.desktop h1{font-size:23px}.desktop #hero{padding:26px 24px}.desktop #hero svg.art{width:46%}
+ .desktop #route{font-size:28px}.desktop #details,.desktop .tip,.desktop .note{font-size:13px}
+ .desktop #mode,.desktop footer{margin-top:18px}.desktop footer button{min-height:50px}
+ .desktop .card{padding:0 23px}.desktop .field{padding:17px 0}.desktop .field input{height:43px;margin-top:9px}
+ .desktop .switches .pref{font-size:14px;min-height:57px}.desktop .tip{margin:12px 5px 0}
+ .desktop button:hover{filter:brightness(.95)}.desktop #forget{margin-top:12px}
+}
+</style>
+<main>
+  <header>
+    <button id="back" aria-label="返回工作台" hidden><svg class="i" viewBox="0 0 24 24"><path d="m14 5-7 7 7 7"/></svg></button>
+    <svg width="34" height="34" viewBox="0 0 40 40"><rect width="40" height="40" rx="11" fill="#245de9"/><path d="M15 29H9V10h22v19h-6M20 31V17m-5 5 5-5 5 5" stroke="#fff" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <h1>ReDawn Gate</h1><span class="version">v1.0</span>
+    <button id="restore">恢复默认</button>
+  </header>
+  <div class="left">
+    <section id="hero" aria-live="polite">
+      <svg class="art" viewBox="0 0 174 166" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="edge" x2=".85" y2="1"><stop stop-color="#f2faff"/><stop offset="1" stop-color="#8ac5ff"/></linearGradient>
+          <linearGradient id="screen" x2="1" y2="1"><stop stop-color="#c8e9ff"/><stop offset=".55" stop-color="#68a9ff"/><stop offset="1" stop-color="#316fea"/></linearGradient>
+        </defs>
+        <g stroke="#cbebff" opacity=".23"><circle cx="123" cy="86" r="60"/><circle cx="123" cy="86" r="73"/><circle cx="123" cy="86" r="87"/></g>
+        <ellipse cx="95" cy="125" rx="63" ry="11" fill="#1247b4" opacity=".23"/>
+        <g transform="translate(73 48) rotate(8 40 30)">
+          <rect x="35" y="50" width="10" height="19" rx="2" fill="url(#edge)"/>
+          <path d="M21 69h38" stroke="#e2f6ff" stroke-width="5" stroke-linecap="round"/>
+          <rect width="80" height="55" rx="8" fill="url(#edge)"/>
+          <rect x="4" y="4" width="72" height="47" rx="5" fill="#184dbe"/>
+          <path d="M25 34h-5V15h40v19h-5M40 41V22m-7 7 7-7 7 7" stroke="#a6deff" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round"/>
+        </g>
+        <g transform="translate(35 65) rotate(-10 17 30)">
+          <rect width="35" height="62" rx="8" fill="#1b51b9" opacity=".8" transform="translate(-2 3)"/>
+          <rect width="35" height="62" rx="8" fill="url(#edge)"/><rect x="3" y="3" width="29" height="56" rx="5" fill="url(#screen)"/>
+          <path d="M14 6h7M13 55h9" stroke="#fff" stroke-width="2" stroke-linecap="round"/>
+          <path d="m11 31 5 5 9-11" stroke="white" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+        </g>
+        <path d="M42 54q6-32 50-23" stroke="#d7eeff" stroke-linecap="round" stroke-width="2" stroke-dasharray="2 6"/>
+        <circle cx="96" cy="32" r="4" fill="#79ffcd"/><circle cx="25" cy="77" r="2" fill="#e2f5ff"/>
+      </svg>
+      <div class="row"><i id="dot"></i><span id="state">正在检查入口</span></div>
+      <p id="route">自动选路</p>
+      <p id="details">优先使用局域网</p>
+    </section>
+    <div id="mode" role="group" aria-label="连接模式">
+      <button data-mode="auto" aria-pressed="true">自动</button>
+      <button data-mode="lan" aria-pressed="false">仅局域网</button>
+      <button data-mode="relay" aria-pressed="false">仅远程</button>
+    </div>
+  </div>
+  <div class="right">
+    <section class="card">
+      <div class="field">
+        <div class="row">
+          <svg class="i" viewBox="0 0 24 24"><path d="M2 8q10-9 20 0M5 12q7-6 14 0M8.5 15.5q3.5-3 7 0"/><circle cx="12" cy="19" r="1"/></svg>
+          <label for="lan">局域网地址</label><small id="lanState">待检测</small>
+        </div>
+        <input id="lan" type="url" spellcheck="false" autocomplete="off" autocapitalize="none" maxlength="256" placeholder="自动发现，或填写内网地址">
+        <p class="note" id="learn">自动跟随 Gate 更新内网 IP。</p>
+      </div>
+      <div class="field">
+        <div class="row">
+          <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.3"/><ellipse cx="12" cy="12" rx="4.2" ry="9.3"/><path d="M3 12h18"/></svg>
+          <label for="relay">连接</label><small id="relayState">待检测</small>
+        </div>
+        <input id="relay" type="text" inputmode="url" spellcheck="false" autocomplete="off" autocapitalize="none" maxlength="256" placeholder="域名、完整网址或 IP:端口">
+        <p class="note">支持域名、网址或 IP:端口</p>
+      </div>
+      <div class="switches">
+        <label class="pref" for="auto">自动连接<input id="auto" role="switch" type="checkbox" checked></label>
+        <label class="pref" for="landscape">优先横屏<input id="landscape" role="switch" type="checkbox" checked></label>
+      </div>
+    </section>
+    <p id="risk" class="tip"><svg class="i" viewBox="0 0 24 24"><path d="m12 2 8 3v7q-1 6-8 10-7-4-8-10V5Z"/><path d="M12 8v4m0 4h.01"/></svg>HTTP 传输未加密，请在可信网络使用。</p>
+    <p class="tip" id="hint"></p>
+    <p id="error" role="alert" hidden></p>
+  </div>
+  <footer class="left">
+    <button id="test"><svg class="i" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14-5L3 9m0-5v5h5m-4 4a8 8 0 0 0 14 5l3-3m0 5v-5h-5"/></svg>检测</button>
+    <button id="connect">连接工作台<svg class="i" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></button>
+  </footer>
+  <button id="forget" class="left" hidden>清除本机登录状态</button>
+</main>
+<script>
+const $=id=>document.getElementById(id)
+let mode='auto', initial
+const modeNote={
+ auto:'同网优先直连。外网视频优先 P2P，失败自动中转。',
+ lan:'仅使用局域网。地址变化时，可切回自动模式从 Gate 获取新地址。',
+ relay:'工作台和视频都走远程入口，适合直连不稳定的网络。'
+}
+function select(v){
+  mode=v
+  document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===v)))
+  $('learn').textContent=v==='auto'?'自动跟随 Gate 更新内网 IP。':'可填写私网 IPv4 地址或 .local 主机名。'
+  $('hint').textContent=modeNote[v]
+  $('risk').hidden=!((mode!=='relay'&&!/^https:\/\//i.test($('lan').value))||(mode!=='lan'&&/^(http:\/\/|[0-9.]+:)/i.test($('relay').value)))
+}
+function changed(){
+  $('state').textContent='设置待确认'
+  $('route').textContent=mode==='auto'?'自动选路':mode==='lan'?'局域网直连':'远程连接'
+  $('details').textContent='点击检测或直接连接'
+  $('hero').dataset.ok='no'
+  $('error').hidden=true
+  for(const e of [$('lanState'),$('relayState')]){e.textContent='待检测';e.className=''}
+}
+function fill(v){
+  $('lan').value=v.lan
+  $('relay').value=v.relay
+  $('auto').checked=v.auto
+  select(v.mode)
+}
+window.setup=v=>{
+  initial=v.defaults||v
+  document.documentElement.classList.toggle('desktop',!!v.desktop)
+  fill(v)
+  $('landscape').closest('label').hidden=!!v.desktop
+  $('landscape').checked=v.landscape!==false
+  $('back').hidden=!v.back
+  $('forget').hidden=!v.saved
+  $('connect').firstChild.textContent=v.back?'保存并连接':'连接工作台'
+}
+window.showResult=r=>{
+  if(r.error){$('error').hidden=false;$('error').textContent=r.error;return}
+  $('error').hidden=true
+  const labels={ok:'可用',unreachable:'未连通',skipped:'已跳过',outside:'不在同一网段',cell:'未接入局域网',empty:'未填写',pending:'检测中',auto:'等待发现'}
+  for(const name of ['lan','relay']){
+    $(name+'State').textContent=labels[r[name]]||'待检测'
+    $(name+'State').className=r[name]==='ok'?'good':''
+  }
+  const chosen=r.route==='lan'?'局域网直连':r.route==='relay'?'远程连接':''
+  $('hero').dataset.ok=chosen?'yes':'no'
+  $('state').textContent=r.pending?'正在检查入口':chosen?'入口可用':'等待连接'
+  $('route').textContent=r.pending?'检测中…':chosen||'暂无可用线路'
+  $('details').textContent=[r.network, r.time>0?'检测耗时 '+r.time+' ms':''].filter(Boolean).join('  ·  ')||'请检查地址和网络'
+  if(r.pending)$('details').textContent='优先验证所选线路'
+}
+window.submitToApp=(action,data)=>location.href='rdgate://'+action+'?data='+encodeURIComponent(JSON.stringify(data))
+function send(action){window.submitToApp(action,{lan:$('lan').value.trim(),relay:$('relay').value.trim(),mode,auto:$('auto').checked})}
+$('landscape').onchange=()=>window.submitToApp('orient',{landscape:$('landscape').checked})
+for (const b of document.querySelectorAll('[data-mode]')) b.onclick=()=>{select(b.dataset.mode);changed()}
+for (const n of ['lan','relay']) $(n).oninput=()=>{select(mode);changed()}
+for (const name of ['test','connect','back','forget']) $(name).onclick=()=>send(name)
+$('restore').onclick=()=>{fill(initial);changed()}
+</script>
+</html>
