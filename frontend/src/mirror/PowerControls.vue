@@ -57,10 +57,10 @@ async function operate(kind: 'device' | 'alas') {
   const power = kind === 'device';
   if (power ? !canPower.value : !canRun.value) return;
   const on = power ? deviceOn.value : running.value;
-  const action = on === undefined ? 'check' : on ? 'stop' : 'start';
-  if (on && !window.confirm(label.value + '\n' + (power
-    ? t('关闭这台安卓设备？所有观看者的投屏都会断开。', 'Stop this Android device and disconnect all viewers?')
-    : t('停止这个 ALAS 任务？', 'Stop this ALAS task?')))) return;
+  // Starting an offline target is idempotent. Gate checks actual power
+  // through the ALAS provider before it sends any command.
+  const action = on ? 'stop' : 'start';
+  if (!power && on && !window.confirm(label.value + '\n' + t('停止这个 ALAS 任务？', 'Stop this ALAS task?'))) return;
   const stamp = generation;
   pending.value = kind;
   try {
@@ -86,7 +86,7 @@ async function operate(kind: 'device' | 'alas') {
   } finally {
     // Do not re-enable an old action while the refreshed status is in flight.
     try {
-      if (action !== 'check') await props.refresh();
+      await props.refresh();
     } finally {
       pending.value = '';
     }
@@ -104,10 +104,10 @@ async function operate(kind: 'device' | 'alas') {
     </label>
     <div v-if="target">
       <button v-if="canPower" data-device-power :role="deviceOn === undefined ? 'button' : 'switch'" :aria-checked="deviceOn"
-        :disabled="!!pending" :title="label" @click="operate('device')">
+        :disabled="!!pending" :title="label + (deviceOn ? t(' · 关机将断开投屏，ALAS 仍可唤醒设备', ' · Power off disconnects viewers. ALAS may wake the device.') : t(' · 开机', ' · Power on'))" @click="operate('device')">
         {{ t('设备', 'Device') }}
         <span v-if="pending === 'device'">…</span>
-        <span v-else-if="deviceOn === undefined">{{ t('核对', 'Check') }}</span>
+        <span v-else-if="deviceOn === undefined">{{ t('开机', 'Start') }}</span>
         <i v-else />
       </button>
       <button data-alas-power role="switch" :aria-checked="running" :disabled="!!pending || !canRun"

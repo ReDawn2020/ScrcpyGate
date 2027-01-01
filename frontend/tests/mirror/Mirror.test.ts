@@ -119,20 +119,13 @@ describe('mirror workbench', () => {
     history.replaceState(null, '', '/mirror');
   });
 
-  it('keeps power scoped to the named binding and checks offline state before starting', async () => {
+  it('starts an offline device with one click while the scheduler is running', async () => {
     state.rows[0].adb_ok = false;
     const page = mountWorkbench();
     await flushPromises();
     const power = () => page.get('[data-device-power]');
     expect(page.get('[data-power-target]').text()).toContain('Android a');
-    expect(power().text()).toContain('核对');
-    vi.mocked(request).mockResolvedValueOnce({ ok: true, running: false });
-    await power().trigger('click');
-    await flushPromises();
-    expect(request).toHaveBeenCalledWith('/api/alas/device-power', expect.objectContaining({
-      method: 'POST', body: { device_id: 'a', config_name: 'Demo', action: 'check' },
-    }));
-    expect(power().attributes('aria-checked')).toBe('false');
+    expect(power().text()).toContain('开机');
     expect(power().attributes('disabled')).toBeUndefined();
     vi.mocked(request).mockResolvedValueOnce({ ok: true, running: true });
     await power().trigger('click');
@@ -140,6 +133,8 @@ describe('mirror workbench', () => {
     expect(request).toHaveBeenCalledWith('/api/alas/device-power', expect.objectContaining({
       method: 'POST', body: { device_id: 'a', config_name: 'Demo', action: 'start' },
     }));
+    expect(vi.mocked(request).mock.calls.filter(([path]) => path === '/api/alas/device-power')).toHaveLength(1);
+    expect(vi.mocked(request).mock.calls.some(([path]) => path === '/api/alas/toggle')).toBe(false);
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     vi.mocked(request).mockResolvedValueOnce({ ok: true, alas: { status: 'stopped' } });
     await page.get('[data-alas-power]').trigger('click');
@@ -164,6 +159,7 @@ describe('mirror workbench', () => {
       method: 'POST', body: { device_id: 'a', config_name: 'Demo', action: 'stop' },
     }));
     expect(vi.mocked(request).mock.calls.some(([path]) => path === '/api/alas/toggle')).toBe(false);
+    expect(confirm).not.toHaveBeenCalled();
     confirm.mockRestore();
     page.unmount();
   });

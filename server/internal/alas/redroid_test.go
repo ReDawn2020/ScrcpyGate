@@ -21,9 +21,9 @@ func TestTinyDroidStop(t *testing.T) {
 				"EmulatorInfo": Payload{"Emulator": "TinyDroid", "name": "demo", "path": "local"},
 			}}}
 		case "tinydroid.probe":
-			return Payload{"changed": false, "target": target}
+			return Payload{"changed": false, "target": target, "power_only": true}
 		case "tinydroid.control":
-			if len(p) != 4 || p["instance"] != "Demo" || p["id"] != id || p["serial"] != "box:5555" || p["action"] != "stop" {
+			if len(p) != 5 || p["power_only"] != true || p["instance"] != "Demo" || p["id"] != id || p["serial"] != "box:5555" || p["action"] != "stop" {
 				t.Error("wrong stop target")
 			}
 			target["running"] = false

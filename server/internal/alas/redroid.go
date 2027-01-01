@@ -96,7 +96,12 @@ func (c Client) DevicePower(ctx context.Context, name, address, action string, a
 		return running, 200
 	}
 	defer c.InvalidateInstances()
-	result, err = call(backend+".control", Payload{"instance": name, "action": action, "id": id, "serial": serial})
+	command := Payload{"instance": name, "action": action, "id": id, "serial": serial}
+	// Older peers reject unknown fields. Never retry a power command.
+	if probe["power_only"] == true {
+		command["power_only"] = true
+	}
+	result, err = call(backend+".control", command)
 	if err != nil {
 		return false, redawnStatus(err)
 	}
