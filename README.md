@@ -14,6 +14,8 @@ English · [简体中文](README.zh.md)
 
 </div>
 
+[Local clients, web delivery controls and optional RDS networking](deploy/sg-rdc/README.en.md)
+
 ScrcpyGate is a self-hosted [scrcpy](https://github.com/Genymobile/scrcpy) gateway for Android phones and emulators. Connect devices to one server, then give teammates access to the ones they need. Each viewer needs only a browser.
 
 ![ScrcpyGate workbench with a device list, live stream and control toolbar](docs/assets/screenshots/en-US-mirror.webp)

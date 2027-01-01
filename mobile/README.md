@@ -1,3 +1,5 @@
+> 这里保留旧版客户端源码。新版 Android、Windows 客户端和构建说明已迁至 [SGRC](https://github.com/ReDawn2020/SGRC)。
+
 # ReDawn Gate 客户端
 
 手机端使用 Android WebView，Windows 端使用 WinForms 和 Edge WebView2。两端随安装包携带工作台、后台和 ALAS++ 前端。手机用右侧工具栏打开设备、ALAS、后台、线路和全屏。Windows 顶栏提供同样的操作。后台按钮只在服务端确认账号为有效管理员且无需改密时出现。

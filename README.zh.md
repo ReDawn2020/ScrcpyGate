@@ -14,6 +14,8 @@
 
 </div>
 
+[本地客户端、网页分发开关与可选 RDS 组网](deploy/sg-rdc/README.md)
+
 ScrcpyGate 是基于 [scrcpy](https://github.com/Genymobile/scrcpy) 的自托管投屏平台。把手机或模拟器接入服务器后，团队成员登录网页就能查看获授权的设备，无需在自己的电脑上安装 ADB。
 
 ![投屏工作台，左侧切换设备，顶部查看连接和控制状态，底部操作当前设备](docs/assets/screenshots/zh-CN-mirror.webp)
