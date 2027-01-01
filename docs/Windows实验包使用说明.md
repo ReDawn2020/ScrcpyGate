@@ -5,11 +5,11 @@
 1. 解压到一个新的可写目录。
 2. 双击 start-preview.bat。
 3. 打开 http://127.0.0.1:15000/login，首次访问按页面提示创建管理员。
-4. Gate 连接你已有的 Android 设备或容器。通过原有方式配置 ADB、设备地址和 FrameBus；VP8 / VP9 在设备运行设置中选择，默认仍是 H.264。
+4. 在 Gate 中配置 ADB 和设备地址，通过 scrcpy 连接已有的 Android 设备或容器。
 
 启动器使用单独的 preview-data 保存本次试用数据。退出时在窗口按 Ctrl+C。程序及 VERSION 文件需要放在同一解压目录，使用启动器会自动设置工作目录。
 
-Windows 的 FrameBus 软件编码需要把 FRAMEBUS_FFMPEG 设置为可信 ffmpeg.exe 的绝对路径，且该构建包含 libx264、libvpx、libvpx-vp9。已有远程 FrameBus 视频服务也可继续使用对应宿主部署方式。实验包未附带 FFmpeg 或 ADB 安装程序。
+需要 FrameBus 直连或 VP8 / VP9 编码时，请在 Linux 宿主部署 Gate 和视频服务。Windows 浏览器可访问该 Gate 观看投屏。实验包未附带 FFmpeg 或 ADB 安装程序。
 
 ad12 的 tar.xz 是 Android 容器根文件系统镜像，供运行 Android 容器的宿主导入。它不是 Windows 安装包，不能通过双击或解压在原生 Windows 启动。Gate 的 Windows 版本与 Android 容器镜像是两类产物。
 

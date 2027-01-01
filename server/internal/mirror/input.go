@@ -280,7 +280,6 @@ func (f *frameInput) release(s *Source) {
 	}
 }
 
-// A TinyDroid pipe may expire after 15 idle seconds, older hosts after 30.
 // Close idle sockets proactively and keep a long press alive until release.
 func (s *Source) inputLoop(ctx context.Context) {
 	ticker := time.NewTicker(2 * time.Second)

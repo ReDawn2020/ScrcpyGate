@@ -10,8 +10,6 @@ RK3588 使用原 framebus-video.service 时，在 ExecStart 中保留 --encoder 
 
 AMD64 可使用 tools/framebus-video/framebus-video-software.service，采用 --ffmpeg、不指定 --encoder，H.264 由 libx264 编码。保持现有受保护的 gate-framebus/video.sock 映射，不能把 capture.sock 和 input.sock 暴露到未授权账户。--uid 必须与 Gate 进程的实际 UID 一致；100 只是原部署默认值。
 
-Windows 使用 FRAMEBUS_FFMPEG 指定可信 ffmpeg.exe 的绝对路径，原生 FrameBus Windows 映射及现有权限检查继续适用。
-
 WebSocket 投屏通过 hello.video_codec 声明实际格式。H.264 保留原 WebCodecs / JMuxer 路径；VP8 / VP9 使用 WebCodecs，不会传给 H.264 的 JMuxer。不支持时界面提示切回 H.264。WebCodecs 需要浏览器安全上下文，远程访问请使用 HTTPS；普通 HTTP 下如 WebRTC 也不可用，应切回 H.264。
 
 WebRTC 可用于 FrameBus，需部署本包 bin/sg-bridge，并打开全局及设备 WebRTC 开关。它接收本机已编码帧，按实际格式使用 H.264 / VP8 / VP9 RTP payloader，不额外转码。保留原观看者鉴权、UDP 端口和网络设置。VP9 使用 profile 0、8 位 4:2:0。

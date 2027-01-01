@@ -1,4 +1,4 @@
-//go:build !linux && !windows
+//go:build !linux
 
 package framebus
 
@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-var errUnsupported = errors.New("FrameBus requires Linux or Windows")
+var errUnsupported = errors.New("FrameBus requires Linux")
 
 func Dial(string, time.Duration) (net.Conn, error) { return nil, errUnsupported }
 func Capture(string) (*image.RGBA, error)          { return nil, errUnsupported }

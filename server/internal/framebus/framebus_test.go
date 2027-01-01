@@ -2,7 +2,6 @@ package framebus
 
 import (
 	"encoding/binary"
-	"fmt"
 	"runtime"
 	"testing"
 
@@ -20,12 +19,14 @@ func TestExactMapping(t *testing.T) {
 	if mapping(c, "ad12:5555") != "" {
 		t.Fatal("invalid mixed map")
 	}
-	dir := t.TempDir()
-	t.Setenv("FRAMEBUS_DEVICES", fmt.Sprintf(`{"ad12:5555":%q}`, dir))
-	if got := mapping(c, "ad12:5555"); got != dir {
+	t.Setenv("FRAMEBUS_DEVICES", `{"ad12:5555":"/run/framebus/ad12"}`)
+	if runtime.GOOS != "linux" && (Directory(c, "ad12:5555") != "" || VideoAvailable(c, "ad12:5555")) {
+		t.Fatal("local FrameBus requires a Linux host")
+	}
+	if got := mapping(c, "ad12:5555"); got != "/run/framebus/ad12" {
 		t.Fatalf("got %q", got)
 	}
-	t.Setenv("FRAMEBUS_DEVICES", fmt.Sprintf(`{"ad12:5555":%q,"x":3}`, dir))
+	t.Setenv("FRAMEBUS_DEVICES", `{"ad12:5555":"/run/framebus/ad12","x":3}`)
 	if mapping(c, "ad12:5555") != "" {
 		t.Fatal("invalid map must not select a device")
 	}
