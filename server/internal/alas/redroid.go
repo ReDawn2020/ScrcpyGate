@@ -45,13 +45,6 @@ func (c Client) DevicePower(ctx context.Context, name, address, action string, a
 		if row["name"] == name {
 			matched = same
 		}
-		if same && action != "check" {
-			switch row["status"] {
-			case "stopped", "idle", "error":
-			default:
-				return false, 409
-			}
-		}
 	}
 	if !matched {
 		return false, 409

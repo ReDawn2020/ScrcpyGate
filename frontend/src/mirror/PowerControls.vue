@@ -55,7 +55,7 @@ async function operate(kind: 'device' | 'alas') {
   const pair = target.value;
   if (!pair || pending.value) return;
   const power = kind === 'device';
-  if (power ? !canPower.value || (deviceOn.value !== undefined && !stopped.value) : !canRun.value) return;
+  if (power ? !canPower.value : !canRun.value) return;
   const on = power ? deviceOn.value : running.value;
   const action = on === undefined ? 'check' : on ? 'stop' : 'start';
   if (on && !window.confirm(label.value + '\n' + (power
@@ -81,7 +81,7 @@ async function operate(kind: 'device' | 'alas') {
     if (stamp !== generation) return;
     verified.value = undefined;
     toast(err instanceof ApiError && err.status === 409
-      ? t('请先停止占用设备的任务，并核对 ALAS 中的 ReDroid 或 TinyDroid 绑定。', 'Stop active tasks and check the ReDroid or TinyDroid binding in ALAS.')
+      ? t('设备正忙或绑定已变化，请核对 ALAS 中的 ReDroid 或 TinyDroid 绑定后再试。', 'The device is busy or its binding changed. Check the ReDroid or TinyDroid binding in ALAS and retry.')
       : errorText(err), 'error');
   } finally {
     // Do not re-enable an old action while the refreshed status is in flight.
@@ -104,8 +104,7 @@ async function operate(kind: 'device' | 'alas') {
     </label>
     <div v-if="target">
       <button v-if="canPower" data-device-power :role="deviceOn === undefined ? 'button' : 'switch'" :aria-checked="deviceOn"
-        :disabled="!!pending || (deviceOn !== undefined && !stopped)"
-        :title="label + (stopped ? '' : t(' · 请先停止任务', ' · Stop the task first'))" @click="operate('device')">
+        :disabled="!!pending" :title="label" @click="operate('device')">
         {{ t('设备', 'Device') }}
         <span v-if="pending === 'device'">…</span>
         <span v-else-if="deviceOn === undefined">{{ t('核对', 'Check') }}</span>

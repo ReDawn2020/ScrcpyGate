@@ -79,7 +79,7 @@ func testDevicePower(t *testing.T, emulator, methodPrefix string) {
 		t.Fatal(err)
 	}
 	var probes, commands atomic.Int32
-	var mismatch, revoke, busy, incomplete, unknown atomic.Bool
+	var mismatch, revoke, incomplete, unknown atomic.Bool
 	id := strings.Repeat("a", 64)
 	var probeID atomic.Value
 	probeID.Store(id)
@@ -92,9 +92,6 @@ func testDevicePower(t *testing.T, emulator, methodPrefix string) {
 				serial = "box:5556"
 			}
 			rows := []M{{"name": "Demo", "status": "stopped", "serial": serial}}
-			if busy.Load() {
-				rows = append(rows, M{"name": "Other", "status": "running", "serial": "BOX:5555"})
-			}
 			return rows
 		case "config.get":
 			path := "private"
@@ -148,9 +145,9 @@ func testDevicePower(t *testing.T, emulator, methodPrefix string) {
 	unknown.Store(true)
 	post(admin, key, payload, 409)
 	unknown.Store(false)
-	busy.Store(true)
+	s.powerPending.Store("desk", true)
 	post(admin, key, strings.Replace(payload, "start", "stop", 1), 409)
-	busy.Store(false)
+	s.powerPending.Delete("desk")
 	if probes.Load() != 0 {
 		t.Fatal("unsafe probe")
 	}

@@ -133,7 +133,13 @@ describe('mirror workbench', () => {
       method: 'POST', body: { device_id: 'a', config_name: 'Demo', action: 'check' },
     }));
     expect(power().attributes('aria-checked')).toBe('false');
-    expect(power().attributes('disabled')).toBeDefined(); // A scheduler is still running.
+    expect(power().attributes('disabled')).toBeUndefined();
+    vi.mocked(request).mockResolvedValueOnce({ ok: true, running: true });
+    await power().trigger('click');
+    await flushPromises();
+    expect(request).toHaveBeenCalledWith('/api/alas/device-power', expect.objectContaining({
+      method: 'POST', body: { device_id: 'a', config_name: 'Demo', action: 'start' },
+    }));
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     vi.mocked(request).mockResolvedValueOnce({ ok: true, alas: { status: 'stopped' } });
     await page.get('[data-alas-power]').trigger('click');
@@ -141,6 +147,23 @@ describe('mirror workbench', () => {
     expect(request).toHaveBeenCalledWith('/api/alas/toggle', expect.objectContaining({
       method: 'POST', body: { device_id: 'a', config_name: 'Demo', action: 'stop' },
     }));
+    confirm.mockRestore();
+    page.unmount();
+  });
+
+  it('can stop a device while its ALAS task is running', async () => {
+    const page = mountWorkbench();
+    await flushPromises();
+    const power = page.get('[data-device-power]');
+    expect(power.attributes('disabled')).toBeUndefined();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.mocked(request).mockResolvedValueOnce({ ok: true, running: false });
+    await power.trigger('click');
+    await flushPromises();
+    expect(request).toHaveBeenCalledWith('/api/alas/device-power', expect.objectContaining({
+      method: 'POST', body: { device_id: 'a', config_name: 'Demo', action: 'stop' },
+    }));
+    expect(vi.mocked(request).mock.calls.some(([path]) => path === '/api/alas/toggle')).toBe(false);
     confirm.mockRestore();
     page.unmount();
   });

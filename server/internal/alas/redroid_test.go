@@ -13,7 +13,8 @@ func TestTinyDroidStop(t *testing.T) {
 		target := Payload{"name": "demo", "path": "local", "serial": "box:5555", "id": id, "running": true}
 		switch method {
 		case "instances.list":
-			return []Payload{{"name": "Demo", "status": "stopped", "serial": "box:5555"}}
+			return []Payload{{"name": "Demo", "status": "running", "serial": "box:5555"},
+				{"name": "Other", "status": "running", "serial": "box:5555"}}
 		case "config.get":
 			return Payload{"instance": "Demo", "values": Payload{"Alas": Payload{
 				"Emulator":     Payload{"Serial": "box:5555"},
